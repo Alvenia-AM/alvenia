@@ -4,16 +4,12 @@ package meta
 
 import (
 	"context"
-	"crypto/md5"
-	"encoding/hex"
 	"errors"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/alvenia-am/alvenia/internal/blob"
 	"github.com/alvenia-am/alvenia/internal/meta/metatest"
@@ -420,12 +416,7 @@ func TestSavingAnAssetNotifiesTheChannelOfItsSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Release()
-	var schema string
-	if err := conn.QueryRow(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
-		t.Fatal(err)
-	}
-	sum := md5.Sum([]byte(schema))
-	if _, err := conn.Exec(ctx, "LISTEN "+pgx.Identifier{"alvenia_assets." + hex.EncodeToString(sum[:])}.Sanitize()); err != nil {
+	if err := ListenAssets(ctx, conn.Conn()); err != nil {
 		t.Fatal(err)
 	}
 	// A path too long for a notification is saved all the same, without an event.
