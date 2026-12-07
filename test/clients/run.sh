@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: EUPL-1.2
 # Runs the real clients (curl, mvn, npm, docker, pip and twine) against a fresh Alvenia in containers.
 # Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi]   (all scenarios without argument)
 # Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub and pypi.org.

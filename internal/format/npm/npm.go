@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EUPL-1.2
+
 // Package npm serves the npm registry protocol that npm, pnpm and yarn install from and publish to.
 //
 // A package document (the packument) is stored at the package's own path and a

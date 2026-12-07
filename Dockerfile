@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: EUPL-1.2
 # Go cross-compiles for the target from the build platform, so a multi-architecture image needs no emulation
 FROM --platform=$BUILDPLATFORM golang:1.27@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS build
 ARG VERSION=dev

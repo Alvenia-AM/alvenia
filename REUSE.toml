@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: EUPL-1.2
+# Copyright and licence of every file, checked by reuse lint in CI. Files whose format takes no comment, and
+# third-party files kept as published, are declared here; the others also carry an SPDX header.
+version = 1
+
+[[annotations]]
+path = "**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 SOBER-IT"
+SPDX-License-Identifier = "EUPL-1.2"
+
+[[annotations]]
+path = "internal/web/static/htmx.min.js"
+precedence = "override"
+SPDX-FileCopyrightText = "The htmx authors"
+SPDX-License-Identifier = "0BSD"
+
+[[annotations]]
+path = "internal/web/static/htmx-ext-ws.min.js"
+precedence = "override"
+SPDX-FileCopyrightText = "2023 Alexander Petros"
+SPDX-License-Identifier = "0BSD"
+
+[[annotations]]
+path = "internal/web/static/tabler*.min.*"
+precedence = "override"
+SPDX-FileCopyrightText = ["2018-2026 The Tabler Authors", "2018-2026 codecalm.net Paweł Kuna"]
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "internal/web/static/icons.svg"
+precedence = "override"
+SPDX-FileCopyrightText = "2020-2026 Paweł Kuna"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ".github/CODE_OF_CONDUCT.md"
+precedence = "override"
+SPDX-FileCopyrightText = "2014-2021 Coraline Ada Ehmke and the Contributor Covenant contributors"
+SPDX-License-Identifier = "CC-BY-4.0"
+
+# A contract is not software: its text may be reused as a model, like the Harmony agreements it follows.
+[[annotations]]
+path = ".github/CLA.md"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 SOBER-IT"
+SPDX-License-Identifier = "CC-BY-4.0"

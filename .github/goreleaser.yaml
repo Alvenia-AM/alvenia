@@ -1,3 +1,5 @@
+---
+# SPDX-License-Identifier: EUPL-1.2
 # Release binaries: reproducible (-trimpath, commit time as file time), one SBOM per archive, and a
 # keyless cosign signature of the checksums, which covers every archive. The image is built by release.yml.
 version: 2

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EUPL-1.2
+
 // Package metatest gives tests an isolated PostgreSQL schema.
 package metatest
 

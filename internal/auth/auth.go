@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EUPL-1.2
+
 // Package auth authenticates users by password or token and authorizes their
 // access to repositories.
 //

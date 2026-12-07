@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EUPL-1.2
+
 // Package pypi serves the Python package index protocols pip installs from and twine uploads to.
 //
 // Clients read the Simple Repository API (PEP 503): /simple/<project>/ lists a

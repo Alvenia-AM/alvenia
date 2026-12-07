@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: EUPL-1.2
 # Generates a self-signed TLS cert for the dev domain, unless one naming that exact domain is valid for 30 more days.
 set -e
 

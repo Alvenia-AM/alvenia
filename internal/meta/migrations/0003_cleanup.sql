@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: EUPL-1.2
 -- When the blob was last written, so the orphan purge spares a blob an upload is about to reference.
 ALTER TABLE blobs RENAME COLUMN created_at TO written_at;
 

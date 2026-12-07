@@ -1,0 +1,13 @@
+---
+# SPDX-License-Identifier: EUPL-1.2
+# The standard linters, plus goheader: every Go file starts with the licence identifier.
+# Run it with: golangci-lint run --config .github/golangci.yml
+version: "2"
+linters:
+  enable:
+    - goheader
+  settings:
+    goheader:
+      # REUSE-IgnoreStart
+      template: "SPDX-License-Identifier: EUPL-1.2"
+      # REUSE-IgnoreEnd

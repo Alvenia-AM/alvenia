@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EUPL-1.2
+
 // Package meta holds the metadata of repositories, components and assets in PostgreSQL.
 package meta
 

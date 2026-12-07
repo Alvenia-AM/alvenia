@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EUPL-1.2
+
 // Package api is the REST administration API under /api/v1/.
 package api
 

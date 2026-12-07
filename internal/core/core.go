@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EUPL-1.2
+
 // Package core resolves requests against hosted, proxy and group repositories,
 // whatever their format.
 //

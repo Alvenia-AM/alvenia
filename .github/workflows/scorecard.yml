@@ -1,4 +1,5 @@
 ---
+# SPDX-License-Identifier: EUPL-1.2
 # OpenSSF Scorecard: the supply-chain practices of the repository, scored weekly and on main, published for
 # the README badge and shown in the code scanning alerts.
 name: Scorecard

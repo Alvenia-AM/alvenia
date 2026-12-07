@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: EUPL-1.2
 # Local dev nginx: HTTPS on 443 in front of alvenia serve; the nginx image fills ${...} from the compose environment.
 
 # Re-resolve `alvenia` at runtime so a recreated container is picked up.
