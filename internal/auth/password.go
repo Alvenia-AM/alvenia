@@ -62,6 +62,10 @@ func verifyPassword(
 	if err != nil {
 		return false, fmt.Errorf("argon2 key: %w", err)
 	}
-	got := argon2.IDKey([]byte(password), salt, time, memory, threads, uint32(len(want)))
+	// An empty key would derive an empty key too, and compare equal for any password.
+	if len(want) != argonKeyLen {
+		return false, errors.New("unsupported argon2 key length")
+	}
+	got := argon2.IDKey([]byte(password), salt, time, memory, threads, argonKeyLen)
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }

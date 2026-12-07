@@ -40,6 +40,21 @@ func TestVerifyPasswordRejectsAMalformedHash(t *testing.T) {
 	}
 }
 
+func TestATamperedKeyNeverVerifiesAnyPassword(t *testing.T) {
+	hash, err := HashPassword("s3cret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := hash[:strings.LastIndex(hash, "$")+1]
+	for _, key := range []string{"", "a2V5"} {
+		for _, password := range []string{"", "s3cret", "anything"} {
+			if ok, _ := verifyPassword(prefix+key, password); ok {
+				t.Errorf("key %q accepted password %q", key, password)
+			}
+		}
+	}
+}
+
 func TestAVerifiedPasswordIsTrustedForItsTTLOnly(t *testing.T) {
 	now := time.Now()
 	s := &Service{now: func() time.Time { return now }, verified: map[[32]byte]time.Time{}}
