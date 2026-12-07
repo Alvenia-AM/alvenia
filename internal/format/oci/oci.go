@@ -42,9 +42,10 @@ const (
 	digestPrefix = "sha256:"
 )
 
-// Format is the OCI format; it holds the uploads in progress.
+// Format is the OCI format; it holds the uploads in progress, spooled in a directory that no file name
+// can leave.
 type Format struct {
-	dir string
+	spool *os.Root
 
 	mu      sync.Mutex
 	uploads map[string]upload
@@ -63,7 +64,11 @@ func New(
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, err
 	}
-	return &Format{dir: dir, uploads: map[string]upload{}}, nil
+	spool, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &Format{spool: spool, uploads: map[string]upload{}}, nil
 }
 
 func (*Format) Name() string {

@@ -9,18 +9,17 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 
 	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
 
-// upload is a blob being received in chunks, bound to the repository and image that started it.
+// upload is a blob being received in chunks, bound to the repository and image that started it; its
+// bytes are spooled in the file named after its id.
 type upload struct {
 	RepositoryID int64
 	Image        string
-	File         string
 }
 
 func (f *Format) session(
@@ -38,11 +37,11 @@ func (f *Format) end(
 	id string,
 ) {
 	f.mu.Lock()
-	u, ok := f.uploads[id]
+	_, ok := f.uploads[id]
 	delete(f.uploads, id)
 	f.mu.Unlock()
 	if ok {
-		_ = os.Remove(u.File)
+		_ = f.spool.Remove(id)
 	}
 }
 
@@ -67,28 +66,27 @@ func (f *Format) upload(
 		f.start(w, r, repo, svc, rt)
 		return
 	}
-	u, ok := f.session(rt.Ref, repo, rt.Image)
-	if !ok {
+	if _, ok := f.session(rt.Ref, repo, rt.Image); !ok {
 		fail(w, http.StatusNotFound, "BLOB_UPLOAD_UNKNOWN", "unknown upload")
 		return
 	}
 	switch r.Method {
 	case http.MethodPatch:
-		size, err := appendTo(u.File, r.Body)
+		size, err := f.appendTo(rt.Ref, r.Body)
 		if err != nil {
 			svc.WriteError(w, r, err)
 			return
 		}
 		progress(w, repo, rt.Image, rt.Ref, size, http.StatusAccepted)
 	case http.MethodPut:
-		if _, err := appendTo(u.File, r.Body); err != nil {
+		if _, err := f.appendTo(rt.Ref, r.Body); err != nil {
 			svc.WriteError(w, r, err)
 			return
 		}
-		f.complete(w, r, repo, svc, rt.Image, u.File, r.URL.Query().Get("digest"))
+		f.complete(w, r, repo, svc, rt.Image, rt.Ref, r.URL.Query().Get("digest"))
 		f.end(rt.Ref)
 	case http.MethodGet:
-		size, err := appendTo(u.File, http.NoBody)
+		size, err := f.appendTo(rt.Ref, http.NoBody)
 		if err != nil {
 			svc.WriteError(w, r, err)
 			return
@@ -114,19 +112,18 @@ func (f *Format) start(
 		svc.WriteError(w, r, err)
 		return
 	}
-	file := filepath.Join(f.dir, id)
-	size, err := appendTo(file, r.Body)
+	size, err := f.appendTo(id, r.Body)
 	if err != nil {
 		svc.WriteError(w, r, err)
 		return
 	}
 	if digest := r.URL.Query().Get("digest"); digest != "" {
-		f.complete(w, r, repo, svc, rt.Image, file, digest)
-		_ = os.Remove(file)
+		f.complete(w, r, repo, svc, rt.Image, id, digest)
+		_ = f.spool.Remove(id)
 		return
 	}
 	f.mu.Lock()
-	f.uploads[id] = upload{RepositoryID: repo.ID, Image: rt.Image, File: file}
+	f.uploads[id] = upload{RepositoryID: repo.ID, Image: rt.Image}
 	f.mu.Unlock()
 	progress(w, repo, rt.Image, id, size, http.StatusAccepted)
 }
@@ -147,12 +144,12 @@ func progress(
 	w.WriteHeader(status)
 }
 
-// appendTo adds r to file, creating it, and returns the new size.
-func appendTo(
-	file string,
+// appendTo adds r to the spool file of upload id, creating it, and returns the new size.
+func (f *Format) appendTo(
+	id string,
 	r io.Reader,
 ) (int64, error) {
-	fh, err := os.OpenFile(file, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	fh, err := f.spool.OpenFile(id, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return 0, fmt.Errorf("open upload: %w", err)
 	}
@@ -177,14 +174,14 @@ func (f *Format) complete(
 	repo meta.Repository,
 	svc *core.Service,
 	image string,
-	file string,
+	id string,
 	digest string,
 ) {
 	if !validDigest(digest) {
 		fail(w, http.StatusBadRequest, "DIGEST_INVALID", "a sha256 digest is required")
 		return
 	}
-	fh, err := os.Open(file)
+	fh, err := f.spool.Open(id)
 	if err != nil {
 		svc.WriteError(w, r, err)
 		return
