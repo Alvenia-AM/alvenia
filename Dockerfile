@@ -18,5 +18,6 @@ COPY --from=build /alvenia /alvenia
 # The nonroot user of the base image, stated here so the image does not depend on its tag to drop root
 USER 65532:65532
 EXPOSE 8081
+HEALTHCHECK --interval=30s --timeout=5s CMD ["/alvenia", "healthcheck"]
 ENTRYPOINT ["/alvenia"]
 CMD ["serve"]
