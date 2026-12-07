@@ -16,7 +16,7 @@ SPDX-License-Identifier: EUPL-1.2
 			<div class="row g-2">
 				<div class="col">
 					<div class="input-icon">
-						<span class="input-icon-addon">{{icon "search"}}</span>
+						<span class="input-icon-addon">{{template "icon" "search"}}</span>
 						<input type="search" id="search-q" name="q" value="{{.Data.Query}}" class="form-control form-control-lg" placeholder="commons-lang3">
 					</div>
 				</div>
@@ -45,7 +45,7 @@ SPDX-License-Identifier: EUPL-1.2
 								<td><a href="/browse/{{.Repository}}/{{path .Path}}">{{.Path}}</a></td>
 								<td class="text-end text-nowrap">{{size .Size}}</td>
 								<td class="text-secondary text-nowrap">{{template "when" .CreatedAt}}</td>
-								<td><a class="btn btn-ghost-secondary btn-sm" href="/repository/{{.Repository}}/{{path .Path}}" title="Download">{{icon "download"}}<span class="visually-hidden">Download {{.Path}}</span></a></td>
+								<td><a class="btn btn-ghost-secondary btn-sm" href="/repository/{{.Repository}}/{{path .Path}}" title="Download">{{template "icon" "download"}}<span class="visually-hidden">Download {{.Path}}</span></a></td>
 							</tr>
 							{{end}}
 						</tbody>
@@ -53,7 +53,7 @@ SPDX-License-Identifier: EUPL-1.2
 				</div>
 				{{else}}
 				<div class="empty">
-					<div class="empty-icon">{{icon "search"}}</div>
+					<div class="empty-icon">{{template "icon" "search"}}</div>
 					<p class="empty-title">No match</p>
 					<p class="empty-subtitle text-secondary">Try part of a file name, such as an artifact id or a version.</p>
 				</div>

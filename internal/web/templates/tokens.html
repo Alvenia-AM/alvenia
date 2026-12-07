@@ -18,7 +18,7 @@ SPDX-License-Identifier: EUPL-1.2
 		<div class="alert alert-important alert-success snippet-block" role="alert">
 			<div class="d-flex align-items-center mb-2">
 				<span class="fw-bold">Token {{.IssuedName}}: copy it now, it will not be shown again.</span>
-				<button type="button" class="btn btn-sm ms-auto" data-copy>{{icon "copy"}} Copy<span class="visually-hidden"> the token</span></button>
+				<button type="button" class="btn btn-sm ms-auto" data-copy>{{template "icon" "copy"}} Copy<span class="visually-hidden"> the token</span></button>
 			</div>
 			<pre class="snippet">{{.Issued}}</pre>
 		</div>
@@ -27,7 +27,7 @@ SPDX-License-Identifier: EUPL-1.2
 			<div class="col-lg-7">
 				<div class="card">
 					<div class="card-header">
-						<h3 class="card-title">{{icon "key"}} Tokens</h3>
+						<h3 class="card-title">{{template "icon" "key"}} Tokens</h3>
 					</div>
 					{{if .Tokens}}
 					<div class="table-responsive">
@@ -43,7 +43,7 @@ SPDX-License-Identifier: EUPL-1.2
 									<td class="text-secondary">{{with .ExpiresAt}}{{.Format "2 Jan 2006"}}{{else}}never{{end}}</td>
 									<td>
 										<form method="post" action="/tokens/{{.Name}}/revoke" data-confirm="Revoke the token {{.Name}}? Clients using it will be refused at once.">
-											<button type="submit" class="btn btn-ghost-danger btn-sm">{{icon "trash"}} Revoke<span class="visually-hidden"> {{.Name}}</span></button>
+											<button type="submit" class="btn btn-ghost-danger btn-sm">{{template "icon" "trash"}} Revoke<span class="visually-hidden"> {{.Name}}</span></button>
 										</form>
 									</td>
 								</tr>
@@ -53,7 +53,7 @@ SPDX-License-Identifier: EUPL-1.2
 					</div>
 					{{else}}
 					<div class="empty">
-						<div class="empty-icon">{{icon "key"}}</div>
+						<div class="empty-icon">{{template "icon" "key"}}</div>
 						<p class="empty-title">No token yet</p>
 						<p class="empty-subtitle text-secondary">Create one for each machine or CI job, so you can revoke it alone.</p>
 					</div>
@@ -71,7 +71,7 @@ SPDX-License-Identifier: EUPL-1.2
 						<p class="text-secondary small mb-0">Build tools send it where they expect a password; see <a href="/guide">How it works</a>.</p>
 					</div>
 					<div class="card-footer text-end">
-						<button type="submit" class="btn btn-primary">{{icon "plus"}} Create</button>
+						<button type="submit" class="btn btn-primary">{{template "icon" "plus"}} Create</button>
 					</div>
 				</form>
 			</div>

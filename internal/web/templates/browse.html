@@ -8,9 +8,9 @@ SPDX-License-Identifier: EUPL-1.2
 	<div class="container-xl">
 		<div class="row g-2 align-items-center">
 			<div class="col">
-				<div class="page-pretitle">{{icon (formatIcon .Repository.Format)}} {{.Repository.Format}} repository</div>
+				<div class="page-pretitle">{{template "icon" (formatIcon .Repository.Format)}} {{.Repository.Format}} repository</div>
 				<h2 class="page-title">{{.Repository.Name}} <span class="ms-2">{{template "type-badge" .Repository.Type}}</span></h2>
-				{{if .Repository.RemoteURL}}<div class="text-secondary mt-1">{{icon "cloud-download"}} Caches <code>{{.Repository.RemoteURL}}</code></div>{{end}}
+				{{if .Repository.RemoteURL}}<div class="text-secondary mt-1">{{template "icon" "cloud-download"}} Caches <code>{{.Repository.RemoteURL}}</code></div>{{end}}
 			</div>
 		</div>
 	</div>
@@ -53,11 +53,11 @@ SPDX-License-Identifier: EUPL-1.2
 								{{range .Entries}}
 								<tr>
 									{{if .Dir}}
-									<td><span class="text-yellow me-2">{{icon "folder"}}</span><a href="/browse/{{$repo}}/{{path (print $prefix .Name)}}/">{{.Name}}/</a></td><td></td><td></td>
+									<td><span class="text-yellow me-2">{{template "icon" "folder"}}</span><a href="/browse/{{$repo}}/{{path (print $prefix .Name)}}/">{{.Name}}/</a></td><td></td><td></td>
 									{{else}}
-									<td><span class="text-secondary me-2">{{icon "file"}}</span><a href="/browse/{{$repo}}/{{path (print $prefix .Name)}}">{{.Name}}</a></td>
+									<td><span class="text-secondary me-2">{{template "icon" "file"}}</span><a href="/browse/{{$repo}}/{{path (print $prefix .Name)}}">{{.Name}}</a></td>
 									<td class="text-end text-nowrap">{{size .Size}}</td>
-									<td><a class="btn btn-ghost-secondary btn-sm" href="/repository/{{$repo}}/{{path (print $prefix .Name)}}" title="Download">{{icon "download"}}<span class="visually-hidden">Download {{.Name}}</span></a></td>
+									<td><a class="btn btn-ghost-secondary btn-sm" href="/repository/{{$repo}}/{{path (print $prefix .Name)}}" title="Download">{{template "icon" "download"}}<span class="visually-hidden">Download {{.Name}}</span></a></td>
 									{{end}}
 								</tr>
 								{{end}}
@@ -66,7 +66,7 @@ SPDX-License-Identifier: EUPL-1.2
 					</div>
 					{{else}}
 					<div class="empty">
-						<div class="empty-icon">{{icon "folder"}}</div>
+						<div class="empty-icon">{{template "icon" "folder"}}</div>
 						<p class="empty-title">This folder is empty</p>
 						<p class="empty-subtitle text-secondary">{{(typeInfo .Repository.Type).Empty}}</p>
 					</div>
@@ -80,7 +80,7 @@ SPDX-License-Identifier: EUPL-1.2
 					<div class="card-body">
 						{{with typeInfo .Repository.Type}}
 						<div class="d-flex mb-2">
-							<span class="avatar bg-{{.Color}}-lt me-3">{{icon .Icon}}</span>
+							<span class="avatar bg-{{.Color}}-lt me-3">{{template "icon" .Icon}}</span>
 							<div>
 								<div class="fw-bold">A {{.Name}} repository</div>
 								<div class="text-secondary small">{{.Summary}}</div>

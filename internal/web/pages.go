@@ -277,7 +277,7 @@ func (u *UI) login(
 		u.render(w, r, http.StatusUnauthorized, "login", loginData{Next: next, Username: username, Failed: true})
 		return
 	}
-	http.SetCookie(w, sessionCookie(r, token, int(auth.SessionTTL/time.Second)))
+	http.SetCookie(w, sessionCookie(token, int(auth.SessionTTL/time.Second)))
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
@@ -291,6 +291,6 @@ func (u *UI) logout(
 			return
 		}
 	}
-	http.SetCookie(w, sessionCookie(r, "", -1))
+	http.SetCookie(w, sessionCookie("", -1))
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }

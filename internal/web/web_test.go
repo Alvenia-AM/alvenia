@@ -123,7 +123,8 @@ func TestSigningInAndOut(t *testing.T) {
 	if ok.Status != http.StatusSeeOther || ok.Header.Get("Location") != "/search" {
 		t.Errorf("sign in = %d to %s", ok.Status, ok.Header.Get("Location"))
 	}
-	for _, attr := range []string{auth.SessionCookie + "=", "HttpOnly", "SameSite=Strict", "Max-Age=43200"} {
+	// Secure even over plain HTTP, as here: the session never travels unencrypted.
+	for _, attr := range []string{auth.SessionCookie + "=", "HttpOnly", "Secure", "SameSite=Strict", "Max-Age=43200"} {
 		if !strings.Contains(cookie, attr) {
 			t.Errorf("session cookie %q lacks %s", cookie, attr)
 		}
@@ -149,8 +150,27 @@ func TestSigningInAndOut(t *testing.T) {
 func TestPagesForbidForeignScriptsAndFraming(t *testing.T) {
 	env := newEnv(t)
 	csp := env.Do(t, http.MethodGet, "/login", nil, nil).Header.Get("Content-Security-Policy")
-	if !strings.Contains(csp, "default-src 'self'") || !strings.Contains(csp, "frame-ancestors 'none'") {
+	if !strings.Contains(csp, "default-src 'self'") || !strings.Contains(csp, "frame-ancestors 'none'") || !strings.Contains(csp, "base-uri 'none'") {
 		t.Errorf("Content-Security-Policy = %q", csp)
+	}
+}
+
+func TestPagesAndAssetsStayIsolatedFromOtherOrigins(t *testing.T) {
+	env := newEnv(t)
+	for _, target := range []string{"/login", "/static/alvenia.css"} {
+		h := env.Do(t, http.MethodGet, target, nil, nil).Header
+		for name, want := range map[string]string{
+			"Cross-Origin-Opener-Policy":   "same-origin",
+			"Cross-Origin-Embedder-Policy": "require-corp",
+			"Cross-Origin-Resource-Policy": "same-origin",
+		} {
+			if got := h.Get(name); got != want {
+				t.Errorf("%s: %s = %q, want %q", target, name, got, want)
+			}
+		}
+		if !strings.Contains(h.Get("Permissions-Policy"), "camera=()") {
+			t.Errorf("%s: Permissions-Policy = %q", target, h.Get("Permissions-Policy"))
+		}
 	}
 }
 
