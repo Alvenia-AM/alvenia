@@ -3,6 +3,9 @@
 # The standard linters, plus goheader (every Go file starts with the licence identifier) and gosec.
 # Run it with: golangci-lint run --config .github/golangci.yml
 version: "2"
+run:
+  # Paths, of the report and in it, from the repository root rather than from this .github directory.
+  relative-path-mode: wd
 linters:
   enable:
     - goheader
