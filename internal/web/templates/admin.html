@@ -20,7 +20,7 @@ SPDX-License-Identifier: EUPL-1.2
 			<div class="col-12">
 				<form class="card" id="quick-start" method="post" action="/admin/starter">
 					<div class="card-header">
-						<h3 class="card-title">{{icon "rocket"}} Quick start</h3>
+						<h3 class="card-title">{{template "icon" "rocket"}} Quick start</h3>
 					</div>
 					<div class="card-body">
 						<p class="text-secondary">One click creates, for an ecosystem, a hosted repository for what you publish, a proxy of the public registry and a group of both: the URL to give your clients.</p>
@@ -28,7 +28,7 @@ SPDX-License-Identifier: EUPL-1.2
 							<div class="col-md-3"><label class="form-label">Blob store <select class="form-select" name="blob_store">{{range .BlobStores}}<option>{{.Name}}</option>{{end}}</select></label></div>
 							<div class="col">
 								{{range .Starters}}
-								<button type="submit" class="btn btn-outline-primary me-2 mb-2" name="format" value="{{.}}">{{icon (formatIcon .)}} {{.}}</button>
+								<button type="submit" class="btn btn-outline-primary me-2 mb-2" name="format" value="{{.}}">{{template "icon" (formatIcon .)}} {{.}}</button>
 								{{end}}
 							</div>
 						</div>
@@ -50,7 +50,7 @@ SPDX-License-Identifier: EUPL-1.2
 								{{range .Repositories}}
 								<tr>
 									<td><a class="fw-bold" href="/browse/{{.Name}}/">{{.Name}}</a></td>
-									<td><span class="text-secondary me-1">{{icon (formatIcon .Format)}}</span>{{.Format}}</td>
+									<td><span class="text-secondary me-1">{{template "icon" (formatIcon .Format)}}</span>{{.Format}}</td>
 									<td>{{template "type-badge" .Type}}</td>
 									<td>{{if .RemoteURL}}<code>{{.RemoteURL}}</code>{{end}}</td>
 									<td class="text-end">{{if .CleanupUnusedDays}}{{.CleanupUnusedDays}} days{{end}}</td>

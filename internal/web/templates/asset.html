@@ -14,7 +14,7 @@ SPDX-License-Identifier: EUPL-1.2
 				<h2 class="page-title">{{.Name}}</h2>
 			</div>
 			<div class="col-auto ms-auto">
-				<a class="btn btn-primary" href="{{.Download}}">{{icon "download"}} Download</a>
+				<a class="btn btn-primary" href="{{.Download}}">{{template "icon" "download"}} Download</a>
 			</div>
 		</div>
 	</div>
@@ -69,7 +69,7 @@ SPDX-License-Identifier: EUPL-1.2
 						<div class="datagrid-title mt-3">SHA-256</div>
 						<div class="d-flex align-items-center">
 							<code class="text-break">{{.Asset.Digest}}</code>
-							<button type="button" class="btn btn-ghost-secondary btn-sm ms-2" data-copy="{{.Asset.Digest}}" title="Copy">{{icon "copy"}}<span class="visually-hidden">Copy the SHA-256</span></button>
+							<button type="button" class="btn btn-ghost-secondary btn-sm ms-2" data-copy="{{.Asset.Digest}}" title="Copy">{{template "icon" "copy"}}<span class="visually-hidden">Copy the SHA-256</span></button>
 						</div>
 					</div>
 				</div>

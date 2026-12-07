@@ -63,7 +63,6 @@ func parsePage(
 ) (*template.Template, error) {
 	return template.New("layout.html").Funcs(template.FuncMap{
 		"size":       humanSize,
-		"icon":       icon,
 		"formatIcon": formatIcon,
 		"typeInfo":   describeType,
 		"types": func() []typeInfo {
@@ -90,13 +89,6 @@ type statCard struct {
 	Color string
 	Value any
 	Label string
-}
-
-// icon draws a symbol of static/icons.svg.
-func icon(
-	name string,
-) template.HTML {
-	return template.HTML(`<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#` + template.HTMLEscapeString(name) + `"></use></svg>`)
 }
 
 // ago tells how long before now t was, for reading; the page shows the exact time on hover.
@@ -190,9 +182,14 @@ func secured(
 	h = http.NewCrossOriginProtection().Handler(h)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The stylesheet draws checkboxes and selects with data: images.
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+		// Every page and asset comes from this origin, which no other site may embed or script.
+		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+		w.Header().Set("Cross-Origin-Embedder-Policy", "require-corp")
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 		h.ServeHTTP(w, r)
 	})
 }
@@ -278,9 +275,9 @@ func safeNext(
 	return next
 }
 
-// sessionCookie sets the session token; a negative maxAge, in seconds, deletes the cookie.
+// sessionCookie sets the session token; a negative maxAge, in seconds, deletes the cookie. It is always
+// Secure: the web interface needs HTTPS, or localhost, which browsers treat as secure.
 func sessionCookie(
-	r *http.Request,
 	value string,
 	maxAge int,
 ) *http.Cookie {
@@ -290,7 +287,7 @@ func sessionCookie(
 		Path:     "/",
 		MaxAge:   maxAge,
 		HttpOnly: true,
-		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
+		Secure:   true,
 		SameSite: http.SameSiteStrictMode,
 	}
 }

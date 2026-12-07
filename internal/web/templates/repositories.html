@@ -11,7 +11,7 @@ SPDX-License-Identifier: EUPL-1.2
 				<h2 class="page-title">Repositories</h2>
 			</div>
 			<div class="col-auto ms-auto">
-				<a class="btn btn-outline-primary" href="/guide">{{icon "book"}} How it works</a>
+				<a class="btn btn-outline-primary" href="/guide">{{template "icon" "book"}} How it works</a>
 			</div>
 		</div>
 	</div>
@@ -26,7 +26,7 @@ SPDX-License-Identifier: EUPL-1.2
 					{{range types}}
 					<div class="col-md-4">
 						<div class="d-flex">
-							<span class="avatar bg-{{.Color}}-lt me-3">{{icon .Icon}}</span>
+							<span class="avatar bg-{{.Color}}-lt me-3">{{template "icon" .Icon}}</span>
 							<div>
 								<div class="fw-bold">{{.Name}}</div>
 								<div class="text-secondary small">{{.Summary}}</div>
@@ -69,11 +69,11 @@ SPDX-License-Identifier: EUPL-1.2
 									{{range .Repositories}}
 									<tr>
 										<td><a class="fw-bold" href="/browse/{{.Name}}/">{{.Name}}</a></td>
-										<td><span class="text-secondary me-1">{{icon (formatIcon .Format)}}</span>{{.Format}}</td>
+										<td><span class="text-secondary me-1">{{template "icon" (formatIcon .Format)}}</span>{{.Format}}</td>
 										<td>{{template "type-badge" .Type}}</td>
 										<td>
 											<code>/repository/{{.Name}}/</code>
-											<button type="button" class="btn btn-ghost-secondary btn-sm ms-1" data-copy="{{$base}}/repository/{{.Name}}/" title="Copy the URL">{{icon "copy"}}<span class="visually-hidden">Copy the URL of {{.Name}}</span></button>
+											<button type="button" class="btn btn-ghost-secondary btn-sm ms-1" data-copy="{{$base}}/repository/{{.Name}}/" title="Copy the URL">{{template "icon" "copy"}}<span class="visually-hidden">Copy the URL of {{.Name}}</span></button>
 										</td>
 									</tr>
 									{{end}}
@@ -82,16 +82,16 @@ SPDX-License-Identifier: EUPL-1.2
 						</div>
 						{{else}}
 						<div class="empty">
-							<div class="empty-icon">{{icon "server"}}</div>
+							<div class="empty-icon">{{template "icon" "server"}}</div>
 							<p class="empty-title">No repository you can read</p>
 							{{if $.User.Admin}}
 							<p class="empty-subtitle text-secondary">Create a hosted repository, a proxy of the public registry and a group of both, in one click.</p>
-							<div class="empty-action"><a class="btn btn-primary" href="/admin/#quick-start">{{icon "rocket"}} Quick start</a></div>
+							<div class="empty-action"><a class="btn btn-primary" href="/admin/#quick-start">{{template "icon" "rocket"}} Quick start</a></div>
 							{{else if $.User.UserID}}
 							<p class="empty-subtitle text-secondary">Ask an administrator for access.</p>
 							{{else}}
 							<p class="empty-subtitle text-secondary">Sign in to see more.</p>
-							<div class="empty-action"><a class="btn btn-primary" href="/login">{{icon "login"}} Sign in</a></div>
+							<div class="empty-action"><a class="btn btn-primary" href="/login">{{template "icon" "login"}} Sign in</a></div>
 							{{end}}
 						</div>
 						{{end}}
@@ -101,7 +101,7 @@ SPDX-License-Identifier: EUPL-1.2
 				<div class="col-lg-4">
 					<div class="card">
 						<div class="card-header">
-							<h3 class="card-title">{{icon "bolt"}} Latest files</h3>
+							<h3 class="card-title">{{template "icon" "bolt"}} Latest files</h3>
 						</div>
 						<div class="list-group list-group-flush">
 							{{range .Recent}}

@@ -16,7 +16,7 @@ Each format has three kinds of repositories: **hosted** (what you publish), **pr
 
 ## Running it
 
-Alvenia is one binary (`alvenia`) with one command per role, backed by PostgreSQL. The image runs `serve` by default.
+Alvenia is one binary (`alvenia`) with one command per role, backed by PostgreSQL. The image runs `serve` by default. The web interface needs HTTPS, usually from a reverse proxy, or `localhost`: its session cookie is never sent over plain HTTP. Build tools, which use tokens, work either way.
 
 ```sh
 docker run --rm -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia alvenia migrate
@@ -40,6 +40,7 @@ docker run -d -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia 
 | `create-admin` | creates an administrator, the password read from stdin            |
 | `serve`        | serves the repositories, the API and the web interface            |
 | `worker`       | runs the cleanup passes                                           |
+| `healthcheck`  | exits 0 when the local `serve` answers, the image's health check  |
 | `version`      | prints the version                                                |
 
 | Variable                   | Default | Meaning                                       |

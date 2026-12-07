@@ -24,7 +24,7 @@ SPDX-License-Identifier: EUPL-1.2
 			<div class="col-md-4">
 				<div class="card h-100">
 					<div class="card-body">
-						<span class="avatar avatar-lg bg-{{.Color}}-lt mb-3">{{icon .Icon}}</span>
+						<span class="avatar avatar-lg bg-{{.Color}}-lt mb-3">{{template "icon" .Icon}}</span>
 						<h3 class="card-title">{{.Name}}</h3>
 						<p class="text-secondary">{{.Summary}}</p>
 						<p class="mb-0">{{.Detail}}</p>
@@ -38,7 +38,7 @@ SPDX-License-Identifier: EUPL-1.2
 			<div class="col-lg-6">
 				<div class="card h-100">
 					<div class="card-header">
-						<h3 class="card-title">{{icon "upload"}} What happens when you publish</h3>
+						<h3 class="card-title">{{template "icon" "upload"}} What happens when you publish</h3>
 					</div>
 					<div class="card-body">
 						<ul class="steps steps-vertical">
@@ -53,7 +53,7 @@ SPDX-License-Identifier: EUPL-1.2
 			<div class="col-lg-6">
 				<div class="card h-100">
 					<div class="card-header">
-						<h3 class="card-title">{{icon "download"}} What happens when you download through a proxy</h3>
+						<h3 class="card-title">{{template "icon" "download"}} What happens when you download through a proxy</h3>
 					</div>
 					<div class="card-body">
 						<ul class="steps steps-vertical">
@@ -72,7 +72,7 @@ SPDX-License-Identifier: EUPL-1.2
 			<div class="card-header">
 				<ul class="nav nav-tabs card-header-tabs" data-bs-toggle="tabs">
 					{{range $i, $f := .Data}}
-					<li class="nav-item"><a href="#setup-{{$f.Format}}" class="nav-link{{if not $i}} active{{end}}" data-bs-toggle="tab">{{icon (formatIcon $f.Format)}} <span class="ms-1">{{$f.Label}}</span></a></li>
+					<li class="nav-item"><a href="#setup-{{$f.Format}}" class="nav-link{{if not $i}} active{{end}}" data-bs-toggle="tab">{{template "icon" (formatIcon $f.Format)}} <span class="ms-1">{{$f.Label}}</span></a></li>
 					{{end}}
 				</ul>
 			</div>
@@ -93,7 +93,7 @@ SPDX-License-Identifier: EUPL-1.2
 
 		<div class="card">
 			<div class="card-body">
-				<h3 class="card-title">{{icon "lock"}} Authentication</h3>
+				<h3 class="card-title">{{template "icon" "lock"}} Authentication</h3>
 				<p class="text-secondary mb-0">People sign in here with their password. Build tools use a token instead, created on the <a href="/tokens">My tokens</a> page or through <code>POST /api/v1/me/tokens</code>: it starts with <code>alv_</code> and goes where the client expects a password, or in an <code>Authorization: Bearer</code> header. A repository can also allow anonymous reads, for open source packages.</p>
 			</div>
 		</div>

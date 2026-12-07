@@ -1,13 +1,15 @@
 {{/*
 SPDX-License-Identifier: EUPL-1.2
 */ -}}
+{{define "icon"}}<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#{{.}}"></use></svg>{{end}}
+
 {{define "when"}}<time datetime="{{.Format "2006-01-02T15:04:05Z07:00"}}" title="{{.Format "2 Jan 2006 15:04 MST"}}">{{ago .}}</time>{{end}}
 
 {{define "toast"}}{{if .}}
 <div class="toast-container position-fixed top-0 end-0 p-3 mt-5">
 	<output class="toast show d-block" aria-live="polite" data-autohide>
 		<span class="toast-body d-flex align-items-center">
-			<span class="text-green me-2">{{icon "check"}}</span>{{.}}
+			<span class="text-green me-2">{{template "icon" "check"}}</span>{{.}}
 		</span>
 	</output>
 </div>
@@ -29,7 +31,7 @@ SPDX-License-Identifier: EUPL-1.2
 <div class="card card-sm">
 	<div class="card-body">
 		<div class="row align-items-center">
-			<div class="col-auto"><span class="avatar bg-{{.Color}}-lt">{{icon .Icon}}</span></div>
+			<div class="col-auto"><span class="avatar bg-{{.Color}}-lt">{{template "icon" .Icon}}</span></div>
 			<div class="col">
 				<div class="h2 mb-0">{{.Value}}</div>
 				<div class="text-secondary">{{.Label}}</div>
@@ -46,7 +48,7 @@ SPDX-License-Identifier: EUPL-1.2
 <div class="snippet-block mb-3">
 	<div class="d-flex align-items-center mb-1">
 		<span class="text-secondary small">{{.Title}}</span>
-		<button type="button" class="btn btn-ghost-secondary btn-sm ms-auto" data-copy>{{icon "copy"}} Copy<span class="visually-hidden"> {{.Title}}</span></button>
+		<button type="button" class="btn btn-ghost-secondary btn-sm ms-auto" data-copy>{{template "icon" "copy"}} Copy<span class="visually-hidden"> {{.Title}}</span></button>
 	</div>
 	<pre class="snippet">{{.Code}}</pre>
 </div>
@@ -60,6 +62,6 @@ SPDX-License-Identifier: EUPL-1.2
 <h4>Publish</h4>
 {{template "snippets" .Publish}}
 {{else}}
-<p class="text-secondary small mb-0">{{icon "info-circle"}} This repository is read-only: publish to a hosted repository, and it reaches the groups that include it.</p>
+<p class="text-secondary small mb-0">{{template "icon" "info-circle"}} This repository is read-only: publish to a hosted repository, and it reaches the groups that include it.</p>
 {{end}}
 {{end}}

@@ -3,9 +3,29 @@
 package web
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestAnIconNameCannotBreakOutOfItsSymbolReference(t *testing.T) {
+	page, err := parsePage("guide")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"check":            `<use href="/static/icons.svg#check">`,
+		`x"><script>y</x>`: `<use href="/static/icons.svg#x%22%3e%3cscript%3ey%3c%2fx%3e">`,
+	} {
+		var b strings.Builder
+		if err := page.ExecuteTemplate(&b, "icon", name); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(b.String(), want) || strings.Contains(b.String(), "<script>") {
+			t.Errorf("icon %q = %s, want %s", name, b.String(), want)
+		}
+	}
+}
 
 func TestHumanSize(t *testing.T) {
 	for n, want := range map[int64]string{
