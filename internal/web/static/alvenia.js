@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EUPL-1.2
+
 // The label each copy button had before any click, so a click during a message never keeps the message.
 const copyLabels = new WeakMap();
 

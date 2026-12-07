@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EUPL-1.2
+
 // Package blob stores artifact contents, addressed by their SHA-256 digest.
 //
 // A blob is immutable and named after the digest of its bytes, so two assets

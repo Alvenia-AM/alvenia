@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EUPL-1.2
+
 // Package web is the browser interface: server-rendered pages enhanced with htmx,
 // embedded in the binary.
 package web

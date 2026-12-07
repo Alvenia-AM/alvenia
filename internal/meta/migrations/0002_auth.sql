@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: EUPL-1.2
 ALTER TABLE repositories ADD COLUMN anonymous_read boolean NOT NULL DEFAULT false;
 
 CREATE TABLE users (

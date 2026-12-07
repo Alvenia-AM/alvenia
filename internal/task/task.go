@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EUPL-1.2
+
 // Package task runs the background work of the worker role.
 //
 // Each pass applies the cleanup policy of every repository (assets unused for

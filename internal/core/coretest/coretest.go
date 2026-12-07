@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EUPL-1.2
+
 // Package coretest runs the real server on a test database and file blob store.
 package coretest
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EUPL-1.2
+
 // Package config reads the settings of the alvenia binary from its environment.
 package config
 

@@ -1,4 +1,5 @@
 ---
+# SPDX-License-Identifier: EUPL-1.2
 # Local dev stack: nginx (HTTPS) in front of alvenia serve and worker, with PostgreSQL and a file blob store. See README.md.
 
 name: alvenia

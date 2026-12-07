@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EUPL-1.2
+
 // Command alvenia is the single binary of the artifact repository manager.
 package main
 

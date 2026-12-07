@@ -1,3 +1,6 @@
+{{/*
+SPDX-License-Identifier: EUPL-1.2
+*/ -}}
 {{define "when"}}<time datetime="{{.Format "2006-01-02T15:04:05Z07:00"}}" title="{{.Format "2 Jan 2006 15:04 MST"}}">{{ago .}}</time>{{end}}
 
 {{define "toast"}}{{if .}}

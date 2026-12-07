@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EUPL-1.2
+
 // Package oci serves the OCI Distribution API that docker, podman and containerd push to and pull from.
 //
 // Clients only address a registry at its root, so the API is served under /v2/,

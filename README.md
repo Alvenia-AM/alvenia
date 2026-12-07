@@ -1,8 +1,8 @@
 # Alvenia
 
-[![CI](https://github.com/Alvenia-AM/alvenia/actions/workflows/ci.yml/badge.svg)](https://github.com/Alvenia-AM/alvenia/actions/workflows/ci.yml) [![Quality gate](https://sonarcloud.io/api/project_badges/measure?project=alvenia-am_alvenia&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=alvenia-am_alvenia) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Alvenia-AM/alvenia/badge)](https://scorecard.dev/viewer/?uri=github.com/Alvenia-AM/alvenia)
+[![CI](https://github.com/Alvenia-AM/alvenia/actions/workflows/ci.yml/badge.svg)](https://github.com/Alvenia-AM/alvenia/actions/workflows/ci.yml) [![Quality gate](https://sonarcloud.io/api/project_badges/measure?project=alvenia-am_alvenia&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=alvenia-am_alvenia) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Alvenia-AM/alvenia/badge)](https://scorecard.dev/viewer/?uri=github.com/Alvenia-AM/alvenia) [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17682/badge)](https://www.bestpractices.dev/projects/17682) [![License: EUPL-1.2](https://img.shields.io/badge/license-EUPL--1.2-blue)](LICENSE) [![CLA assistant](https://cla-assistant.io/readme/badge/Alvenia-AM/alvenia)](https://cla-assistant.io/Alvenia-AM/alvenia)
 
-European artifact repository manager: it stores, proxies and serves build artifacts and packages, as an alternative to Sonatype Nexus and JFrog Artifactory. Architecture decisions are in [PROJECT.md](PROJECT.md), changes in [CHANGELOG.md](CHANGELOG.md), how to report a vulnerability in [SECURITY.md](SECURITY.md), and the rules of the community in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+European artifact repository manager: it stores, proxies and serves build artifacts and packages, as an alternative to Sonatype Nexus and JFrog Artifactory. Architecture decisions are in [PROJECT.md](PROJECT.md), changes in [CHANGELOG.md](CHANGELOG.md), how to report a vulnerability in [SECURITY.md](.github/SECURITY.md), and the rules of the community in [CODE_OF_CONDUCT.md](.github/CODE_OF_CONDUCT.md). The configuration of the tools (lint, release, Sonar, Renovate) lives under `.github/`.
 
 Each format has three kinds of repositories: **hosted** (what you publish), **proxy** (a cache of a public registry) and **group** (one URL resolving through several repositories, first match wins).
 
@@ -124,7 +124,9 @@ The [dev stack](docker/dev-stack/README.md) runs the whole application locally w
 docker run --rm --network host -u "$(id -u):$(id -g)" -e HOME=/tmp -e TEST_DATABASE_URL="postgres://alvenia:$POSTGRES_PASSWORD@127.0.0.1:55433/alvenia?sslmode=disable" -v "$PWD:/src" -w /src golang:1.27 go test -race ./...
 ```
 
-`test/clients/run.sh` runs the real clients (curl, mvn, npm, docker, pip and twine) against a fresh server in containers; it needs Docker and Internet access. On every push and pull request, the CI checks that the module is tidy, runs go vet, golangci-lint, the tests with the race detector against PostgreSQL 17 and govulncheck, then the SonarQube Cloud analysis. Dependencies, actions and base images are pinned and kept up to date by Renovate.
+`test/clients/run.sh` runs the real clients (curl, mvn, npm, docker, pip and twine) against a fresh server in containers; it needs Docker and Internet access. The linters run with `golangci-lint run --config .github/golangci.yml ./...`. On every push and pull request, the CI checks that the module is tidy, runs go vet, golangci-lint, the tests with the race detector against PostgreSQL 17 and govulncheck, checks that every file declares its licence ([REUSE](https://reuse.software)) and that every dependency is under a licence the EUPL can include, then runs the SonarQube Cloud analysis. Dependencies, actions and base images are pinned and kept up to date by Renovate.
+
+Contributions are welcome: see [CONTRIBUTING.md](.github/CONTRIBUTING.md).
 
 ## Releases
 
@@ -141,3 +143,7 @@ cosign verify --certificate-identity-regexp '^https://github.com/Alvenia-AM/alve
 ```sh
 gh attestation verify alvenia_<version>_linux_amd64.tar.gz --repo Alvenia-AM/alvenia
 ```
+
+## License
+
+Copyright (c) 2026 SOBER-IT. Alvenia is licensed under the [European Union Public Licence v1.2](LICENSE) only (EUPL-1.2). Contributions are accepted under the [Contributor License Agreement](.github/CLA.md). Third-party files keep their own licences, listed in [REUSE.toml](REUSE.toml) with their texts in [LICENSES/](LICENSES).

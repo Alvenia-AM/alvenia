@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EUPL-1.2
+
 // Package admin holds the administration rules shared by the REST API and the web interface:
 // what a valid repository, group, user or permission is, and how it is created.
 package admin

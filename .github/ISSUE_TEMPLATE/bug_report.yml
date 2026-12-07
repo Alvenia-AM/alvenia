@@ -1,11 +1,12 @@
 ---
+# SPDX-License-Identifier: EUPL-1.2
 name: Bug report
 description: Something does not work as documented.
 labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: A vulnerability is never reported here; see SECURITY.md.
+      value: A vulnerability is never reported here; see .github/SECURITY.md.
   - type: input
     id: version
     attributes:

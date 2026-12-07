@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EUPL-1.2
+
 // Package server assembles every HTTP surface of the binary over one database.
 package server
 

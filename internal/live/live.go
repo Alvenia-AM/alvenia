@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EUPL-1.2
+
 // Package live relays the assets saved by any instance to the browser pages watching them.
 //
 // Saving an asset notifies a PostgreSQL channel of its schema within the same transaction, so a

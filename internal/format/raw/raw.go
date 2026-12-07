@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EUPL-1.2
+
 // Package raw serves arbitrary files at arbitrary paths: GET, HEAD, PUT and DELETE.
 package raw
 

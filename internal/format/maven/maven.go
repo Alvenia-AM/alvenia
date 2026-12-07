@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: EUPL-1.2
+
 // Package maven serves the Maven 2 repository layout that mvn and Gradle deploy to and resolve from.
 //
 // A hosted repository enforces the strict layout and refuses to redeploy a

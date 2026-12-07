@@ -1,4 +1,5 @@
 ---
+# SPDX-License-Identifier: EUPL-1.2
 # Every push and pull request: tidy module, vet, lint, race-checked tests on PostgreSQL, known
 # vulnerabilities, then the SonarQube Cloud analysis with coverage. Actions are pinned by commit.
 name: CI
@@ -34,7 +35,7 @@ jobs:
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a  # v9.3.0
         with:
           version: v2.15.0
-          args: --output.checkstyle.path=golangci-lint.xml
+          args: --config .github/golangci.yml --output.checkstyle.path=golangci-lint.xml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with:
@@ -83,6 +84,22 @@ jobs:
         with:
           go-version-file: go.mod
 
+  licences:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # Every file declares its copyright and licence (REUSE.toml, SPDX headers, LICENSES/).
+      - uses: fsfe/reuse-action@676e2d560c9a403aa252096d99fcab3e1132b0f5  # v6.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Every linked dependency is under a permissive licence, which the EUPL-1.2 can include.
+      - name: Dependency licences
+        run: go run github.com/google/go-licenses/v2@v2.0.1 check ./... --ignore github.com/alvenia-am/alvenia --allowed_licenses=Apache-2.0,BSD-2-Clause,BSD-3-Clause,ISC,MIT,PostgreSQL,0BSD,MPL-2.0
+
   sonar:
     needs: [lint, test]
     runs-on: ubuntu-latest
@@ -103,5 +120,6 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
           args: >
+            -Dproject.settings=.github/sonar-project.properties
             -Dsonar.go.coverage.reportPaths=reports/coverage/coverage.out
             -Dsonar.go.golangci-lint.reportPaths=reports/golangci-lint/golangci-lint.xml
