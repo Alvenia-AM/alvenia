@@ -30,6 +30,7 @@ const (
 	cmdMigrate     = "migrate"
 	cmdCreateAdmin = "create-admin"
 	cmdWorker      = "worker"
+	cmdHealthcheck = "healthcheck"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -39,6 +40,7 @@ const usage = `usage: alvenia <command>
 
 commands:
   create-admin <username>  create an administrator, its password read from stdin
+  healthcheck              exit 0 when the local server answers /healthz
   migrate                  apply the database migrations
   serve                    run the HTTP server
   version                  print the version
@@ -79,7 +81,7 @@ func run(
 			return exitFailure
 		}
 		return exitOK
-	case cmdServe, cmdMigrate, cmdCreateAdmin, cmdWorker:
+	case cmdServe, cmdMigrate, cmdCreateAdmin, cmdWorker, cmdHealthcheck:
 		if args[0] == cmdCreateAdmin && len(args) != 2 {
 			writeUsage(stderr, "create-admin takes the username\n\n")
 			return exitUsage
@@ -90,9 +92,10 @@ func run(
 			return exitConfig
 		}
 		commands := map[string]func(context.Context, config.Config, *slog.Logger) error{
-			cmdServe:   serve,
-			cmdMigrate: migrateDatabase,
-			cmdWorker:  work,
+			cmdServe:       serve,
+			cmdMigrate:     migrateDatabase,
+			cmdWorker:      work,
+			cmdHealthcheck: healthcheck,
 			cmdCreateAdmin: func(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 				return createAdmin(ctx, cfg, logger, args[1], stdin)
 			},
