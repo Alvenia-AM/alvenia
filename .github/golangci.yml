@@ -1,13 +1,29 @@
 ---
 # SPDX-License-Identifier: EUPL-1.2
-# The standard linters, plus goheader: every Go file starts with the licence identifier.
+# The standard linters, plus goheader (every Go file starts with the licence identifier) and gosec.
 # Run it with: golangci-lint run --config .github/golangci.yml
 version: "2"
 linters:
   enable:
     - goheader
+    - gosec
   settings:
     goheader:
       # REUSE-IgnoreStart
       template: "SPDX-License-Identifier: EUPL-1.2"
       # REUSE-IgnoreEnd
+  exclusions:
+    rules:
+      # The proxy only joins the requested path to the remote URL its administrator set, so a client never
+      # picks the host; internal addresses are refused when dialling (core.OutboundControl).
+      - path: internal/core/proxy\.go
+        linters: [gosec]
+        text: "G704"
+      # PyPI redirects to its own canonical project page, /repository/..., with a validated project name.
+      - path: internal/format/pypi/(pypi|simple)\.go
+        linters: [gosec]
+        text: "G710"
+      # Memory is bounded (32 MiB, the rest spills to disk); a size limit per repository is to come.
+      - path: internal/format/pypi/upload\.go
+        linters: [gosec]
+        text: "G120"
