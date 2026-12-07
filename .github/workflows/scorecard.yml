@@ -16,7 +16,10 @@ jobs:
   analysis:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # A job that names permissions loses the workflow's: reading the code and the runs is restated here.
     permissions:
+      contents: read
+      actions: read
       security-events: write
       id-token: write
     steps:
