@@ -43,11 +43,12 @@ docker run -d -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia 
 | `healthcheck`  | exits 0 when the local `serve` answers, the image's health check  |
 | `version`      | prints the version                                                |
 
-| Variable                   | Default | Meaning                                       |
-|----------------------------|---------|-----------------------------------------------|
-| `ALVENIA_DATABASE_URL`    |         | PostgreSQL connection string, required        |
-| `ALVENIA_LISTEN`          | `:8081` | address `serve` binds                         |
-| `ALVENIA_WORKER_INTERVAL` | `1h`    | time between two cleanup passes of `worker`   |
+| Variable                       | Default | Meaning                                                                  |
+|--------------------------------|---------|--------------------------------------------------------------------------|
+| `ALVENIA_DATABASE_URL`         |         | PostgreSQL connection string, required                                   |
+| `ALVENIA_LISTEN`               | `:8081` | address `serve` binds                                                    |
+| `ALVENIA_WORKER_INTERVAL`      | `1h`    | time between two cleanup passes of `worker`                              |
+| `ALVENIA_PROXY_ALLOW_NETWORKS` |         | internal networks proxies may reach, such as `10.0.0.0/8,192.168.1.0/24` |
 
 Several `serve` instances can share the database and an S3 blob store. Docker uploads in progress are held by the instance that started them, so `/v2/` needs sticky sessions behind a load balancer. The home and folder pages refresh themselves through a WebSocket on `/ws`, fed by every instance through PostgreSQL notifications: a reverse proxy must pass the `Upgrade` and `Connection` headers there, as `docker/dev-stack/nginx/default.conf.template` does.
 
@@ -72,6 +73,8 @@ curl -u admin -H 'Content-Type: application/json' -d '{"name":"maven-public","fo
 ```
 
 An S3 blob store takes `{"endpoint", "region", "bucket", "prefix", "access_key", "secret_key", "insecure"}`; its secret key is never returned. A repository also takes `anonymous_read` (anyone may download), `metadata_max_age_seconds` (how long a proxy trusts a cached index, 86400 by default) and `cleanup_unused_days` (the worker deletes assets unused for that long).
+
+A proxy never connects to a loopback, private or link-local address, even when its remote redirects there, so a compromised remote cannot make Alvenia read the internal network. A remote, or an HTTP proxy, hosted on that network is allowed with `ALVENIA_PROXY_ALLOW_NETWORKS`.
 
 | Endpoint                                                       | Use                                    |
 |----------------------------------------------------------------|----------------------------------------|

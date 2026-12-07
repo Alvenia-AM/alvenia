@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
+	"strings"
 	"time"
 )
 
@@ -18,6 +20,9 @@ type Config struct {
 	DatabaseURL string
 	// WorkerInterval separates two cleanup passes of the worker.
 	WorkerInterval time.Duration
+	// ProxyAllowNetworks are the internal networks the proxy may reach, such as a remote on the company
+	// network; every other loopback, private or link-local address is refused.
+	ProxyAllowNetworks []netip.Prefix
 }
 
 const defaultListen = ":8081"
@@ -43,6 +48,15 @@ func Load(
 	}
 	if _, _, err := net.SplitHostPort(cfg.Listen); err != nil {
 		return Config{}, fmt.Errorf("ALVENIA_LISTEN %q: %w", cfg.Listen, err)
+	}
+	if v := getenv("ALVENIA_PROXY_ALLOW_NETWORKS"); v != "" {
+		for _, s := range strings.Split(v, ",") {
+			p, err := netip.ParsePrefix(strings.TrimSpace(s))
+			if err != nil {
+				return Config{}, fmt.Errorf("ALVENIA_PROXY_ALLOW_NETWORKS %q must list networks such as 10.0.0.0/8: %w", v, err)
+			}
+			cfg.ProxyAllowNetworks = append(cfg.ProxyAllowNetworks, p.Masked())
+		}
 	}
 	return cfg, nil
 }

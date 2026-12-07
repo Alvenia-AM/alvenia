@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/alvenia-am/alvenia/internal/config"
+	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/format/maven"
 	"github.com/alvenia-am/alvenia/internal/format/npm"
 	"github.com/alvenia-am/alvenia/internal/format/oci"
@@ -54,7 +55,14 @@ func serveListener(
 	defer pool.Close()
 	// No overall timeout: a proxied download of several GB is legitimate; stalls are caught per phase.
 	client := &http.Client{Transport: &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
+		Proxy: http.ProxyFromEnvironment,
+		// Refuses the internal addresses a remote could send the proxy to; an HTTP proxy on the company
+		// network must be in ALVENIA_PROXY_ALLOW_NETWORKS too.
+		DialContext: (&net.Dialer{
+			Timeout:   30 * time.Second,
+			KeepAlive: 30 * time.Second,
+			Control:   core.OutboundControl(cfg.ProxyAllowNetworks),
+		}).DialContext,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: 60 * time.Second,
 		IdleConnTimeout:       90 * time.Second,

@@ -3,6 +3,8 @@
 package config
 
 import (
+	"net/netip"
+	"slices"
 	"testing"
 	"time"
 )
@@ -45,6 +47,28 @@ func TestLoadRejectsAnAddressWithoutPort(t *testing.T) {
 func TestLoadRequiresADatabase(t *testing.T) {
 	if _, err := Load(env(nil)); err == nil {
 		t.Error("Load accepted a configuration without ALVENIA_DATABASE_URL")
+	}
+}
+
+func TestLoadReadsTheNetworksTheProxyMayReach(t *testing.T) {
+	base := map[string]string{"ALVENIA_DATABASE_URL": "postgres://db/alvenia"}
+	if cfg, err := Load(env(base)); err != nil || len(cfg.ProxyAllowNetworks) != 0 {
+		t.Errorf("default = %v, %v, want no internal network", cfg.ProxyAllowNetworks, err)
+	}
+	base["ALVENIA_PROXY_ALLOW_NETWORKS"] = "10.0.0.0/8, 192.168.1.7/24,fd00::/8"
+	cfg, err := Load(env(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("192.168.1.0/24"), netip.MustParsePrefix("fd00::/8")}
+	if !slices.Equal(cfg.ProxyAllowNetworks, want) {
+		t.Errorf("networks = %v, want %v", cfg.ProxyAllowNetworks, want)
+	}
+	for _, bad := range []string{"10.0.0.1", "intranet", "10.0.0.0/8,"} {
+		base["ALVENIA_PROXY_ALLOW_NETWORKS"] = bad
+		if _, err := Load(env(base)); err == nil {
+			t.Errorf("networks %q accepted", bad)
+		}
 	}
 }
 
