@@ -28,6 +28,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version-file: go.mod
+          # A release builds from scratch: a cache written by another workflow could end up in the binaries.
+          cache: false
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
       - name: Release notes from CHANGELOG.md
@@ -79,6 +81,13 @@ jobs:
           case "$version" in *-*) ;; *) tags="$tags,$IMAGE:latest" ;; esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
+      # Nothing is pushed while the image carries a fixable HIGH or CRITICAL vulnerability.
+      - name: Trivy
+        env:
+          TRIVY: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+        run: |
+          docker buildx build --load -t alvenia:scan .
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed alvenia:scan
       - id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:

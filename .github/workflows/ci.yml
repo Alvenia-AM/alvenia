@@ -100,6 +100,73 @@ jobs:
       - name: Dependency licences
         run: go run github.com/google/go-licenses/v2@v2.0.1 check ./... --ignore github.com/alvenia-am/alvenia --allowed_licenses=Apache-2.0,BSD-2-Clause,BSD-3-Clause,ISC,MIT,PostgreSQL,0BSD,MPL-2.0
 
+  workflows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # Script injection, token permissions, dangerous triggers and cache poisoning in the workflows.
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1  # v0.9.2
+        with:
+          version: 1.33.1
+          advanced-security: false
+      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387  # v3.5.0
+        with:
+          dockerfile: Dockerfile
+
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+        env:
+          POSTGRES_USER: alvenia
+          POSTGRES_DB: alvenia
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U alvenia"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Run by digest: the March 2026 compromise of Trivy's actions and tags spared images pinned this way.
+      TRIVY: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+      ZAP: zaproxy/zap-stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
+      DATABASE: postgres://alvenia@127.0.0.1:5432/alvenia?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image
+        run: docker build -t alvenia:ci .
+      # Fixable HIGH and CRITICAL vulnerabilities of the image, and misconfigurations of the Dockerfile.
+      - name: Trivy
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed alvenia:ci
+          docker run --rm -v "$PWD:/src:ro" "$TRIVY" config --exit-code 1 /src/Dockerfile
+      - name: Start Alvenia
+        run: |
+          docker run --rm --network host -e ALVENIA_DATABASE_URL="$DATABASE" alvenia:ci migrate
+          docker run -d --name alvenia --network host -e ALVENIA_DATABASE_URL="$DATABASE" alvenia:ci serve
+          for _ in $(seq 30); do docker exec alvenia /alvenia healthcheck && exit 0; sleep 1; done
+          docker logs alvenia
+          exit 1
+      # OWASP ZAP baseline: passive scan of the pages; a FAIL rule breaks the build, warnings go to the report.
+      - name: ZAP baseline
+        run: |
+          mkdir -m 777 zap
+          docker run --rm --network host -v "$PWD/zap:/zap/wrk" "$ZAP" zap-baseline.py -t http://127.0.0.1:8081/ -I -r report.html
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: zap-report
+          path: zap/report.html
+
   sonar:
     needs: [lint, test]
     runs-on: ubuntu-latest
