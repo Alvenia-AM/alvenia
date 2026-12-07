@@ -1,0 +1,107 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/alvenia-am/alvenia/internal/meta"
+)
+
+// UserAgent names the proxy to the remotes it fetches from.
+const UserAgent = "Alvenia (+https://github.com/alvenia-am/alvenia)"
+
+// remoteGet asks the remote for path, through the format when it is a Fetcher.
+func (s *Service) remoteGet(
+	ctx context.Context,
+	repo meta.Repository,
+	path string,
+	url string,
+) (*http.Response, error) {
+	if f, ok := s.formats[repo.Format].(Fetcher); ok {
+		return f.Fetch(ctx, s.client, repo, path)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	// Maven Central, behind Cloudflare, answers 429 to the default Go user agent.
+	req.Header.Set("User-Agent", UserAgent)
+	return s.client.Do(req)
+}
+
+func (s *Service) proxied(
+	ctx context.Context,
+	repo meta.Repository,
+	path string,
+) (Content, error) {
+	cached, err := s.db.Asset(ctx, repo.ID, path)
+	found := err == nil
+	if err != nil && !errors.Is(err, meta.ErrNotFound) {
+		return Content{}, err
+	}
+	if found && s.fresh(repo, cached) {
+		return s.open(ctx, repo, cached)
+	}
+	fetched, err := s.fetch(ctx, repo, path)
+	switch {
+	case err == nil:
+		return s.open(ctx, repo, fetched)
+	case errors.Is(err, ErrNotFound):
+		return Content{}, err
+	case found:
+		s.logger.Warn("remote failed, serving the cached copy", "repository", repo.Name, "path", path, "error", err)
+		return s.open(ctx, repo, cached)
+	default:
+		return Content{}, err
+	}
+}
+
+// fresh reports whether a cached asset can be served without asking the remote.
+func (s *Service) fresh(
+	repo meta.Repository,
+	asset meta.Asset,
+) bool {
+	f, ok := s.formats[repo.Format]
+	if !ok || !f.Mutable(asset.Path) {
+		return true
+	}
+	return s.now().Sub(asset.VerifiedAt) < repo.MetadataMaxAge
+}
+
+// fetch downloads path from the remote into the cache; concurrent calls for one path share one download.
+func (s *Service) fetch(
+	ctx context.Context,
+	repo meta.Repository,
+	path string,
+) (meta.Asset, error) {
+	key := fmt.Sprintf("%d/%s", repo.ID, path)
+	v, err, _ := s.fetches.Do(key, func() (any, error) {
+		// Detached from the first caller, so its disconnect does not fail the others waiting on the same fetch.
+		ctx := context.WithoutCancel(ctx)
+		url := strings.TrimSuffix(repo.RemoteURL, "/") + "/" + path
+		resp, err := s.remoteGet(ctx, repo, path, url)
+		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrRemote) {
+			return nil, err
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%w: fetch %s: %v", ErrRemote, url, err)
+		}
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+		switch {
+		case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
+			return nil, fmt.Errorf("%s on remote of %s: %w", path, repo.Name, ErrNotFound)
+		case resp.StatusCode != http.StatusOK:
+			return nil, fmt.Errorf("%w: fetch %s: remote answered %s", ErrRemote, url, resp.Status)
+		}
+		return s.save(ctx, repo, path, resp.Header.Get("Content-Type"), nil, resp.Body)
+	})
+	if err != nil {
+		return meta.Asset{}, err
+	}
+	return v.(meta.Asset), nil
+}

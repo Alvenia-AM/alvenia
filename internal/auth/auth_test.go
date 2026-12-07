@@ -1,0 +1,352 @@
+package auth_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/alvenia-am/alvenia/internal/auth"
+	"github.com/alvenia-am/alvenia/internal/core/coretest"
+	"github.com/alvenia-am/alvenia/internal/format/raw"
+	"github.com/alvenia-am/alvenia/internal/meta"
+)
+
+type world struct {
+	env    *coretest.Env
+	userID int64
+}
+
+// newWorld has a private and a public hosted repository, each holding "file",
+// and a user "dev" with password "dev-password" and no permission yet.
+func newWorld(
+	t *testing.T,
+) *world {
+	env := coretest.New(t, raw.Format{})
+	for _, r := range []meta.Repository{
+		{Name: "private", Format: "raw", Type: meta.Hosted},
+		{Name: "public", Format: "raw", Type: meta.Hosted, AnonymousRead: true},
+	} {
+		env.Repository(t, r)
+		if resp := env.Do(t, http.MethodPut, "/repository/"+r.Name+"/file", strings.NewReader("content"), nil); resp.Status != http.StatusCreated {
+			t.Fatalf("admin PUT = %d", resp.Status)
+		}
+	}
+	id, err := env.Auth.CreateUser(context.Background(), "dev", "dev-password", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &world{env: env, userID: id}
+}
+
+func (w *world) as(
+	user string,
+	password string,
+) {
+	w.env.User = user
+	w.env.Password = password
+}
+
+func (w *world) status(
+	t *testing.T,
+	method string,
+	repo string,
+) int {
+	t.Helper()
+	var body *strings.Reader
+	if method == http.MethodPut {
+		body = strings.NewReader("new")
+	} else {
+		body = strings.NewReader("")
+	}
+	return w.env.Do(t, method, "/repository/"+repo+"/file", body, nil).Status
+}
+
+func (w *world) grant(
+	t *testing.T,
+	repo string,
+	p auth.Permission,
+) {
+	t.Helper()
+	r, err := w.env.DB.RepositoryByName(context.Background(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.env.Auth.Grant(context.Background(), w.userID, r.ID, p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAnonymousReadsOnlyOpenRepositoriesAndNeverWrites(t *testing.T) {
+	w := newWorld(t)
+	w.as("", "")
+	cases := []struct {
+		method string
+		repo   string
+		want   int
+	}{
+		{http.MethodGet, "public", http.StatusOK},
+		{http.MethodGet, "private", http.StatusUnauthorized},
+		{http.MethodPut, "public", http.StatusUnauthorized},
+	}
+	for _, c := range cases {
+		if got := w.status(t, c.method, c.repo); got != c.want {
+			t.Errorf("anonymous %s %s = %d, want %d", c.method, c.repo, got, c.want)
+		}
+	}
+}
+
+func TestAUserNeedsAPermissionOnTheRepository(t *testing.T) {
+	w := newWorld(t)
+	w.as("dev", "dev-password")
+	if got := w.status(t, http.MethodGet, "private"); got != http.StatusForbidden {
+		t.Errorf("GET without permission = %d, want 403", got)
+	}
+
+	w.grant(t, "private", auth.Read)
+	if got := w.status(t, http.MethodGet, "private"); got != http.StatusOK {
+		t.Errorf("GET with read = %d, want 200", got)
+	}
+	if got := w.status(t, http.MethodPut, "private"); got != http.StatusForbidden {
+		t.Errorf("PUT with read = %d, want 403", got)
+	}
+
+	w.grant(t, "private", auth.Write)
+	if got := w.status(t, http.MethodPut, "private"); got != http.StatusCreated {
+		t.Errorf("PUT with write = %d, want 201", got)
+	}
+	if got := w.status(t, http.MethodDelete, "private"); got != http.StatusNoContent {
+		t.Errorf("DELETE with write = %d, want 204", got)
+	}
+}
+
+func TestWrongCredentialsAreRejectedEvenOnAnOpenRepository(t *testing.T) {
+	w := newWorld(t)
+	for _, creds := range [][2]string{{"dev", "wrong"}, {"nobody", "dev-password"}, {"dev", auth.TokenPrefix + "forged"}} {
+		w.as(creds[0], creds[1])
+		if got := w.status(t, http.MethodGet, "public"); got != http.StatusUnauthorized {
+			t.Errorf("%s / %s on a public repository = %d, want 401", creds[0], creds[1], got)
+		}
+	}
+}
+
+func TestATokenAuthenticatesAsItsUser(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	w.grant(t, "private", auth.Read)
+	token, err := w.env.Auth.CreateToken(ctx, w.userID, "ci", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w.as("dev", token)
+	if got := w.status(t, http.MethodGet, "private"); got != http.StatusOK {
+		t.Errorf("token as a Basic password = %d, want 200", got)
+	}
+	w.as("admin", token)
+	if got := w.status(t, http.MethodGet, "private"); got != http.StatusUnauthorized {
+		t.Errorf("dev's token under the admin name = %d, want 401", got)
+	}
+
+	w.as("", "")
+	resp := w.env.Do(t, http.MethodGet, "/repository/private/file", nil, http.Header{"Authorization": {"Bearer " + token}})
+	if resp.Status != http.StatusOK {
+		t.Errorf("Bearer token = %d, want 200", resp.Status)
+	}
+
+	past := time.Now().Add(-time.Minute)
+	expired, err := w.env.Auth.CreateToken(ctx, w.userID, "old", &past)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.as("dev", expired)
+	if got := w.status(t, http.MethodGet, "private"); got != http.StatusUnauthorized {
+		t.Errorf("expired token = %d, want 401", got)
+	}
+}
+
+func TestAPermissionOnAGroupCoversItsMembers(t *testing.T) {
+	w := newWorld(t)
+	private, err := w.env.DB.RepositoryByName(context.Background(), "private")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.env.Group(t, "all", "raw", private)
+	w.grant(t, "all", auth.Read)
+	w.as("dev", "dev-password")
+	if got := w.status(t, http.MethodGet, "all"); got != http.StatusOK {
+		t.Errorf("GET through the group = %d, want 200", got)
+	}
+	if got := w.status(t, http.MethodGet, "private"); got != http.StatusForbidden {
+		t.Errorf("GET on the member itself = %d, want 403", got)
+	}
+}
+
+func TestCreateUserRequiresCredentials(t *testing.T) {
+	w := newWorld(t)
+	for _, c := range [][2]string{{"", "x"}, {"x", ""}} {
+		if _, err := w.env.Auth.CreateUser(context.Background(), c[0], c[1], false); err == nil {
+			t.Errorf("CreateUser(%q, %q) accepted", c[0], c[1])
+		}
+	}
+	if _, err := w.env.Auth.CreateUser(context.Background(), "dev", "again", false); err == nil {
+		t.Error("a second user named dev was accepted")
+	}
+}
+
+func TestUsersAreListedFoundAndRevoked(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	users, err := w.env.Auth.Users(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(users) != 2 || users[0].Username != "admin" || !users[0].Admin || users[1].Username != "dev" || users[1].Admin {
+		t.Errorf("Users = %+v", users)
+	}
+	dev, err := w.env.Auth.UserByName(ctx, "dev")
+	if err != nil || dev.UserID != w.userID {
+		t.Errorf("UserByName = %+v, %v", dev, err)
+	}
+	if _, err := w.env.Auth.UserByName(ctx, "nobody"); !errors.Is(err, meta.ErrNotFound) {
+		t.Errorf("unknown user = %v, want ErrNotFound", err)
+	}
+
+	w.grant(t, "private", auth.Read)
+	private, err := w.env.DB.RepositoryByName(ctx, "private")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.env.Auth.Revoke(ctx, w.userID, private.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.as("dev", "dev-password")
+	if got := w.status(t, http.MethodGet, "private"); got != http.StatusForbidden {
+		t.Errorf("GET after revoke = %d, want 403", got)
+	}
+}
+
+func TestLoggingInNeverReducesWhatOneCanRead(t *testing.T) {
+	w := newWorld(t)
+	w.as("dev", "dev-password")
+	if got := w.status(t, http.MethodGet, "public"); got != http.StatusOK {
+		t.Errorf("authenticated GET on an anonymous-readable repository = %d, want 200", got)
+	}
+	if got := w.status(t, http.MethodPut, "public"); got != http.StatusForbidden {
+		t.Errorf("authenticated PUT without permission = %d, want 403", got)
+	}
+}
+
+func TestReadableListsWhatEachCallerMayRead(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	names := func(p auth.Principal) string {
+		t.Helper()
+		ids, err := w.env.Auth.Readable(ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		repos, err := w.env.DB.Repositories(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, r := range repos {
+			if slices.Contains(ids, r.ID) {
+				out = append(out, r.Name)
+			}
+		}
+		return strings.Join(out, ",")
+	}
+	dev := auth.Principal{UserID: w.userID, Username: "dev"}
+	if got := names(auth.Principal{}); got != "public" {
+		t.Errorf("anonymous reads %q, want public", got)
+	}
+	if got := names(dev); got != "public" {
+		t.Errorf("dev without permission reads %q, want public", got)
+	}
+	w.grant(t, "private", auth.Read)
+	if got := names(dev); got != "private,public" {
+		t.Errorf("dev with read on private reads %q", got)
+	}
+	if got := names(auth.Principal{UserID: 999, Admin: true}); got != "private,public" {
+		t.Errorf("an admin reads %q", got)
+	}
+}
+
+func TestASessionLastsUntilLogout(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	w.grant(t, "private", auth.Read)
+	if _, err := w.env.Auth.Login(ctx, "dev", "wrong"); err == nil {
+		t.Error("Login accepted a wrong password")
+	}
+	session, err := w.env.Auth.Login(ctx, "dev", "dev-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.as("", "")
+	cookie := http.Header{"Cookie": {auth.SessionCookie + "=" + session}}
+	if r := w.env.Do(t, http.MethodGet, "/repository/private/file", nil, cookie); r.Status != http.StatusOK {
+		t.Errorf("GET with the session cookie = %d, want 200", r.Status)
+	}
+	if err := w.env.Auth.Logout(ctx, session); err != nil {
+		t.Fatal(err)
+	}
+	if r := w.env.Do(t, http.MethodGet, "/repository/private/file", nil, cookie); r.Status != http.StatusUnauthorized {
+		t.Errorf("GET after logout = %d, want 401", r.Status)
+	}
+}
+
+func TestAUserListsAndRevokesOnlyTheTokensTheyIssued(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	w.grant(t, "private", auth.Read)
+	past := time.Now().Add(-time.Hour)
+	for name, expires := range map[string]*time.Time{"laptop": nil, "old": &past} {
+		if _, err := w.env.Auth.CreateToken(ctx, w.userID, name, expires); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A token named like a session is still a token, and a session is never one.
+	if _, err := w.env.Auth.CreateToken(ctx, w.userID, "session-ci", nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := w.env.Auth.Login(ctx, "dev", "dev-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens, err := w.env.Auth.Tokens(ctx, w.userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tk := range tokens {
+		names = append(names, tk.Name)
+	}
+	if !slices.Equal(names, []string{"laptop", "session-ci"}) {
+		t.Errorf("Tokens = %v, want the unexpired tokens issued, without the session", names)
+	}
+
+	if err := w.env.Auth.RevokeToken(ctx, w.userID, "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.env.Auth.RevokeToken(ctx, w.userID, "laptop"); !errors.Is(err, meta.ErrNotFound) {
+		t.Errorf("revoking twice = %v, want ErrNotFound", err)
+	}
+	other, err := w.env.Auth.CreateUser(ctx, "ops", "ops-password", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.env.Auth.RevokeToken(ctx, other, "session-ci"); !errors.Is(err, meta.ErrNotFound) {
+		t.Errorf("another user revoked a token of dev: %v", err)
+	}
+	w.as("", "")
+	cookie := http.Header{"Cookie": {auth.SessionCookie + "=" + session}}
+	if r := w.env.Do(t, http.MethodGet, "/repository/private/file", nil, cookie); r.Status != http.StatusOK {
+		t.Errorf("the session no longer works after revoking tokens: %d", r.Status)
+	}
+}

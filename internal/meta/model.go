@@ -1,0 +1,84 @@
+package meta
+
+import (
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/alvenia-am/alvenia/internal/blob"
+)
+
+var (
+	// ErrNotFound is returned when a repository, asset or blob store does not exist.
+	ErrNotFound = errors.New("not found")
+	// ErrConflict is returned when a write breaks a uniqueness or reference constraint.
+	ErrConflict = errors.New("conflict")
+)
+
+// RepositoryType says where a repository's content comes from.
+type RepositoryType string
+
+const (
+	// Hosted repositories hold what clients publish to them.
+	Hosted RepositoryType = "hosted"
+	// Proxy repositories cache a remote repository.
+	Proxy RepositoryType = "proxy"
+	// Group repositories serve their members, first match wins.
+	Group RepositoryType = "group"
+)
+
+// BlobStore is a configured storage backend.
+type BlobStore struct {
+	ID     int64
+	Name   string
+	Type   string
+	Config json.RawMessage
+}
+
+// Repository is a hosted, proxy or group repository of one format.
+type Repository struct {
+	ID     int64
+	Name   string
+	Format string
+	Type   RepositoryType
+	// BlobStoreID is zero for a group.
+	BlobStoreID int64
+	// RemoteURL is set for a proxy only.
+	RemoteURL      string
+	MetadataMaxAge time.Duration
+	// AnonymousRead lets unauthenticated clients read the repository.
+	AnonymousRead bool
+	// CleanupUnusedDays deletes the assets unused for that many days; zero keeps them.
+	CleanupUnusedDays int
+}
+
+// ComponentKey identifies a component (a package version) inside a repository.
+type ComponentKey struct {
+	Namespace string
+	Name      string
+	Version   string
+}
+
+// Asset is one file of a repository, pointing at the blob holding its bytes.
+type Asset struct {
+	ID           int64
+	RepositoryID int64
+	ComponentID  int64
+	Path         string
+	Digest       blob.Digest
+	Size         int64
+	ContentType  string
+	CreatedAt    time.Time
+	VerifiedAt   time.Time
+	// LastDownloadedAt is nil until the asset is first served; TouchDownload says how often it moves.
+	LastDownloadedAt *time.Time
+}
+
+// Stats sums what a set of repositories holds.
+type Stats struct {
+	Assets int64
+	// Bytes is the size of every asset, as clients see it.
+	Bytes int64
+	// Stored is the size of the distinct blobs behind them, what the blob stores really hold.
+	Stored int64
+}

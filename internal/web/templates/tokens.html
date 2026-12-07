@@ -1,0 +1,79 @@
+{{define "title"}}My tokens - Alvenia{{end}}
+{{define "content"}}
+<div class="page-header d-print-none">
+	<div class="container-xl">
+		<div class="page-pretitle">{{.User.Username}}</div>
+		<h2 class="page-title">My tokens</h2>
+	</div>
+</div>
+<div class="page-body">
+	<div class="container-xl">
+		{{if .Error}}<div class="alert alert-danger" role="alert">{{.Error}}</div>{{end}}
+		{{with .Data}}
+		{{template "toast" .Done}}
+		{{if .Issued}}
+		<div class="alert alert-important alert-success snippet-block" role="alert">
+			<div class="d-flex align-items-center mb-2">
+				<span class="fw-bold">Token {{.IssuedName}}: copy it now, it will not be shown again.</span>
+				<button type="button" class="btn btn-sm ms-auto" data-copy>{{icon "copy"}} Copy<span class="visually-hidden"> the token</span></button>
+			</div>
+			<pre class="snippet">{{.Issued}}</pre>
+		</div>
+		{{end}}
+		<div class="row g-4">
+			<div class="col-lg-7">
+				<div class="card">
+					<div class="card-header">
+						<h3 class="card-title">{{icon "key"}} Tokens</h3>
+					</div>
+					{{if .Tokens}}
+					<div class="table-responsive">
+						<table class="table card-table table-vcenter">
+							<thead>
+								<tr><th>Name</th><th>Created</th><th>Expires</th><th class="w-1"><span class="visually-hidden">Revoke</span></th></tr>
+							</thead>
+							<tbody>
+								{{range .Tokens}}
+								<tr>
+									<td class="fw-bold">{{.Name}}</td>
+									<td class="text-secondary">{{template "when" .CreatedAt}}</td>
+									<td class="text-secondary">{{with .ExpiresAt}}{{.Format "2 Jan 2006"}}{{else}}never{{end}}</td>
+									<td>
+										<form method="post" action="/tokens/{{.Name}}/revoke" data-confirm="Revoke the token {{.Name}}? Clients using it will be refused at once.">
+											<button type="submit" class="btn btn-ghost-danger btn-sm">{{icon "trash"}} Revoke<span class="visually-hidden"> {{.Name}}</span></button>
+										</form>
+									</td>
+								</tr>
+								{{end}}
+							</tbody>
+						</table>
+					</div>
+					{{else}}
+					<div class="empty">
+						<div class="empty-icon">{{icon "key"}}</div>
+						<p class="empty-title">No token yet</p>
+						<p class="empty-subtitle text-secondary">Create one for each machine or CI job, so you can revoke it alone.</p>
+					</div>
+					{{end}}
+				</div>
+			</div>
+			<div class="col-lg-5">
+				<form class="card" method="post" action="/tokens">
+					<div class="card-header">
+						<h3 class="card-title">New token</h3>
+					</div>
+					<div class="card-body">
+						<div class="mb-3"><label class="form-label">Name <input class="form-control" name="name" required placeholder="laptop, ci-main" autocomplete="off"></label></div>
+						<div class="mb-3"><label class="form-label">Lifetime in days, empty for no expiry <input class="form-control" name="expires_days" type="number" min="1" placeholder="90"></label></div>
+						<p class="text-secondary small mb-0">Build tools send it where they expect a password; see <a href="/guide">How it works</a>.</p>
+					</div>
+					<div class="card-footer text-end">
+						<button type="submit" class="btn btn-primary">{{icon "plus"}} Create</button>
+					</div>
+				</form>
+			</div>
+		</div>
+		{{end}}
+	</div>
+</div>
+{{end}}

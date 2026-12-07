@@ -1,0 +1,18 @@
+/* What Tabler does not cover; everything else uses its classes. */
+
+pre.snippet {
+	margin: 0;
+	padding: 0.75rem 1rem;
+	overflow-x: auto;
+	font-size: 0.8rem;
+}
+
+.navbar-brand .icon {
+	width: 1.75rem;
+	height: 1.75rem;
+	color: var(--tblr-primary);
+}
+
+.page-title .badge {
+	font-size: 0.75rem;
+}

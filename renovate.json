@@ -1,0 +1,42 @@
+{
+	"$schema": "https://docs.renovatebot.com/renovate-schema.json",
+	"extends": [
+		"config:recommended",
+		"helpers:pinGitHubActionDigests",
+		"docker:pinDigests"
+	],
+	"postUpdateOptions": [
+		"gomodTidy"
+	],
+	"labels": [
+		"dependencies"
+	],
+	"packageRules": [
+		{
+			"description": "Minor and patch updates of Go modules arrive together, once a week",
+			"matchManagers": [
+				"gomod"
+			],
+			"matchUpdateTypes": [
+				"minor",
+				"patch"
+			],
+			"groupName": "Go modules",
+			"schedule": [
+				"before 6am on monday"
+			]
+		},
+		{
+			"description": "The pinned actions and images move together",
+			"matchManagers": [
+				"github-actions",
+				"dockerfile",
+				"docker-compose"
+			],
+			"groupName": "CI and images",
+			"schedule": [
+				"before 6am on monday"
+			]
+		}
+	]
+}

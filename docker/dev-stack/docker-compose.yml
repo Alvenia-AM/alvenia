@@ -1,0 +1,112 @@
+---
+# Local dev stack: nginx (HTTPS) in front of alvenia serve and worker, with PostgreSQL and a file blob store. See README.md.
+
+name: alvenia
+
+x-alvenia: &alvenia
+  image: alvenia:dev
+  # Built once by the migrate service; the others reuse the image and never pull it.
+  pull_policy: never
+  environment:
+    ALVENIA_DATABASE_URL: postgres://alvenia:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/alvenia?sslmode=disable
+    ALVENIA_LISTEN: ":8081"
+    ALVENIA_WORKER_INTERVAL: ${WORKER_INTERVAL:-5m}
+  volumes:
+    - blobs:/data/blobs
+  restart: unless-stopped
+
+services:
+
+  # The nginx image already ships openssl: no package to install at each start.
+  cert-init:
+    image: nginx:1.29
+    container_name: alvenia-cert-init
+    volumes:
+      - ${ALVENIA_REPO_ROOT:-../..}/docker/dev-stack/nginx/certs:/certs
+      - ${ALVENIA_REPO_ROOT:-../..}/docker/dev-stack/nginx/generate-cert.sh:/usr/local/bin/generate-cert.sh:ro
+    environment:
+      TLS_DOMAIN: ${APP_DOMAIN:-alvenia.localhost}
+      HOST_UID: ${USER_ID:-1000}
+      HOST_GID: ${GROUP_ID:-1000}
+    entrypoint: ["/bin/sh", "/usr/local/bin/generate-cert.sh"]
+    restart: "no"
+
+  # The distroless image runs as uid 65532; a fresh named volume is root-owned.
+  blobs-init:
+    image: alpine:3.20
+    container_name: alvenia-blobs-init
+    volumes:
+      - blobs:/data/blobs
+    entrypoint: ["chown", "65532:65532", "/data/blobs"]
+    restart: "no"
+
+  postgres:
+    image: postgres:17
+    container_name: alvenia-postgres
+    environment:
+      POSTGRES_DB: alvenia
+      POSTGRES_USER: alvenia
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-55433}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "alvenia", "-d", "alvenia"]
+      interval: 2s
+      retries: 30
+    restart: unless-stopped
+
+  migrate:
+    <<: *alvenia
+    pull_policy: build
+    build:
+      context: ${ALVENIA_REPO_ROOT:-../..}
+    container_name: alvenia-migrate
+    command: ["migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  alvenia:
+    <<: *alvenia
+    container_name: alvenia-serve
+    command: ["serve"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      blobs-init:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *alvenia
+    container_name: alvenia-worker
+    command: ["worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      blobs-init:
+        condition: service_completed_successfully
+
+  nginx:
+    image: nginx:1.29
+    container_name: alvenia-nginx
+    depends_on:
+      cert-init:
+        condition: service_completed_successfully
+      alvenia:
+        condition: service_started
+    environment:
+      ALVENIA_UPSTREAM: alvenia:8081
+      APP_DOMAIN: ${APP_DOMAIN:-alvenia.localhost}
+    ports:
+      - "127.0.0.1:${HTTPS_PORT:-8447}:443"
+    volumes:
+      - ${ALVENIA_REPO_ROOT:-../..}/docker/dev-stack/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ${ALVENIA_REPO_ROOT:-../..}/docker/dev-stack/nginx/certs:/etc/nginx/certs:ro
+    restart: unless-stopped
+
+volumes:
+  pgdata: {}
+  blobs: {}

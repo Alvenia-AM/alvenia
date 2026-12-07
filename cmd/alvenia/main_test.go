@@ -1,0 +1,239 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/alvenia-am/alvenia/internal/config"
+	"github.com/alvenia-am/alvenia/internal/meta/metatest"
+)
+
+func TestRun(t *testing.T) {
+	tests := []struct {
+		name   string
+		args   []string
+		env    map[string]string
+		code   int
+		stdout string
+		stderr string
+	}{
+		{name: "version prints the build version", args: []string{"version"}, code: exitOK, stdout: "dev\n"},
+		{name: "no command prints the usage", args: nil, code: exitUsage, stderr: "usage: alvenia"},
+		{name: "unknown command is named", args: []string{"nope"}, code: exitUnknownCommand, stderr: `unknown command "nope"`},
+		{name: "migrate reports an unreachable database", args: []string{"migrate"}, env: map[string]string{"ALVENIA_DATABASE_URL": "postgres://127.0.0.1:1/none?connect_timeout=2"}, code: exitFailure, stderr: "migrate failed"},
+		{name: "serve refuses an invalid configuration", args: []string{"serve"}, env: map[string]string{"ALVENIA_LISTEN": "nope"}, code: exitConfig, stderr: "invalid configuration"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			getenv := func(key string) string {
+				return tt.env[key]
+			}
+			code := run(context.Background(), tt.args, getenv, strings.NewReader(""), &stdout, &stderr)
+			if code != tt.code {
+				t.Errorf("code = %d, want %d", code, tt.code)
+			}
+			if stdout.String() != tt.stdout {
+				t.Errorf("stdout = %q, want %q", stdout.String(), tt.stdout)
+			}
+			if !strings.Contains(stderr.String(), tt.stderr) {
+				t.Errorf("stderr = %q, want it to contain %q", stderr.String(), tt.stderr)
+			}
+		})
+	}
+}
+
+func TestExitCodesSurvivePosixTruncation(t *testing.T) {
+	for _, code := range []int{exitOK, exitUsage, exitFailure, exitConfig, exitUnknownCommand} {
+		if code != code%256 || code >= 128 {
+			t.Errorf("exit code %d is not a valid POSIX status under 128", code)
+		}
+	}
+}
+
+func TestServeAnswersThenStopsCleanlyOnCancel(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- serveOn(ctx, ln, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}), logger)
+	}()
+
+	resp, err := http.Get("http://" + ln.Addr().String() + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resp.Body.Close(); err != nil {
+		t.Error(err)
+	}
+	if resp.StatusCode != http.StatusNoContent {
+		t.Errorf("GET /healthz = %d, want 204", resp.StatusCode)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("serveOn returned %v after cancel, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("serveOn did not return after cancel")
+	}
+}
+
+func TestServeReportsAnAddressInUse(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := ln.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	var stderr bytes.Buffer
+	getenv := func(key string) string {
+		return map[string]string{
+			"ALVENIA_LISTEN":       ln.Addr().String(),
+			"ALVENIA_DATABASE_URL": "postgres://db/alvenia",
+		}[key]
+	}
+	if code := run(context.Background(), []string{"serve"}, getenv, strings.NewReader(""), io.Discard, &stderr); code != exitFailure {
+		t.Errorf("code = %d, want %d", code, exitFailure)
+	}
+	if !strings.Contains(stderr.String(), "address already in use") {
+		t.Errorf("stderr = %q, want the bind error", stderr.String())
+	}
+}
+
+func TestServeReturnsWhenItsServerFailsWhileTheContextLives(t *testing.T) {
+	url := metatest.URL(t)
+	getenv := func(key string) string {
+		if key == "ALVENIA_DATABASE_URL" {
+			return url
+		}
+		return ""
+	}
+	if code := run(context.Background(), []string{"migrate"}, getenv, strings.NewReader(""), io.Discard, io.Discard); code != exitOK {
+		t.Fatalf("migrate = %d", code)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- serveListener(t.Context(), ln, config.Config{DatabaseURL: url}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
+	// Wait until it answers, then pull the listener from under it: Serve fails, the context still lives.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if resp, err := http.Get("http://" + ln.Addr().String() + "/healthz"); err == nil {
+			_ = resp.Body.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("serve never answered")
+		}
+	}
+	_ = ln.Close()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("serve returned nil after its server failed")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve hung after its server failed, waiting for the live updates")
+	}
+}
+
+func TestMigrateBringsTheDatabaseUpToDate(t *testing.T) {
+	url := metatest.URL(t)
+	getenv := func(key string) string {
+		if key == "ALVENIA_DATABASE_URL" {
+			return url
+		}
+		return ""
+	}
+	for i, upToDate := range []bool{false, true} {
+		var stderr bytes.Buffer
+		if code := run(context.Background(), []string{"migrate"}, getenv, strings.NewReader(""), io.Discard, &stderr); code != exitOK {
+			t.Fatalf("code = %d, stderr %s", code, stderr.String())
+		}
+		applied := strings.Contains(stderr.String(), `"msg":"migration applied"`)
+		if applied == upToDate || strings.Contains(stderr.String(), `"applied":0`) != upToDate {
+			t.Errorf("run %d: stderr = %s, want migrations applied only on the first run", i+1, stderr.String())
+		}
+	}
+}
+
+func TestCreateAdminReadsThePasswordFromStdin(t *testing.T) {
+	url := metatest.URL(t)
+	getenv := func(key string) string {
+		if key == "ALVENIA_DATABASE_URL" {
+			return url
+		}
+		return ""
+	}
+	if code := run(context.Background(), []string{"migrate"}, getenv, strings.NewReader(""), io.Discard, io.Discard); code != exitOK {
+		t.Fatalf("migrate = %d", code)
+	}
+	cases := []struct {
+		name  string
+		args  []string
+		stdin string
+		code  int
+	}{
+		{name: "missing username", args: []string{"create-admin"}, code: exitUsage},
+		{name: "empty password", args: []string{"create-admin", "root"}, stdin: "\n", code: exitFailure},
+		{name: "created", args: []string{"create-admin", "root"}, stdin: "s3cret\n", code: exitOK},
+		{name: "duplicate", args: []string{"create-admin", "root"}, stdin: "other\n", code: exitFailure},
+	}
+	for _, c := range cases {
+		var stderr bytes.Buffer
+		if code := run(context.Background(), c.args, getenv, strings.NewReader(c.stdin), io.Discard, &stderr); code != c.code {
+			t.Errorf("%s: code %d, want %d (%s)", c.name, code, c.code, stderr.String())
+		}
+	}
+}
+
+func TestWorkerRunsUntilItsContextEnds(t *testing.T) {
+	url := metatest.URL(t)
+	getenv := func(key string) string {
+		if key == "ALVENIA_DATABASE_URL" {
+			return url
+		}
+		return ""
+	}
+	if code := run(context.Background(), []string{"migrate"}, getenv, strings.NewReader(""), io.Discard, io.Discard); code != exitOK {
+		t.Fatalf("migrate = %d", code)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	var stderr bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- run(ctx, []string{"worker"}, getenv, strings.NewReader(""), io.Discard, &stderr)
+	}()
+	time.Sleep(500 * time.Millisecond)
+	cancel()
+	select {
+	case code := <-done:
+		if code != exitOK || !strings.Contains(stderr.String(), "cleanup pass done") {
+			t.Errorf("worker = %d, %s", code, stderr.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("worker did not stop")
+	}
+}

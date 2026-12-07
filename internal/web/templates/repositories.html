@@ -1,0 +1,119 @@
+{{define "title"}}Repositories - Alvenia{{end}}
+{{define "content"}}
+<div class="page-header d-print-none">
+	<div class="container-xl">
+		<div class="row g-2 align-items-center">
+			<div class="col">
+				<div class="page-pretitle">Overview</div>
+				<h2 class="page-title">Repositories</h2>
+			</div>
+			<div class="col-auto ms-auto">
+				<a class="btn btn-outline-primary" href="/guide">{{icon "book"}} How it works</a>
+			</div>
+		</div>
+	</div>
+</div>
+<div class="page-body">
+	<div class="container-xl">
+		<div class="card card-md mb-4">
+			<div class="card-body">
+				<h3 class="card-title">Your build artifacts, stored and served from Europe</h3>
+				<p class="text-secondary">Alvenia keeps the packages your teams publish and caches the public registries they download from, behind one URL per ecosystem. Point Maven, npm, pip or Docker at it once; the rest is transparent.</p>
+				<div class="row g-3">
+					{{range types}}
+					<div class="col-md-4">
+						<div class="d-flex">
+							<span class="avatar bg-{{.Color}}-lt me-3">{{icon .Icon}}</span>
+							<div>
+								<div class="fw-bold">{{.Name}}</div>
+								<div class="text-secondary small">{{.Summary}}</div>
+							</div>
+						</div>
+					</div>
+					{{end}}
+				</div>
+			</div>
+		</div>
+		{{template "live" "/ws"}}
+		{{with .Data}}
+		<div id="home-live">
+			<div class="row row-cards mb-4">
+				<div class="col-sm-6 col-lg-3">
+					{{template "stat" (stat "server" "blue" (len .Repositories) "Repositories")}}
+				</div>
+				<div class="col-sm-6 col-lg-3">
+					{{template "stat" (stat "files" "azure" .Stats.Assets "Files")}}
+				</div>
+				<div class="col-sm-6 col-lg-3">
+					{{template "stat" (stat "database" "orange" (size .Stats.Stored) "Stored")}}
+				</div>
+				<div class="col-sm-6 col-lg-3">
+					{{template "stat" (stat "chart-pie" "green" (size .Saved) "Saved by deduplication")}}
+					{{if .Saved}}<div class="text-secondary small mt-1">{{printf "%.1f" .SavedPercent}}% of {{size .Stats.Bytes}}</div>{{end}}
+				</div>
+			</div>
+			<div class="row row-cards">
+				<div class="{{if .Recent}}col-lg-8{{else}}col-12{{end}}">
+					<div class="card">
+						{{if .Repositories}}
+						<div class="table-responsive">
+							<table class="table card-table table-vcenter">
+								<thead>
+									<tr><th>Name</th><th>Format</th><th>Type</th><th>URL</th></tr>
+								</thead>
+								<tbody>
+									{{$base := .Base}}
+									{{range .Repositories}}
+									<tr>
+										<td><a class="fw-bold" href="/browse/{{.Name}}/">{{.Name}}</a></td>
+										<td><span class="text-secondary me-1">{{icon (formatIcon .Format)}}</span>{{.Format}}</td>
+										<td>{{template "type-badge" .Type}}</td>
+										<td>
+											<code>/repository/{{.Name}}/</code>
+											<button type="button" class="btn btn-ghost-secondary btn-sm ms-1" data-copy="{{$base}}/repository/{{.Name}}/" title="Copy the URL">{{icon "copy"}}<span class="visually-hidden">Copy the URL of {{.Name}}</span></button>
+										</td>
+									</tr>
+									{{end}}
+								</tbody>
+							</table>
+						</div>
+						{{else}}
+						<div class="empty">
+							<div class="empty-icon">{{icon "server"}}</div>
+							<p class="empty-title">No repository you can read</p>
+							{{if $.User.Admin}}
+							<p class="empty-subtitle text-secondary">Create a hosted repository, a proxy of the public registry and a group of both, in one click.</p>
+							<div class="empty-action"><a class="btn btn-primary" href="/admin/#quick-start">{{icon "rocket"}} Quick start</a></div>
+							{{else if $.User.UserID}}
+							<p class="empty-subtitle text-secondary">Ask an administrator for access.</p>
+							{{else}}
+							<p class="empty-subtitle text-secondary">Sign in to see more.</p>
+							<div class="empty-action"><a class="btn btn-primary" href="/login">{{icon "login"}} Sign in</a></div>
+							{{end}}
+						</div>
+						{{end}}
+					</div>
+				</div>
+				{{if .Recent}}
+				<div class="col-lg-4">
+					<div class="card">
+						<div class="card-header">
+							<h3 class="card-title">{{icon "bolt"}} Latest files</h3>
+						</div>
+						<div class="list-group list-group-flush">
+							{{range .Recent}}
+							<a class="list-group-item list-group-item-action" href="/browse/{{.Repository}}/{{path .Path}}">
+								<div class="text-truncate">{{.Path}}</div>
+								<div class="text-secondary small">{{.Repository}} &middot; {{size .Size}} &middot; {{template "when" .CreatedAt}}</div>
+							</a>
+							{{end}}
+						</div>
+					</div>
+				</div>
+				{{end}}
+			</div>
+		</div>
+		{{end}}
+	</div>
+</div>
+{{end}}

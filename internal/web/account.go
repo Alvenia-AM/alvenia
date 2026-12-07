@@ -1,0 +1,153 @@
+package web
+
+import (
+	"errors"
+	"html/template"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/alvenia-am/alvenia/internal/admin"
+	"github.com/alvenia-am/alvenia/internal/auth"
+	"github.com/alvenia-am/alvenia/internal/core"
+	"github.com/alvenia-am/alvenia/internal/meta"
+)
+
+// maxTokenDays is the longest lifetime the tokens page accepts; leaving the field empty means no expiry.
+const maxTokenDays = 36500
+
+// Account serves the pages of the signed-in user about their own account: the tokens they issued.
+type Account struct {
+	ui    *UI
+	rules *admin.Admin
+	page  *template.Template
+}
+
+// NewAccount parses the tokens page over the shared layout.
+func NewAccount(
+	ui *UI,
+	rules *admin.Admin,
+) (*Account, error) {
+	page, err := parsePage("tokens")
+	if err != nil {
+		return nil, err
+	}
+	return &Account{ui: ui, rules: rules, page: page}, nil
+}
+
+// Mount adds the account routes to mux.
+func (a *Account) Mount(
+	mux *http.ServeMux,
+) {
+	mux.Handle("GET /tokens", a.signedIn(a.tokens))
+	mux.Handle("POST /tokens", a.signedIn(a.issue))
+	mux.Handle("POST /tokens/{name}/revoke", a.signedIn(a.revoke))
+}
+
+func (a *Account) signedIn(
+	h func(http.ResponseWriter, *http.Request, auth.Principal),
+) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := a.ui.caller(r)
+		if p.UserID == 0 {
+			a.ui.fail(w, r, core.ErrUnauthenticated)
+			return
+		}
+		h(w, r, p)
+	})
+}
+
+type tokensData struct {
+	Tokens []auth.Token
+	// Issued is the value of the token just created, shown this once.
+	Issued     string
+	IssuedName string
+	Done       string
+}
+
+func (a *Account) tokens(
+	w http.ResponseWriter,
+	r *http.Request,
+	p auth.Principal,
+) {
+	done := ""
+	if r.URL.Query().Get("done") == "revoked" {
+		done = "Token revoked."
+	}
+	a.render(w, r, p, http.StatusOK, tokensData{Done: done}, nil)
+}
+
+func (a *Account) issue(
+	w http.ResponseWriter,
+	r *http.Request,
+	p auth.Principal,
+) {
+	name := strings.TrimSpace(r.PostFormValue("name"))
+	var expiresAt *time.Time
+	if days := strings.TrimSpace(r.PostFormValue("expires_days")); days != "" {
+		// The upper bound keeps AddDate far from overflowing; the expiry itself is checked by IssueToken.
+		n, err := strconv.Atoi(days)
+		if err != nil || n < 1 || n > maxTokenDays {
+			a.render(w, r, p, http.StatusBadRequest, tokensData{}, admin.Invalid("the lifetime must be a number of days from 1 to %d", maxTokenDays))
+			return
+		}
+		t := time.Now().AddDate(0, 0, n)
+		expiresAt = &t
+	}
+	token, err := a.rules.IssueToken(r.Context(), p.UserID, name, expiresAt)
+	switch {
+	case err == nil:
+		a.render(w, r, p, http.StatusCreated, tokensData{Issued: token, IssuedName: name, Done: "Token created."}, nil)
+	case errors.Is(err, admin.ErrInvalid):
+		a.render(w, r, p, http.StatusBadRequest, tokensData{}, err)
+	case errors.Is(err, meta.ErrConflict):
+		a.render(w, r, p, http.StatusConflict, tokensData{}, errors.New("you already have a token named "+name))
+	default:
+		a.ui.fail(w, r, err)
+	}
+}
+
+func (a *Account) revoke(
+	w http.ResponseWriter,
+	r *http.Request,
+	p auth.Principal,
+) {
+	err := a.ui.auth.RevokeToken(r.Context(), p.UserID, r.PathValue("name"))
+	if err != nil && !errors.Is(err, meta.ErrNotFound) {
+		a.ui.fail(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/tokens?done=revoked", http.StatusSeeOther)
+}
+
+// render shows the tokens of p; a refused form is shown again with its reason.
+func (a *Account) render(
+	w http.ResponseWriter,
+	r *http.Request,
+	p auth.Principal,
+	status int,
+	data tokensData,
+	refused error,
+) {
+	var listErr error
+	if data.Tokens, listErr = a.ui.auth.Tokens(r.Context(), p.UserID); listErr != nil {
+		// A token just issued is shown once: losing the list is better than losing its value.
+		if data.Issued == "" {
+			a.ui.fail(w, r, listErr)
+			return
+		}
+		a.ui.logger.Error("list tokens after issuing one", "error", listErr)
+	}
+	pg := page{User: p, Page: "tokens", Data: data}
+	if refused != nil {
+		pg.Error = strings.TrimPrefix(refused.Error(), admin.ErrInvalid.Error()+": ")
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// The value of a new token must not stay in a cache.
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	if err := a.page.Execute(w, pg); err != nil {
+		a.ui.logger.Warn("page rendering interrupted", "page", "tokens", "error", err)
+	}
+}

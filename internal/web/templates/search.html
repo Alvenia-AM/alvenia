@@ -1,0 +1,63 @@
+{{define "title"}}Search - Alvenia{{end}}
+{{define "content"}}
+<div class="page-header d-print-none">
+	<div class="container-xl">
+		<div class="page-pretitle">Find a file</div>
+		<h2 class="page-title">Search</h2>
+	</div>
+</div>
+<div class="page-body">
+	<div class="container-xl">
+		<form method="get" action="/search" class="mb-4" hx-get="/search" hx-trigger="input changed delay:300ms from:#search-q, change from:#search-format" hx-target="#results" hx-select="#results" hx-swap="outerHTML" hx-push-url="true">
+			<label for="search-q" class="form-label">Path or file name, in every repository you may read</label>
+			<div class="row g-2">
+				<div class="col">
+					<div class="input-icon">
+						<span class="input-icon-addon">{{icon "search"}}</span>
+						<input type="search" id="search-q" name="q" value="{{.Data.Query}}" class="form-control form-control-lg" placeholder="commons-lang3">
+					</div>
+				</div>
+				<div class="col-auto">
+					<label for="search-format" class="visually-hidden">Format</label>
+					<select id="search-format" name="format" class="form-select form-select-lg">
+						<option value="">All formats</option>
+						{{range .Data.Formats}}<option{{if eq . $.Data.Format}} selected{{end}}>{{.}}</option>{{end}}
+					</select>
+				</div>
+			</div>
+		</form>
+		<div id="results">
+			{{if .Data.Searched}}
+			<div class="card">
+				{{if .Data.Hits}}
+				<div class="table-responsive">
+					<table class="table card-table table-vcenter">
+						<thead>
+							<tr><th>Repository</th><th>Path</th><th class="text-end">Size</th><th>Added</th><th class="w-1"><span class="visually-hidden">Download</span></th></tr>
+						</thead>
+						<tbody>
+							{{range .Data.Hits}}
+							<tr>
+								<td><a href="/browse/{{.Repository}}/">{{.Repository}}</a></td>
+								<td><a href="/browse/{{.Repository}}/{{path .Path}}">{{.Path}}</a></td>
+								<td class="text-end text-nowrap">{{size .Size}}</td>
+								<td class="text-secondary text-nowrap">{{template "when" .CreatedAt}}</td>
+								<td><a class="btn btn-ghost-secondary btn-sm" href="/repository/{{.Repository}}/{{path .Path}}" title="Download">{{icon "download"}}<span class="visually-hidden">Download {{.Path}}</span></a></td>
+							</tr>
+							{{end}}
+						</tbody>
+					</table>
+				</div>
+				{{else}}
+				<div class="empty">
+					<div class="empty-icon">{{icon "search"}}</div>
+					<p class="empty-title">No match</p>
+					<p class="empty-subtitle text-secondary">Try part of a file name, such as an artifact id or a version.</p>
+				</div>
+				{{end}}
+			</div>
+			{{end}}
+		</div>
+	</div>
+</div>
+{{end}}

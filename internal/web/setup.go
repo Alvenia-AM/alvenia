@@ -1,0 +1,265 @@
+package web
+
+import (
+	"html"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/alvenia-am/alvenia/internal/admin"
+	"github.com/alvenia-am/alvenia/internal/core"
+	"github.com/alvenia-am/alvenia/internal/meta"
+)
+
+// typeInfo explains a repository type; every page that names a type shows these words.
+type typeInfo struct {
+	Name    meta.RepositoryType
+	Icon    string
+	Color   string
+	Summary string
+	Detail  string
+	// Empty explains an empty folder of a repository of this type.
+	Empty string
+}
+
+var repositoryTypes = []typeInfo{
+	{
+		Name:    meta.Hosted,
+		Icon:    "server",
+		Color:   "green",
+		Summary: "Stores what your teams publish: releases, internal libraries, images.",
+		Detail:  "The only kind of repository that accepts uploads, from users granted write on it.",
+		Empty:   "Publish a package and it appears here.",
+	},
+	{
+		Name:    meta.Proxy,
+		Icon:    "cloud-download",
+		Color:   "orange",
+		Summary: "Caches a public registry such as Maven Central, npmjs or Docker Hub.",
+		Detail:  "Fetches a package from the remote the first time it is asked for, then serves its own copy.",
+		Empty:   "A proxy fills itself as clients download through it.",
+	},
+	{
+		Name:    meta.Group,
+		Icon:    "stack-2",
+		Color:   "purple",
+		Summary: "Puts several repositories behind one URL, tried in order.",
+		Detail:  "The URL to give your clients: your hosted packages and the public ones, resolved in one place.",
+	},
+}
+
+func describeType(
+	t meta.RepositoryType,
+) typeInfo {
+	for _, info := range repositoryTypes {
+		if info.Name == t {
+			return info
+		}
+	}
+	return typeInfo{Name: t, Icon: "package", Color: "secondary"}
+}
+
+func formatIcon(
+	format string,
+) string {
+	switch format {
+	case "maven2":
+		return "coffee"
+	case "npm":
+		return "brand-npm"
+	case "docker":
+		return "brand-docker"
+	case "pypi":
+		return "brand-python"
+	default:
+		return "file"
+	}
+}
+
+// snippet is one piece of client configuration, shown with a copy button.
+type snippet struct {
+	Title string
+	Code  string
+}
+
+// setup is how a client installs from a repository and, when it is hosted, publishes to it.
+type setup struct {
+	Install []snippet
+	Publish []snippet
+}
+
+// baseURL is the address the browser reached, which is the one its clients should use.
+func baseURL(
+	r *http.Request,
+) string {
+	scheme := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
+}
+
+// hostOf is base without its scheme, as Docker addresses a registry.
+func hostOf(
+	base string,
+) string {
+	return strings.TrimPrefix(strings.TrimPrefix(base, "https://"), "http://")
+}
+
+var shellSafe = regexp.MustCompile(`^[A-Za-z0-9@%+=:,./_-]+$`)
+
+// shellArg quotes s for a POSIX shell unless it is plainly safe: a published name or version, or a Host
+// header, must not turn a command the user pastes into another command.
+func shellArg(
+	s string,
+) string {
+	if shellSafe.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// clientSetup writes the configuration of repo's format for the server at base.
+func clientSetup(
+	base string,
+	repo meta.Repository,
+) setup {
+	url := base + core.RoutePrefix + repo.Name + "/"
+	host := hostOf(base)
+	var s setup
+	switch repo.Format {
+	case "maven2":
+		xmlURL := html.EscapeString(url)
+		s.Install = []snippet{{
+			Title: "~/.m2/settings.xml",
+			Code: "<settings>\n  <mirrors>\n    <mirror>\n      <id>alvenia</id>\n      <mirrorOf>*</mirrorOf>\n      <url>" + xmlURL + "</url>\n    </mirror>\n  </mirrors>\n" +
+				"  <servers>\n    <server>\n      <id>alvenia</id>\n      <username>me</username>\n      <password>alv_...</password>\n    </server>\n  </servers>\n</settings>",
+		}}
+		s.Publish = []snippet{
+			{
+				Title: "pom.xml",
+				Code:  "<distributionManagement>\n  <repository>\n    <id>alvenia</id>\n    <url>" + xmlURL + "</url>\n  </repository>\n</distributionManagement>",
+			},
+			{Title: "Shell", Code: "mvn deploy"},
+		}
+	case "npm":
+		s.Install = []snippet{{
+			Title: ".npmrc",
+			Code:  "registry=" + url + "\n//" + host + core.RoutePrefix + repo.Name + "/:_authToken=alv_...",
+		}}
+		s.Publish = []snippet{{Title: "Shell", Code: "npm publish --registry " + shellArg(url)}}
+	case "pypi":
+		s.Install = []snippet{{
+			Title: "pip.conf",
+			Code:  "[global]\nindex-url = " + url + "simple/",
+		}}
+		// twine asks for the username and the token, which then stay out of the shell history.
+		s.Publish = []snippet{{Title: "Shell", Code: "twine upload --repository-url " + shellArg(url) + " dist/*"}}
+	case "docker":
+		image := host + "/" + repo.Name
+		s.Install = []snippet{{
+			Title: "Shell",
+			Code:  "docker login " + shellArg(host) + "\ndocker pull " + shellArg(image+"/library/alpine:3.20"),
+		}}
+		s.Publish = []snippet{{
+			Title: "Shell",
+			Code:  "docker tag my-app:1.0 " + shellArg(image+"/my-app:1.0") + "\ndocker push " + shellArg(image+"/my-app:1.0"),
+		}}
+	default:
+		s.Install = []snippet{{Title: "Shell", Code: "curl -u me -O " + shellArg(url+"path/to/file.tar.gz")}}
+		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file file.tar.gz " + shellArg(url+"path/to/file.tar.gz")}}
+	}
+	if repo.Type != meta.Hosted {
+		s.Publish = nil
+	}
+	return s
+}
+
+// versionSetup is how a client fetches one file: its package version when the format names one, and the file itself.
+func versionSetup(
+	base string,
+	repo meta.Repository,
+	c *meta.ComponentKey,
+	download string,
+) []snippet {
+	var out []snippet
+	if c != nil {
+		switch repo.Format {
+		case "maven2":
+			out = append(out, snippet{
+				Title: "pom.xml",
+				Code: "<dependency>\n  <groupId>" + html.EscapeString(c.Namespace) + "</groupId>\n  <artifactId>" + html.EscapeString(c.Name) +
+					"</artifactId>\n  <version>" + html.EscapeString(c.Version) + "</version>\n</dependency>",
+			})
+		case "npm":
+			name := c.Name
+			if c.Namespace != "" {
+				name = "@" + strings.TrimPrefix(c.Namespace, "@") + "/" + c.Name
+			}
+			out = appendCommand(out, "npm install", name+"@"+c.Version)
+		case "pypi":
+			out = appendCommand(out, "pip install", c.Name+"=="+c.Version)
+		case "docker":
+			ref := ":" + c.Version
+			if strings.HasPrefix(c.Version, "sha256:") {
+				ref = "@" + c.Version
+			}
+			out = appendCommand(out, "docker pull", hostOf(base)+"/"+repo.Name+"/"+c.Name+ref)
+		}
+	}
+	return append(out, snippet{Title: "This file", Code: "curl -u me -O " + shellArg(download)})
+}
+
+// appendCommand adds "command operand" to snippets, unless the operand would read as an option:
+// quoting cannot stop a published name such as "--index-url=..." from changing what the command does.
+func appendCommand(
+	snippets []snippet,
+	command string,
+	operand string,
+) []snippet {
+	if strings.HasPrefix(operand, "-") {
+		return snippets
+	}
+	return append(snippets, snippet{Title: "Shell", Code: command + " " + shellArg(operand)})
+}
+
+// guideFormat is one tab of the guide: the setup of a format, on example repository names.
+type guideFormat struct {
+	Format  string
+	Label   string
+	Group   string
+	Hosted  string
+	Install []snippet
+	Publish []snippet
+}
+
+func guideFormats(
+	base string,
+) []guideFormat {
+	formats := []struct{ format, label string }{
+		{"maven2", "Maven"},
+		{"npm", "npm"},
+		{"pypi", "PyPI"},
+		{"docker", "Docker"},
+		{"raw", "Raw files"},
+	}
+	out := make([]guideFormat, 0, len(formats))
+	for _, f := range formats {
+		// The examples are the names the quick start creates; raw has no public registry, hence no quick start.
+		names, ok := admin.StarterNamesFor(f.format)
+		if !ok {
+			names = admin.StarterNames{Hosted: "files", Group: "files-all"}
+		}
+		group := clientSetup(base, meta.Repository{Name: names.Group, Format: f.format, Type: meta.Group})
+		hosted := clientSetup(base, meta.Repository{Name: names.Hosted, Format: f.format, Type: meta.Hosted})
+		out = append(out, guideFormat{
+			Format:  f.format,
+			Label:   f.label,
+			Group:   names.Group,
+			Hosted:  names.Hosted,
+			Install: group.Install,
+			Publish: hosted.Publish,
+		})
+	}
+	return out
+}

@@ -1,0 +1,17 @@
+*.iml
+*.idea
+*.claude
+# Agent definitions are versioned, the rest of .claude stays local
+!.claude/
+.claude/*
+!.claude/agents/
+
+# Go coverage report of the Sonar analysis
+/coverage.out
+
+# Binary of a local go build
+/alvenia
+
+# Dev stack: local settings and the generated certificate
+/docker/dev-stack/.env
+/docker/dev-stack/nginx/certs/

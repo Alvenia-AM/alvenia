@@ -1,0 +1,445 @@
+// Package auth authenticates users by password or token and authorizes their
+// access to repositories.
+//
+// Clients send credentials with HTTP Basic, the scheme every package manager
+// supports, or as a Bearer token. A Basic password starting with the token
+// prefix is read as a token of that user, so a CI job can put a revocable token
+// where its tool expects a password.
+//
+// An administrator may do anything. Another user reads or writes a repository
+// only through a permission on that very repository (write implies read); a
+// permission on a group covers what is read through it. An anonymous request may
+// only read a repository open to anonymous reads.
+//
+// Passwords are hashed with argon2id, whose cost is paid once per credential:
+// a successful check is remembered for a few minutes, keyed by the stored hash,
+// so a build downloading hundreds of files does not hash hundreds of times and a
+// password change invalidates the cache at once.
+package auth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/alvenia-am/alvenia/internal/core"
+	"github.com/alvenia-am/alvenia/internal/meta"
+)
+
+// TokenPrefix starts every token, so a token pasted as a password is recognised.
+const TokenPrefix = "alv_"
+
+// SessionCookie carries the session token of the web interface.
+const SessionCookie = "alvenia_session"
+
+// SessionTTL is how long a web session lasts.
+const SessionTTL = 12 * time.Hour
+
+// verifiedTTL bounds how long a checked password is trusted without hashing it again.
+const verifiedTTL = 5 * time.Minute
+
+// Permission is what a user may do on a repository.
+type Permission string
+
+const (
+	// Read allows downloads.
+	Read Permission = "read"
+	// Write allows downloads, uploads and deletions.
+	Write Permission = "write"
+)
+
+// Principal is the authenticated caller; the zero value is anonymous.
+type Principal struct {
+	UserID   int64
+	Username string
+	Admin    bool
+}
+
+// Service authenticates requests against the users and tokens of the database.
+type Service struct {
+	pool *pgxpool.Pool
+	now  func() time.Time
+
+	mu       sync.Mutex
+	verified map[[32]byte]time.Time
+}
+
+var _ core.Authorizer = (*Service)(nil)
+
+// New reads users from a migrated database.
+func New(
+	pool *pgxpool.Pool,
+) *Service {
+	return &Service{pool: pool, now: time.Now, verified: map[[32]byte]time.Time{}}
+}
+
+// CreateUser adds a user with a password and returns its id.
+func (s *Service) CreateUser(
+	ctx context.Context,
+	username string,
+	password string,
+	admin bool,
+) (int64, error) {
+	if username == "" || password == "" {
+		return 0, errors.New("username and password are required")
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		return 0, err
+	}
+	var id int64
+	err = s.pool.QueryRow(ctx, `INSERT INTO users (username, password_hash, admin) VALUES ($1, $2, $3) RETURNING id`,
+		username, hash, admin).Scan(&id)
+	if err != nil {
+		return 0, fmt.Errorf("create user %s: %w", username, meta.Conflict(err))
+	}
+	return id, nil
+}
+
+func hashToken(
+	token string,
+) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// TokenKind tells a token a user issued from the token of a web session.
+type TokenKind string
+
+const (
+	// UserToken is issued by its user, for a client.
+	UserToken TokenKind = "token"
+	// SessionToken is opened by a sign-in to the web interface.
+	SessionToken TokenKind = "session"
+)
+
+// Token describes an issued token, never its value.
+type Token struct {
+	Name      string
+	CreatedAt time.Time
+	ExpiresAt *time.Time
+}
+
+// CreateToken issues a named token for a user; only its hash is stored, so the returned value is shown once.
+func (s *Service) CreateToken(
+	ctx context.Context,
+	userID int64,
+	name string,
+	expiresAt *time.Time,
+) (string, error) {
+	return s.createToken(ctx, userID, name, UserToken, expiresAt)
+}
+
+func (s *Service) createToken(
+	ctx context.Context,
+	userID int64,
+	name string,
+	kind TokenKind,
+	expiresAt *time.Time,
+) (string, error) {
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		return "", fmt.Errorf("token secret: %w", err)
+	}
+	token := TokenPrefix + base64.RawURLEncoding.EncodeToString(secret)
+	_, err := s.pool.Exec(ctx, `INSERT INTO tokens (user_id, name, kind, token_hash, expires_at) VALUES ($1, $2, $3, $4, $5)`,
+		userID, name, kind, hashToken(token), expiresAt)
+	if err != nil {
+		return "", fmt.Errorf("create token %s: %w", name, meta.Conflict(err))
+	}
+	return token, nil
+}
+
+// Tokens lists the unexpired tokens a user issued, by name; web sessions are not listed.
+func (s *Service) Tokens(
+	ctx context.Context,
+	userID int64,
+) ([]Token, error) {
+	rows, err := s.pool.Query(ctx, `SELECT name, created_at, expires_at FROM tokens
+		WHERE user_id = $1 AND kind = $2 AND (expires_at IS NULL OR expires_at > now()) ORDER BY name`, userID, UserToken)
+	if err != nil {
+		return nil, fmt.Errorf("list tokens of user %d: %w", userID, err)
+	}
+	tokens, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Token, error) {
+		var t Token
+		err := row.Scan(&t.Name, &t.CreatedAt, &t.ExpiresAt)
+		return t, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list tokens of user %d: %w", userID, err)
+	}
+	return tokens, nil
+}
+
+// RevokeToken deletes a token the user issued, or returns meta.ErrNotFound; it never ends a web session.
+func (s *Service) RevokeToken(
+	ctx context.Context,
+	userID int64,
+	name string,
+) error {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM tokens WHERE user_id = $1 AND name = $2 AND kind = $3`, userID, name, UserToken)
+	if err != nil {
+		return fmt.Errorf("revoke token %s: %w", name, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("token %s: %w", name, meta.ErrNotFound)
+	}
+	return nil
+}
+
+// Grant sets the permission of a user on a repository, replacing the previous one.
+func (s *Service) Grant(
+	ctx context.Context,
+	userID int64,
+	repositoryID int64,
+	p Permission,
+) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO repository_permissions (user_id, repository_id, permission) VALUES ($1, $2, $3)
+		ON CONFLICT (user_id, repository_id) DO UPDATE SET permission = EXCLUDED.permission`, userID, repositoryID, p)
+	if err != nil {
+		return fmt.Errorf("grant %s on repository %d to user %d: %w", p, repositoryID, userID, meta.Conflict(err))
+	}
+	return nil
+}
+
+// Revoke removes the permission of a user on a repository; revoking a missing one is not an error.
+func (s *Service) Revoke(
+	ctx context.Context,
+	userID int64,
+	repositoryID int64,
+) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM repository_permissions WHERE user_id = $1 AND repository_id = $2`, userID, repositoryID)
+	if err != nil {
+		return fmt.Errorf("revoke permission on repository %d of user %d: %w", repositoryID, userID, err)
+	}
+	return nil
+}
+
+// Users lists the users by name.
+func (s *Service) Users(
+	ctx context.Context,
+) ([]Principal, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, username, admin FROM users ORDER BY username`)
+	if err != nil {
+		return nil, fmt.Errorf("list users: %w", err)
+	}
+	users, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Principal, error) {
+		var p Principal
+		err := row.Scan(&p.UserID, &p.Username, &p.Admin)
+		return p, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list users: %w", err)
+	}
+	return users, nil
+}
+
+// UserByName returns a user, or meta.ErrNotFound.
+func (s *Service) UserByName(
+	ctx context.Context,
+	username string,
+) (Principal, error) {
+	var p Principal
+	err := s.pool.QueryRow(ctx, `SELECT id, username, admin FROM users WHERE username = $1`, username).Scan(&p.UserID, &p.Username, &p.Admin)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Principal{}, fmt.Errorf("user %s: %w", username, meta.ErrNotFound)
+	}
+	if err != nil {
+		return Principal{}, fmt.Errorf("read user %s: %w", username, err)
+	}
+	return p, nil
+}
+
+// PurgeExpiredTokens deletes the tokens past their expiry, web sessions included, and returns how many.
+func (s *Service) PurgeExpiredTokens(
+	ctx context.Context,
+) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM tokens WHERE expires_at <= now()`)
+	if err != nil {
+		return 0, fmt.Errorf("purge expired tokens: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// Authenticate returns the caller of r: anonymous without credentials, core.ErrUnauthenticated when they are wrong.
+func (s *Service) Authenticate(
+	r *http.Request,
+) (Principal, error) {
+	ctx := r.Context()
+	if username, password, ok := r.BasicAuth(); ok {
+		if strings.HasPrefix(password, TokenPrefix) {
+			p, err := s.byToken(ctx, password)
+			if err == nil && p.Username != username {
+				return Principal{}, fmt.Errorf("token of another user: %w", core.ErrUnauthenticated)
+			}
+			return p, err
+		}
+		return s.byPassword(ctx, username, password)
+	}
+	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+		return s.byToken(ctx, token)
+	}
+	if c, err := r.Cookie(SessionCookie); err == nil {
+		return s.byToken(ctx, c.Value)
+	}
+	return Principal{}, nil
+}
+
+// Login checks a password and opens a web session: a token expiring after SessionTTL.
+func (s *Service) Login(
+	ctx context.Context,
+	username string,
+	password string,
+) (string, error) {
+	p, err := s.byPassword(ctx, username, password)
+	if err != nil {
+		return "", err
+	}
+	suffix := make([]byte, 6)
+	if _, err := rand.Read(suffix); err != nil {
+		return "", fmt.Errorf("session name: %w", err)
+	}
+	expires := s.now().Add(SessionTTL)
+	return s.createToken(ctx, p.UserID, "session-"+hex.EncodeToString(suffix), SessionToken, &expires)
+}
+
+// Logout ends a web session by deleting its token; an unknown token is not an error.
+func (s *Service) Logout(
+	ctx context.Context,
+	token string,
+) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM tokens WHERE token_hash = $1`, hashToken(token)); err != nil {
+		return fmt.Errorf("delete session: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) byToken(
+	ctx context.Context,
+	token string,
+) (Principal, error) {
+	var p Principal
+	err := s.pool.QueryRow(ctx, `SELECT u.id, u.username, u.admin FROM tokens t JOIN users u ON u.id = t.user_id
+		WHERE t.token_hash = $1 AND (t.expires_at IS NULL OR t.expires_at > now())`, hashToken(token)).
+		Scan(&p.UserID, &p.Username, &p.Admin)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Principal{}, fmt.Errorf("unknown or expired token: %w", core.ErrUnauthenticated)
+	}
+	if err != nil {
+		return Principal{}, fmt.Errorf("read token: %w", err)
+	}
+	return p, nil
+}
+
+func (s *Service) byPassword(
+	ctx context.Context,
+	username string,
+	password string,
+) (Principal, error) {
+	var p Principal
+	var hash string
+	err := s.pool.QueryRow(ctx, `SELECT id, username, admin, password_hash FROM users WHERE username = $1`, username).
+		Scan(&p.UserID, &p.Username, &p.Admin, &hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Principal{}, fmt.Errorf("unknown user %s: %w", username, core.ErrUnauthenticated)
+	}
+	if err != nil {
+		return Principal{}, fmt.Errorf("read user %s: %w", username, err)
+	}
+	key := sha256.Sum256([]byte(hash + "\x00" + password))
+	if s.recentlyVerified(key) {
+		return p, nil
+	}
+	ok, err := verifyPassword(hash, password)
+	if err != nil {
+		return Principal{}, fmt.Errorf("password of %s: %w", username, err)
+	}
+	if !ok {
+		return Principal{}, fmt.Errorf("wrong password for %s: %w", username, core.ErrUnauthenticated)
+	}
+	s.remember(key)
+	return p, nil
+}
+
+func (s *Service) recentlyVerified(
+	key [32]byte,
+) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	until, ok := s.verified[key]
+	return ok && s.now().Before(until)
+}
+
+func (s *Service) remember(
+	key [32]byte,
+) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	for k, until := range s.verified {
+		if !now.Before(until) {
+			delete(s.verified, k)
+		}
+	}
+	s.verified[key] = now.Add(verifiedTTL)
+}
+
+// accessQuery yields, for every repository id, what the principal ($1 admin, $2 user id) may do on it:
+// 'write', 'read' or the empty string. It is the single statement of the access rule, read by Authorize and Readable.
+const accessQuery = `SELECT r.id,
+		CASE WHEN $1 THEN 'write'
+			WHEN p.permission IS NOT NULL THEN p.permission
+			WHEN r.anonymous_read THEN 'read'
+			ELSE '' END AS access
+	FROM repositories r LEFT JOIN repository_permissions p ON p.repository_id = r.id AND p.user_id = $2`
+
+// Authorize implements core.Authorizer.
+func (s *Service) Authorize(
+	r *http.Request,
+	repo meta.Repository,
+	write bool,
+) error {
+	p, err := s.Authenticate(r)
+	if err != nil {
+		return err
+	}
+	var access string
+	err = s.pool.QueryRow(r.Context(), `SELECT access FROM (`+accessQuery+`) a WHERE a.id = $3`, p.Admin, p.UserID, repo.ID).Scan(&access)
+	if err != nil {
+		return fmt.Errorf("read access of %s to %s: %w", p.Username, repo.Name, err)
+	}
+	if access == string(Write) || (access == string(Read) && !write) {
+		return nil
+	}
+	if p.UserID == 0 {
+		return core.ErrUnauthenticated
+	}
+	return fmt.Errorf("%s may not %s %s: %w", p.Username, map[bool]string{false: "read", true: "write"}[write], repo.Name, core.ErrForbidden)
+}
+
+// Readable returns the ids of the repositories the principal may read.
+func (s *Service) Readable(
+	ctx context.Context,
+	p Principal,
+) ([]int64, error) {
+	rows, err := s.pool.Query(ctx, `SELECT a.id FROM (`+accessQuery+`) a WHERE a.access <> ''`, p.Admin, p.UserID)
+	if err != nil {
+		return nil, fmt.Errorf("list repositories readable by %s: %w", p.Username, err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, fmt.Errorf("list repositories readable by %s: %w", p.Username, err)
+	}
+	return ids, nil
+}

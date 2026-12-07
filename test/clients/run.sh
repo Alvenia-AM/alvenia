@@ -1,0 +1,112 @@
+#!/bin/sh
+# Runs the real clients (curl, mvn, npm, docker, pip and twine) against a fresh Alvenia in containers.
+# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi]   (all scenarios without argument)
+# Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub and pypi.org.
+set -eu
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+NET=alvenia-clients
+DB=alvenia-clients-db
+SERVER=alvenia-clients-server
+PORT=${ALVENIA_CLIENTS_PORT:-18090}
+URL=http://$SERVER:8081
+PASSWORD=clients-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+WORK=$(mktemp -d)
+FAILED=0
+
+cleanup() {
+	docker rm -f "$SERVER" "$DB" >/dev/null 2>&1 || true
+	docker network rm "$NET" >/dev/null 2>&1 || true
+	docker image rm -f "127.0.0.1:$PORT/docker-hosted/acme/base:1.0" "127.0.0.1:$PORT/docker-all/acme/base:1.0" "127.0.0.1:$PORT/docker-all/busybox:1.36" >/dev/null 2>&1 || true
+	rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+# on runs a command in a throwaway container attached to the test network, as the current user.
+on() {
+	image=$1
+	shift
+	docker run --rm --network "$NET" -u "$(id -u):$(id -g)" -e HOME=/tmp -e ALVENIA_URL="$URL" -e ALVENIA_PASSWORD="$PASSWORD" -v "$WORK:/work" -w /work "$image" "$@"
+}
+
+api() {
+	on curlimages/curl:8.11.1 -sf -u "admin:$PASSWORD" -X "$1" -H 'Content-Type: application/json' ${3:+-d "$3"} "$URL$2" >/dev/null
+}
+
+pass() {
+	echo "PASS $1"
+}
+
+fail() {
+	echo "FAIL $1"
+	FAILED=1
+}
+
+start() {
+	docker build -q -t alvenia:clients "$ROOT" >/dev/null
+	docker network create "$NET" >/dev/null
+	docker run -d --name "$DB" --network "$NET" -e POSTGRES_PASSWORD=clients -e POSTGRES_DB=alvenia postgres:17 >/dev/null
+	until docker exec "$DB" pg_isready -q -U postgres -d alvenia; do sleep 1; done
+	sleep 2
+	dburl="postgres://postgres:clients@$DB:5432/alvenia?sslmode=disable"
+	docker run --rm --network "$NET" -e ALVENIA_DATABASE_URL="$dburl" alvenia:clients migrate >/dev/null 2>&1
+	echo "$PASSWORD" | docker run --rm -i --network "$NET" -e ALVENIA_DATABASE_URL="$dburl" alvenia:clients create-admin admin >/dev/null 2>&1
+	docker run -d --name "$SERVER" --network "$NET" -p "127.0.0.1:$PORT:8081" -e ALVENIA_DATABASE_URL="$dburl" alvenia:clients >/dev/null
+	until on curlimages/curl:8.11.1 -sf "$URL/healthz" >/dev/null 2>&1; do sleep 1; done
+	api POST /api/v1/blob-stores '{"name":"default","type":"file","config":{"path":"/tmp/blobs"}}'
+}
+
+# repositories creates <prefix>-hosted, a proxy of remote and <prefix>-all grouping both.
+repositories() {
+	api POST /api/v1/repositories "{\"name\":\"$1-hosted\",\"format\":\"$2\",\"type\":\"hosted\",\"blob_store\":\"default\"}"
+	api POST /api/v1/repositories "{\"name\":\"$1-proxy\",\"format\":\"$2\",\"type\":\"proxy\",\"blob_store\":\"default\",\"remote_url\":\"$3\"}"
+	api POST /api/v1/repositories "{\"name\":\"$1-all\",\"format\":\"$2\",\"type\":\"group\",\"members\":[\"$1-hosted\",\"$1-proxy\"]}"
+}
+
+scenario_raw() {
+	repositories raw raw https://go.dev/
+	echo hello >"$WORK/hello.txt"
+	if on curlimages/curl:8.11.1 -sf -u "admin:$PASSWORD" -T hello.txt "$URL/repository/raw-hosted/docs/hello.txt" >/dev/null && [ "$(on curlimages/curl:8.11.1 -sf -u "admin:$PASSWORD" "$URL/repository/raw-all/docs/hello.txt")" = hello ] && on curlimages/curl:8.11.1 -sf -u "admin:$PASSWORD" "$URL/repository/raw-all/robots.txt" >/dev/null; then pass raw; else fail raw; fi
+}
+
+scenario_maven() {
+	repositories maven maven2 https://repo1.maven.org/maven2/
+	cp -r "$HERE/maven/." "$WORK/maven"
+	mvn="mvn -B -q -s /work/maven/settings.xml -Dmaven.repo.local=/tmp/m2 -Dalvenia.url=$URL"
+	if on maven:3.9-eclipse-temurin-21 sh -c "cd maven && $mvn deploy" && ! on maven:3.9-eclipse-temurin-21 sh -c "cd maven && $mvn deploy" >/dev/null 2>&1 && on maven:3.9-eclipse-temurin-21 sh -c "$mvn dependency:get -Dartifact=org.example:hello:1.0.0" >/dev/null; then pass maven; else fail maven; fi
+}
+
+scenario_npm() {
+	repositories npm npm https://registry.npmjs.org/
+	cp -r "$HERE/npm/." "$WORK/npm"
+	mkdir -p "$WORK/npm-app"
+	echo '{"name":"app","version":"1.0.0","private":true}' >"$WORK/npm-app/package.json"
+	token=$(on curlimages/curl:8.11.1 -sf -u "admin:$PASSWORD" -X POST -H 'Content-Type: application/json' -d '{"name":"npm-clients"}' "$URL/api/v1/me/tokens" | sed 's/.*"token":"\([^"]*\)".*/\1/')
+	host=${URL#http:}
+	printf 'registry=%s/repository/npm-hosted/\n%s/repository/npm-hosted/:_authToken=%s\n' "$URL" "$host" "$token" >"$WORK/npm/.npmrc"
+	printf 'registry=%s/repository/npm-all/\n%s/repository/npm-all/:_authToken=%s\n' "$URL" "$host" "$token" >"$WORK/npm-app/.npmrc"
+	if on node:22 sh -c 'cd npm && npm publish --silent' && ! on node:22 sh -c 'cd npm && npm publish --silent' >/dev/null 2>&1 && [ "$(on node:22 sh -c 'cd npm-app && npm install --silent --no-audit --no-fund @acme/widget && node -e "console.log(require(\"@acme/widget\")(42))"')" = number ]; then pass npm; else fail npm; fi
+}
+
+scenario_docker() {
+	repositories docker docker https://registry-1.docker.io
+	registry=127.0.0.1:$PORT
+	docker pull -q alpine:3.20 >/dev/null
+	if echo "$PASSWORD" | docker login "$registry" -u admin --password-stdin >/dev/null 2>&1 && docker tag alpine:3.20 "$registry/docker-hosted/acme/base:1.0" && docker push -q "$registry/docker-hosted/acme/base:1.0" >/dev/null && docker pull -q "$registry/docker-all/acme/base:1.0" >/dev/null && docker pull -q "$registry/docker-all/busybox:1.36" >/dev/null && [ "$(docker run --rm "$registry/docker-all/acme/base:1.0" cat /etc/alpine-release)" = "$(docker run --rm alpine:3.20 cat /etc/alpine-release)" ] && [ "$(docker run --rm "$registry/docker-all/busybox:1.36" echo proxied)" = proxied ]; then pass docker; else fail docker; fi
+	docker logout "$registry" >/dev/null 2>&1 || true
+}
+
+scenario_pypi() {
+	repositories pypi pypi https://pypi.org
+	cp -r "$HERE/pypi/." "$WORK/pypi"
+	index="http://admin:$PASSWORD@$SERVER:8081/repository/pypi-all/simple/"
+	upload="twine upload --non-interactive --disable-progress-bar --repository-url $URL/repository/pypi-hosted/ -u admin -p $PASSWORD dist/*"
+	if on python:3.12-slim sh -c "pip install -q --user --disable-pip-version-check --no-warn-script-location --index-url $index --trusted-host $SERVER build twine && cd pypi && python -m build -q . >/dev/null 2>&1 && python -m $upload >/dev/null && ! python -m $upload >/dev/null 2>&1" && [ "$(on python:3.12-slim sh -c "pip install -q --user --disable-pip-version-check --no-warn-script-location --index-url $index --trusted-host $SERVER acme-tool && python -c 'import acme_tool; print(acme_tool.hello())'")" = "hello from acme" ]; then pass pypi; else fail pypi; fi
+}
+
+start
+for s in ${*:-raw maven npm docker pypi}; do
+	"scenario_$s"
+done
+exit $FAILED

@@ -1,0 +1,115 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/alvenia-am/alvenia/internal/config"
+	"github.com/alvenia-am/alvenia/internal/format/maven"
+	"github.com/alvenia-am/alvenia/internal/format/npm"
+	"github.com/alvenia-am/alvenia/internal/format/oci"
+	"github.com/alvenia-am/alvenia/internal/format/pypi"
+	"github.com/alvenia-am/alvenia/internal/format/raw"
+	"github.com/alvenia-am/alvenia/internal/server"
+)
+
+// shutdownTimeout bounds how long an in-flight download may delay a stop.
+const shutdownTimeout = 30 * time.Second
+
+func serve(
+	ctx context.Context,
+	cfg config.Config,
+	logger *slog.Logger,
+) error {
+	ln, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", cfg.Listen, err)
+	}
+	return serveListener(ctx, ln, cfg, logger)
+}
+
+// serveListener runs serve on an open listener, which it closes.
+func serveListener(
+	ctx context.Context,
+	ln net.Listener,
+	cfg config.Config,
+	logger *slog.Logger,
+) error {
+	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		_ = ln.Close()
+		return fmt.Errorf("connect to the database: %w", err)
+	}
+	defer pool.Close()
+	// No overall timeout: a proxied download of several GB is legitimate; stalls are caught per phase.
+	client := &http.Client{Transport: &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 60 * time.Second,
+		IdleConnTimeout:       90 * time.Second,
+	}}
+	docker, err := oci.New(filepath.Join(os.TempDir(), "alvenia-uploads"))
+	if err != nil {
+		_ = ln.Close()
+		return fmt.Errorf("upload directory: %w", err)
+	}
+	// The live updates end with this context, which a failed HTTP server cancels too, not only a signal.
+	live, stopLive := context.WithCancel(ctx)
+	srv, err := server.New(live, pool, client, logger, raw.Format{}, maven.Format{}, npm.Format{}, docker, pypi.Format{})
+	if err != nil {
+		stopLive()
+		_ = ln.Close()
+		return err
+	}
+	err = serveOn(ctx, ln, srv, logger)
+	stopLive()
+	// The pool closes after the live updates stop using their connection.
+	srv.Wait()
+	return err
+}
+
+// serveOn serves until ctx is cancelled, then drains the open requests.
+func serveOn(
+	ctx context.Context,
+	ln net.Listener,
+	handler http.Handler,
+	logger *slog.Logger,
+) error {
+	// No ReadTimeout nor WriteTimeout: an upload or a download of several GB may legitimately last
+	// longer than any bound. IdleTimeout only closes keep-alive connections between requests; a client
+	// stalling in the middle of a body is bounded by the reverse proxy in front (client_body_timeout).
+	srv := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+	errc := make(chan error, 1)
+	go func() {
+		errc <- srv.Serve(ln)
+	}()
+	logger.Info("listening", "address", ln.Addr().String())
+
+	select {
+	case err := <-errc:
+		return fmt.Errorf("serve: %w", err)
+	case <-ctx.Done():
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		return fmt.Errorf("shutdown: %w", err)
+	}
+	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("serve: %w", err)
+	}
+	return nil
+}

@@ -1,0 +1,294 @@
+// Package web is the browser interface: server-rendered pages enhanced with htmx,
+// embedded in the binary.
+package web
+
+import (
+	"embed"
+	"errors"
+	"html/template"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/alvenia-am/alvenia/internal/auth"
+	"github.com/alvenia-am/alvenia/internal/core"
+	"github.com/alvenia-am/alvenia/internal/live"
+	"github.com/alvenia-am/alvenia/internal/meta"
+)
+
+//go:embed templates static
+var files embed.FS
+
+// searchLimit caps the hits of one search, which is a lookup, not an export.
+const searchLimit = 50
+
+// UI serves the pages.
+type UI struct {
+	db     *meta.DB
+	auth   *auth.Service
+	hub    *live.Hub
+	logger *slog.Logger
+	pages  map[string]*template.Template
+}
+
+// New parses the embedded templates; a parse error is a build defect, caught by the tests.
+// hub brings the saved assets to the pages that refresh themselves.
+func New(
+	db *meta.DB,
+	authn *auth.Service,
+	hub *live.Hub,
+	logger *slog.Logger,
+) (*UI, error) {
+	pages := map[string]*template.Template{}
+	for _, name := range []string{"repositories", "browse", "asset", "search", "guide", "login", "error"} {
+		t, err := parsePage(name)
+		if err != nil {
+			return nil, err
+		}
+		pages[name] = t
+	}
+	return &UI{db: db, auth: authn, hub: hub, logger: logger, pages: pages}, nil
+}
+
+// parsePage parses one page over the shared layout and partials.
+func parsePage(
+	name string,
+) (*template.Template, error) {
+	return template.New("layout.html").Funcs(template.FuncMap{
+		"size":       humanSize,
+		"icon":       icon,
+		"formatIcon": formatIcon,
+		"typeInfo":   describeType,
+		"types": func() []typeInfo {
+			return repositoryTypes
+		},
+		"initial": initial,
+		"inc": func(i int) int {
+			return i + 1
+		},
+		"ago": func(t time.Time) string {
+			return ago(t, time.Now())
+		},
+		"stat": func(iconName string, color string, value any, label string) statCard {
+			return statCard{Icon: iconName, Color: color, Value: value, Label: label}
+		},
+		"path":    escapePath,
+		"section": section,
+	}).ParseFS(files, "templates/layout.html", "templates/partials.html", "templates/"+name+".html")
+}
+
+// statCard is one figure of the home page.
+type statCard struct {
+	Icon  string
+	Color string
+	Value any
+	Label string
+}
+
+// icon draws a symbol of static/icons.svg.
+func icon(
+	name string,
+) template.HTML {
+	return template.HTML(`<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#` + template.HTMLEscapeString(name) + `"></use></svg>`)
+}
+
+// ago tells how long before now t was, for reading; the page shows the exact time on hover.
+func ago(
+	t time.Time,
+	now time.Time,
+) string {
+	d := now.Sub(t)
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return strconv.Itoa(int(d/time.Minute)) + " min ago"
+	case d < 24*time.Hour:
+		return strconv.Itoa(int(d/time.Hour)) + " h ago"
+	case d < 30*24*time.Hour:
+		days := int(d / (24 * time.Hour))
+		if days == 1 {
+			return "yesterday"
+		}
+		return strconv.Itoa(days) + " days ago"
+	default:
+		return t.Format("2 Jan 2006")
+	}
+}
+
+// initial is the first letter of a name, for an avatar.
+func initial(
+	name string,
+) string {
+	if name == "" {
+		return "?"
+	}
+	r, _ := utf8.DecodeRuneInString(name)
+	return strings.ToUpper(string(r))
+}
+
+// section is the navigation entry a page belongs to: a repository, a folder or a file are under Repositories.
+func section(
+	page string,
+) string {
+	switch page {
+	case "browse", "asset":
+		return "repositories"
+	default:
+		return page
+	}
+}
+
+// escapePath escapes each segment of a repository path for a URL, so "#", "?" or "%" in a file name stay part of it.
+func escapePath(
+	p string,
+) string {
+	segments := strings.Split(p, "/")
+	for i, s := range segments {
+		segments[i] = url.PathEscape(s)
+	}
+	return strings.Join(segments, "/")
+}
+
+// Handler routes the pages and the embedded static files, plus what each extra mounts.
+func (u *UI) Handler(
+	extras ...interface{ Mount(*http.ServeMux) },
+) http.Handler {
+	mux := http.NewServeMux()
+	static, err := fs.Sub(files, "static")
+	if err != nil {
+		panic(err)
+	}
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	mux.HandleFunc("GET /{$}", u.repositories)
+	mux.HandleFunc("GET /browse/{name}/{path...}", u.browse)
+	mux.HandleFunc("GET /search", u.search)
+	mux.HandleFunc("GET /guide", u.guide)
+	mux.HandleFunc("GET /ws", u.live)
+	mux.HandleFunc("GET /login", u.loginPage)
+	mux.HandleFunc("POST /login", u.login)
+	mux.HandleFunc("POST /logout", u.logout)
+	for _, e := range extras {
+		e.Mount(mux)
+	}
+	return secured(mux)
+}
+
+// secured adds the headers that keep the pages from being framed or running foreign scripts, and refuses
+// a form posted from another site: SameSite covers the session cookie, but a browser also replays the
+// Basic credentials a repository download prompted for.
+func secured(
+	h http.Handler,
+) http.Handler {
+	h = http.NewCrossOriginProtection().Handler(h)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The stylesheet draws checkboxes and selects with data: images.
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		h.ServeHTTP(w, r)
+	})
+}
+
+// page is what every template receives: the caller, which page it is and the page's own data.
+type page struct {
+	User  auth.Principal
+	Page  string
+	Data  any
+	Error string
+}
+
+func (u *UI) render(
+	w http.ResponseWriter,
+	r *http.Request,
+	status int,
+	name string,
+	data any,
+) {
+	p, _ := u.auth.Authenticate(r)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	if err := u.pages[name].Execute(w, page{User: p, Page: name, Data: data}); err != nil {
+		u.logger.Warn("page rendering interrupted", "page", name, "error", err)
+	}
+}
+
+// fail renders the error page, or sends an anonymous caller to the login page.
+func (u *UI) fail(
+	w http.ResponseWriter,
+	r *http.Request,
+	err error,
+) {
+	switch {
+	case errors.Is(err, core.ErrUnauthenticated):
+		http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
+	case errors.Is(err, core.ErrForbidden):
+		u.render(w, r, http.StatusForbidden, "error", "You may not see this page.")
+	case errors.Is(err, meta.ErrNotFound):
+		u.render(w, r, http.StatusNotFound, "error", "Nothing here.")
+	default:
+		u.logger.Error("page failed", "path", r.URL.Path, "error", err)
+		u.render(w, r, http.StatusInternalServerError, "error", "Something went wrong.")
+	}
+}
+
+// caller authenticates the request; credentials that no longer hold are treated as anonymous.
+func (u *UI) caller(
+	r *http.Request,
+) auth.Principal {
+	p, err := u.auth.Authenticate(r)
+	if err != nil {
+		return auth.Principal{}
+	}
+	return p
+}
+
+// humanSize renders a byte count for reading, never for storage.
+func humanSize(
+	n int64,
+) string {
+	units := []string{"B", "KiB", "MiB", "GiB", "TiB"}
+	v := float64(n)
+	i := 0
+	for v >= 1024 && i < len(units)-1 {
+		v /= 1024
+		i++
+	}
+	// A non-breaking space, so a size never wraps between its number and its unit.
+	if i == 0 {
+		return strconv.FormatInt(n, 10) + "\u00a0B"
+	}
+	return strconv.FormatFloat(v, 'f', 1, 64) + "\u00a0" + units[i]
+}
+
+// safeNext keeps a post-login redirect on this site.
+func safeNext(
+	next string,
+) string {
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.HasPrefix(next, "/\\") {
+		return "/"
+	}
+	return next
+}
+
+// sessionCookie sets the session token; a negative maxAge, in seconds, deletes the cookie.
+func sessionCookie(
+	r *http.Request,
+	value string,
+	maxAge int,
+) *http.Cookie {
+	return &http.Cookie{
+		Name:     auth.SessionCookie,
+		Value:    value,
+		Path:     "/",
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
+		SameSite: http.SameSiteStrictMode,
+	}
+}

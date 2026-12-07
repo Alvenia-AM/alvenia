@@ -1,0 +1,213 @@
+package oci
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+
+	"github.com/alvenia-am/alvenia/internal/core"
+	"github.com/alvenia-am/alvenia/internal/meta"
+)
+
+// upload is a blob being received in chunks, bound to the repository and image that started it.
+type upload struct {
+	RepositoryID int64
+	Image        string
+	File         string
+}
+
+func (f *Format) session(
+	id string,
+	repo meta.Repository,
+	image string,
+) (upload, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u, ok := f.uploads[id]
+	return u, ok && u.RepositoryID == repo.ID && u.Image == image
+}
+
+func (f *Format) end(
+	id string,
+) {
+	f.mu.Lock()
+	u, ok := f.uploads[id]
+	delete(f.uploads, id)
+	f.mu.Unlock()
+	if ok {
+		_ = os.Remove(u.File)
+	}
+}
+
+func uploadLocation(
+	repo meta.Repository,
+	image string,
+	id string,
+) string {
+	return "/v2/" + repo.Name + "/" + image + "/blobs/uploads/" + id
+}
+
+// upload runs the chunked upload protocol: POST starts (or, with ?digest=, completes in one request),
+// PATCH appends, PUT ?digest= appends the last bytes and stores the blob, DELETE cancels.
+func (f *Format) upload(
+	w http.ResponseWriter,
+	r *http.Request,
+	repo meta.Repository,
+	svc *core.Service,
+	rt route,
+) {
+	if r.Method == http.MethodPost && rt.Ref == "" {
+		f.start(w, r, repo, svc, rt)
+		return
+	}
+	u, ok := f.session(rt.Ref, repo, rt.Image)
+	if !ok {
+		fail(w, http.StatusNotFound, "BLOB_UPLOAD_UNKNOWN", "unknown upload")
+		return
+	}
+	switch r.Method {
+	case http.MethodPatch:
+		size, err := appendTo(u.File, r.Body)
+		if err != nil {
+			svc.WriteError(w, r, err)
+			return
+		}
+		progress(w, repo, rt.Image, rt.Ref, size, http.StatusAccepted)
+	case http.MethodPut:
+		if _, err := appendTo(u.File, r.Body); err != nil {
+			svc.WriteError(w, r, err)
+			return
+		}
+		f.complete(w, r, repo, svc, rt.Image, u.File, r.URL.Query().Get("digest"))
+		f.end(rt.Ref)
+	case http.MethodGet:
+		size, err := appendTo(u.File, http.NoBody)
+		if err != nil {
+			svc.WriteError(w, r, err)
+			return
+		}
+		progress(w, repo, rt.Image, rt.Ref, size, http.StatusNoContent)
+	case http.MethodDelete:
+		f.end(rt.Ref)
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		fail(w, http.StatusMethodNotAllowed, "UNSUPPORTED", "unsupported upload operation")
+	}
+}
+
+func (f *Format) start(
+	w http.ResponseWriter,
+	r *http.Request,
+	repo meta.Repository,
+	svc *core.Service,
+	rt route,
+) {
+	id, err := newID()
+	if err != nil {
+		svc.WriteError(w, r, err)
+		return
+	}
+	file := filepath.Join(f.dir, id)
+	size, err := appendTo(file, r.Body)
+	if err != nil {
+		svc.WriteError(w, r, err)
+		return
+	}
+	if digest := r.URL.Query().Get("digest"); digest != "" {
+		f.complete(w, r, repo, svc, rt.Image, file, digest)
+		_ = os.Remove(file)
+		return
+	}
+	f.mu.Lock()
+	f.uploads[id] = upload{RepositoryID: repo.ID, Image: rt.Image, File: file}
+	f.mu.Unlock()
+	progress(w, repo, rt.Image, id, size, http.StatusAccepted)
+}
+
+// progress reports an upload in progress: where to send the next chunk and what was received.
+func progress(
+	w http.ResponseWriter,
+	repo meta.Repository,
+	image string,
+	id string,
+	size int64,
+	status int,
+) {
+	w.Header().Set("Location", uploadLocation(repo, image, id))
+	w.Header().Set("Docker-Upload-UUID", id)
+	w.Header().Set("Range", "0-"+strconv.FormatInt(max(size-1, 0), 10))
+	w.Header().Set("Content-Length", "0")
+	w.WriteHeader(status)
+}
+
+// appendTo adds r to file, creating it, and returns the new size.
+func appendTo(
+	file string,
+	r io.Reader,
+) (int64, error) {
+	fh, err := os.OpenFile(file, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return 0, fmt.Errorf("open upload: %w", err)
+	}
+	if _, err := io.Copy(fh, r); err != nil {
+		_ = fh.Close()
+		return 0, fmt.Errorf("receive upload: %w", err)
+	}
+	fi, err := fh.Stat()
+	if err == nil {
+		err = fh.Close()
+	}
+	if err != nil {
+		return 0, fmt.Errorf("close upload: %w", err)
+	}
+	return fi.Size(), nil
+}
+
+// complete checks the received bytes against the digest the client announced, then stores the blob.
+func (f *Format) complete(
+	w http.ResponseWriter,
+	r *http.Request,
+	repo meta.Repository,
+	svc *core.Service,
+	image string,
+	file string,
+	digest string,
+) {
+	if !validDigest(digest) {
+		fail(w, http.StatusBadRequest, "DIGEST_INVALID", "a sha256 digest is required")
+		return
+	}
+	fh, err := os.Open(file)
+	if err != nil {
+		svc.WriteError(w, r, err)
+		return
+	}
+	defer func() {
+		_ = fh.Close()
+	}()
+	h := sha256.New()
+	if _, err := io.Copy(h, fh); err != nil {
+		svc.WriteError(w, r, err)
+		return
+	}
+	if got := digestPrefix + hex.EncodeToString(h.Sum(nil)); got != digest {
+		fail(w, http.StatusBadRequest, "DIGEST_INVALID", "received content has digest "+got)
+		return
+	}
+	if _, err := fh.Seek(0, io.SeekStart); err != nil {
+		svc.WriteError(w, r, err)
+		return
+	}
+	if _, err := svc.Put(r.Context(), repo, blobPath(image, digest), "application/octet-stream", nil, fh); err != nil {
+		svc.WriteError(w, r, err)
+		return
+	}
+	w.Header().Set("Location", "/v2/"+repo.Name+"/"+blobPath(image, digest))
+	w.Header().Set(digestHeader, digest)
+	w.WriteHeader(http.StatusCreated)
+}

@@ -1,0 +1,240 @@
+package task
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/alvenia-am/alvenia/internal/auth"
+	"github.com/alvenia-am/alvenia/internal/blob"
+	"github.com/alvenia-am/alvenia/internal/core"
+	"github.com/alvenia-am/alvenia/internal/meta"
+	"github.com/alvenia-am/alvenia/internal/meta/metatest"
+)
+
+type plainFormat struct{}
+
+func (plainFormat) Name() string {
+	return "plain"
+}
+
+func (plainFormat) Mutable(
+	_ string,
+) bool {
+	return false
+}
+
+func (plainFormat) Handler(
+	_ meta.Repository,
+	_ *core.Service,
+) http.Handler {
+	return http.NotFoundHandler()
+}
+
+type fixture struct {
+	pool   *pgxpool.Pool
+	db     *meta.DB
+	auth   *auth.Service
+	svc    *core.Service
+	store  blob.Store
+	worker *Worker
+	repos  map[string]meta.Repository
+}
+
+// newFixture has a repository "short" deleting assets unused for 30 days and "kept" without policy.
+func newFixture(
+	t *testing.T,
+) *fixture {
+	pool := metatest.Pool(t)
+	ctx := context.Background()
+	if _, err := meta.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	db := meta.New(pool)
+	bs, err := db.CreateBlobStore(ctx, meta.BlobStore{Name: "default", Type: "file", Config: []byte(`{"path": "` + dir + `"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := blob.NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	f := &fixture{pool: pool, db: db, auth: auth.New(pool), store: store, repos: map[string]meta.Repository{}}
+	f.svc = core.NewService(db, nil, http.DefaultClient, logger, plainFormat{})
+	f.worker = New(db, f.auth, logger)
+	for name, days := range map[string]int{"short": 30, "kept": 0} {
+		r, err := db.CreateRepository(ctx, meta.Repository{Name: name, Format: "plain", Type: meta.Hosted, BlobStoreID: bs.ID, CleanupUnusedDays: days})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.repos[name] = r
+	}
+	return f
+}
+
+func (f *fixture) put(
+	t *testing.T,
+	repo string,
+	path string,
+	content string,
+	component *meta.ComponentKey,
+) meta.Asset {
+	t.Helper()
+	a, err := f.svc.Put(context.Background(), f.repos[repo], path, "", component, strings.NewReader(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// age moves an asset's last use, and its blob's last write, days into the past.
+func (f *fixture) age(
+	t *testing.T,
+	a meta.Asset,
+	days int,
+) {
+	t.Helper()
+	ctx := context.Background()
+	past := time.Now().AddDate(0, 0, -days)
+	if _, err := f.pool.Exec(ctx, `UPDATE assets SET verified_at = $2, last_downloaded_at = NULL WHERE id = $1`, a.ID, past); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE blobs SET written_at = $2 WHERE digest = $1`, a.Digest, past); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *fixture) exists(
+	t *testing.T,
+	repo string,
+	path string,
+) bool {
+	t.Helper()
+	ok, err := f.svc.Exists(context.Background(), f.repos[repo], path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ok
+}
+
+func TestThePolicyDeletesUnusedAssetsAndThePassReclaimsTheirBlobs(t *testing.T) {
+	f := newFixture(t)
+	lib := &meta.ComponentKey{Name: "lib", Version: "1.0"}
+	old := f.put(t, "short", "old.jar", "old bytes", lib)
+	recent := f.put(t, "short", "recent.jar", "recent bytes", nil)
+	keptOld := f.put(t, "kept", "old.jar", "kept bytes", nil)
+	f.age(t, old, 31)
+	f.age(t, recent, 29)
+	f.age(t, keptOld, 400)
+
+	rep, err := f.worker.RunOnce(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Assets != 1 || rep.Blobs != 1 {
+		t.Errorf("report = %+v, want 1 asset and its blob", rep)
+	}
+	if f.exists(t, "short", "old.jar") || !f.exists(t, "short", "recent.jar") || !f.exists(t, "kept", "old.jar") {
+		t.Error("the policy deleted the wrong assets")
+	}
+	if _, err := f.store.Stat(context.Background(), old.Digest); !errors.Is(err, blob.ErrNotFound) {
+		t.Errorf("the deleted asset's blob is still stored: %v", err)
+	}
+	var components int
+	if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM components`).Scan(&components); err != nil {
+		t.Fatal(err)
+	}
+	if components != 0 {
+		t.Errorf("%d components left without assets", components)
+	}
+}
+
+func TestADownloadKeepsAnAssetAlive(t *testing.T) {
+	f := newFixture(t)
+	a := f.put(t, "short", "used.jar", "used", nil)
+	f.age(t, a, 60)
+	c, err := f.svc.Get(context.Background(), f.repos["short"], "used.jar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Body.Close()
+	if _, err := f.worker.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !f.exists(t, "short", "used.jar") {
+		t.Error("an asset downloaded just now was deleted as unused")
+	}
+}
+
+func TestAnOrphanBlobIsKeptDuringItsGraceOrWhileShared(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	shared := f.put(t, "kept", "a", "same bytes", nil)
+	f.put(t, "kept", "b", "same bytes", nil)
+	replaced := f.put(t, "kept", "c", "first version", nil)
+	f.put(t, "kept", "c", "second version", nil)
+	if err := f.svc.Delete(ctx, f.repos["kept"], "a"); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := f.worker.RunOnce(ctx)
+	if err != nil || rep.Blobs != 0 {
+		t.Fatalf("pass within the grace = %+v, %v, want no blob purged", rep, err)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE blobs SET written_at = now() - interval '2 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err = f.worker.RunOnce(ctx); err != nil || rep.Blobs != 1 {
+		t.Fatalf("pass after the grace = %+v, %v, want the replaced version only", rep, err)
+	}
+	if _, err := f.store.Stat(ctx, replaced.Digest); !errors.Is(err, blob.ErrNotFound) {
+		t.Errorf("the replaced version is still stored: %v", err)
+	}
+	if _, err := f.store.Stat(ctx, shared.Digest); err != nil {
+		t.Errorf("a blob still referenced by b was deleted: %v", err)
+	}
+}
+
+func TestExpiredTokensArePurged(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	id, err := f.auth.CreateUser(ctx, "dev", "dev-password", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	past, future := time.Now().Add(-time.Minute), time.Now().Add(time.Hour)
+	for name, expires := range map[string]*time.Time{"old": &past, "live": &future, "forever": nil} {
+		if _, err := f.auth.CreateToken(ctx, id, name, expires); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rep, err := f.worker.RunOnce(ctx)
+	if err != nil || rep.Tokens != 1 {
+		t.Errorf("report = %+v, %v, want the expired token only", rep, err)
+	}
+}
+
+func TestRunStopsWithItsContext(t *testing.T) {
+	f := newFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		f.worker.Run(ctx, time.Hour)
+		close(done)
+	}()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after its context ended")
+	}
+}

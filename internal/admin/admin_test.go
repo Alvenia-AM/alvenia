@@ -1,0 +1,194 @@
+package admin
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/alvenia-am/alvenia/internal/auth"
+	"github.com/alvenia-am/alvenia/internal/core"
+	"github.com/alvenia-am/alvenia/internal/format/maven"
+	"github.com/alvenia-am/alvenia/internal/format/raw"
+	"github.com/alvenia-am/alvenia/internal/meta"
+	"github.com/alvenia-am/alvenia/internal/meta/metatest"
+)
+
+// newAdmin serves the raw and maven2 formats, with a file blob store "default" and a hosted raw repository "files".
+func newAdmin(
+	t *testing.T,
+) *Admin {
+	pool := metatest.Pool(t)
+	ctx := context.Background()
+	if _, err := meta.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	db := meta.New(pool)
+	authn := auth.New(pool)
+	svc := core.NewService(db, authn, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), raw.Format{}, maven.Format{})
+	if _, err := db.CreateBlobStore(ctx, meta.BlobStore{Name: "default", Type: "file", Config: []byte(`{"path": "` + t.TempDir() + `"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	a := New(db, authn, svc)
+	if _, err := a.CreateRepository(ctx, RepositorySpec{Name: "files", Format: "raw", Type: "hosted", BlobStore: "default"}); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func TestRepositorySpecsAreValidated(t *testing.T) {
+	a := newAdmin(t)
+	negative := -time.Second
+	for name, spec := range map[string]RepositorySpec{
+		"bad name":              {Name: "Bad Name", Format: "raw", Type: "hosted", BlobStore: "default"},
+		"unknown format":        {Name: "x", Format: "cobol", Type: "hosted", BlobStore: "default"},
+		"unknown type":          {Name: "x", Format: "raw", Type: "mirror", BlobStore: "default"},
+		"unknown blob store":    {Name: "x", Format: "raw", Type: "hosted", BlobStore: "nope"},
+		"hosted with a remote":  {Name: "x", Format: "raw", Type: "hosted", BlobStore: "default", RemoteURL: "https://a"},
+		"proxy without remote":  {Name: "x", Format: "raw", Type: "proxy", BlobStore: "default"},
+		"proxy with a bad url":  {Name: "x", Format: "raw", Type: "proxy", BlobStore: "default", RemoteURL: "ftp://a"},
+		"group with a store":    {Name: "x", Format: "raw", Type: "group", BlobStore: "default"},
+		"hosted with members":   {Name: "x", Format: "raw", Type: "hosted", BlobStore: "default", Members: []string{"files"}},
+		"unknown member":        {Name: "x", Format: "raw", Type: "group", Members: []string{"nope"}},
+		"group containing self": {Name: "x", Format: "raw", Type: "group", Members: []string{"x"}},
+		"negative max age":      {Name: "x", Format: "raw", Type: "hosted", BlobStore: "default", MetadataMaxAge: &negative},
+		"negative cleanup":      {Name: "x", Format: "raw", Type: "hosted", BlobStore: "default", CleanupUnusedDays: -1},
+	} {
+		if _, err := a.CreateRepository(context.Background(), spec); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v, want ErrInvalid", name, err)
+		}
+	}
+	if _, err := a.CreateRepository(context.Background(), RepositorySpec{Name: "files", Format: "raw", Type: "hosted", BlobStore: "default"}); !errors.Is(err, meta.ErrConflict) {
+		t.Errorf("duplicate name = %v, want ErrConflict", err)
+	}
+}
+
+func TestGroupsAndTheirMembers(t *testing.T) {
+	a := newAdmin(t)
+	ctx := context.Background()
+	hour := time.Hour
+	proxy, err := a.CreateRepository(ctx, RepositorySpec{Name: "upstream", Format: "raw", Type: "proxy", BlobStore: "default", RemoteURL: "https://example.org/", MetadataMaxAge: &hour, CleanupUnusedDays: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proxy.MetadataMaxAge != time.Hour || proxy.CleanupUnusedDays != 30 {
+		t.Errorf("proxy = %+v", proxy)
+	}
+	group, err := a.CreateRepository(ctx, RepositorySpec{Name: "all", Format: "raw", Type: "group", Members: []string{"files", "upstream"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if group.MetadataMaxAge != 24*time.Hour {
+		t.Errorf("default metadata max age = %v, want 24h", group.MetadataMaxAge)
+	}
+	if _, err := a.SetMembers(ctx, "all", []string{"upstream", "files"}); err != nil {
+		t.Fatal(err)
+	}
+	members, err := a.db.GroupMembers(ctx, group.ID)
+	if err != nil || len(members) != 2 || members[0].Name != "upstream" {
+		t.Errorf("members = %+v, %v", members, err)
+	}
+	if _, err := a.SetMembers(ctx, "files", []string{"upstream"}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("members of a hosted repository = %v, want ErrInvalid", err)
+	}
+	if _, err := a.SetMembers(ctx, "nope", nil); !errors.Is(err, meta.ErrNotFound) {
+		t.Errorf("members of an unknown group = %v, want ErrNotFound", err)
+	}
+}
+
+func TestUsersAndPermissions(t *testing.T) {
+	a := newAdmin(t)
+	ctx := context.Background()
+	if err := a.CreateUser(ctx, "dev", "short", false); !errors.Is(err, ErrInvalid) {
+		t.Errorf("short password = %v, want ErrInvalid", err)
+	}
+	if err := a.CreateUser(ctx, "Dev!", "long-enough-password", false); !errors.Is(err, ErrInvalid) {
+		t.Errorf("bad username = %v, want ErrInvalid", err)
+	}
+	if err := a.CreateUser(ctx, "dev", "long-enough-password", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Grant(ctx, "files", "dev", "owner"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("unknown permission = %v, want ErrInvalid", err)
+	}
+	if err := a.Grant(ctx, "files", "nobody", auth.Read); !errors.Is(err, meta.ErrNotFound) {
+		t.Errorf("unknown user = %v, want ErrNotFound", err)
+	}
+	if err := a.Grant(ctx, "files", "dev", auth.Write); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Revoke(ctx, "files", "dev"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Revoke(ctx, "nope", "dev"); !errors.Is(err, meta.ErrNotFound) {
+		t.Errorf("revoke on an unknown repository = %v, want ErrNotFound", err)
+	}
+}
+
+func TestAStarterSetIsAHostedAProxyAndTheirGroup(t *testing.T) {
+	a := newAdmin(t)
+	ctx := context.Background()
+	group, err := a.CreateStarterSet(ctx, "maven2", "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if group.Name != "maven-all" || group.Type != meta.Group {
+		t.Errorf("returned %+v, want the group maven-all", group)
+	}
+	members, err := a.db.GroupMembers(ctx, group.ID)
+	if err != nil || len(members) != 2 || members[0].Name != "maven-hosted" || members[1].Name != "maven-proxy" {
+		t.Fatalf("members = %+v, %v, want maven-hosted then maven-proxy", members, err)
+	}
+	if members[0].Type != meta.Hosted || members[1].Type != meta.Proxy || members[1].RemoteURL != "https://repo1.maven.org/maven2/" {
+		t.Errorf("members = %+v", members)
+	}
+
+	if got := a.StarterFormats(); !slices.Equal(got, []string{"maven2"}) {
+		t.Errorf("StarterFormats = %v, want the only served format with a public registry", got)
+	}
+	if _, err := a.CreateStarterSet(ctx, "raw", "default"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a format without public registry = %v, want ErrInvalid", err)
+	}
+	if _, err := a.CreateStarterSet(ctx, "npm", "default"); err == nil {
+		t.Error("a starter set was created for a format the server does not serve")
+	}
+}
+
+func TestAStarterSetCreatesNothingWhenANameIsTaken(t *testing.T) {
+	a := newAdmin(t)
+	ctx := context.Background()
+	if _, err := a.CreateRepository(ctx, RepositorySpec{Name: "maven-proxy", Format: "raw", Type: "hosted", BlobStore: "default"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.CreateStarterSet(ctx, "maven2", "default"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("taken name = %v, want ErrInvalid", err)
+	}
+	if _, err := a.db.RepositoryByName(ctx, "maven-hosted"); !errors.Is(err, meta.ErrNotFound) {
+		t.Errorf("maven-hosted was created before the conflict was found: %v", err)
+	}
+}
+
+func TestIssuingATokenChecksItsNameAndExpiry(t *testing.T) {
+	a := newAdmin(t)
+	ctx := context.Background()
+	id, err := a.auth.CreateUser(ctx, "dev", "long-enough-password", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-time.Minute)
+	if _, err := a.IssueToken(ctx, id, "Bad Name", nil); !errors.Is(err, ErrInvalid) {
+		t.Errorf("bad name = %v, want ErrInvalid", err)
+	}
+	if _, err := a.IssueToken(ctx, id, "old", &past); !errors.Is(err, ErrInvalid) {
+		t.Errorf("past expiry = %v, want ErrInvalid", err)
+	}
+	token, err := a.IssueToken(ctx, id, "ci", nil)
+	if err != nil || !strings.HasPrefix(token, auth.TokenPrefix) {
+		t.Errorf("IssueToken = %q, %v", token, err)
+	}
+}

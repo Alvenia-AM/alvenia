@@ -1,0 +1,45 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"strings"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/alvenia-am/alvenia/internal/auth"
+	"github.com/alvenia-am/alvenia/internal/config"
+)
+
+// createAdmin bootstraps the first administrator; the password comes from stdin so it stays out of the process list.
+func createAdmin(
+	ctx context.Context,
+	cfg config.Config,
+	logger *slog.Logger,
+	username string,
+	stdin io.Reader,
+) error {
+	line, err := bufio.NewReader(stdin).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("read the password: %w", err)
+	}
+	password := strings.TrimRight(line, "\r\n")
+	if password == "" {
+		return errors.New("no password on stdin")
+	}
+	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return fmt.Errorf("connect to the database: %w", err)
+	}
+	defer pool.Close()
+	id, err := auth.New(pool).CreateUser(ctx, username, password, true)
+	if err != nil {
+		return err
+	}
+	logger.Info("administrator created", "user_id", id, "username", username)
+	return nil
+}

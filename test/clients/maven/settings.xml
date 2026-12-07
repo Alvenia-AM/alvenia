@@ -1,0 +1,16 @@
+<settings>
+  <mirrors>
+    <mirror>
+      <id>alvenia</id>
+      <mirrorOf>*</mirrorOf>
+      <url>${env.ALVENIA_URL}/repository/maven-all/</url>
+    </mirror>
+  </mirrors>
+  <servers>
+    <server>
+      <id>alvenia</id>
+      <username>admin</username>
+      <password>${env.ALVENIA_PASSWORD}</password>
+    </server>
+  </servers>
+</settings>

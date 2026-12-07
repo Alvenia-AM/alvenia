@@ -1,0 +1,26 @@
+{{define "title"}}Sign in - Alvenia{{end}}
+{{define "content"}}
+<div class="page-body">
+	<div class="container-tight py-4">
+		<form class="card card-md" method="post" action="/login">
+			<div class="card-body">
+				<h2 class="h2 text-center mb-4">Sign in to Alvenia</h2>
+				{{if .Data.Failed}}<div class="alert alert-danger" role="alert">Wrong username or password.</div>{{end}}
+				<input type="hidden" name="next" value="{{.Data.Next}}">
+				<div class="mb-3">
+					<label class="form-label" for="login-username">Username</label>
+					<input id="login-username" name="username" value="{{.Data.Username}}" class="form-control" autocomplete="username" required>
+				</div>
+				<div class="mb-3">
+					<label class="form-label" for="login-password">Password</label>
+					<input id="login-password" name="password" type="password" class="form-control" autocomplete="current-password" required>
+				</div>
+				<div class="form-footer">
+					<button type="submit" class="btn btn-primary w-100">Sign in</button>
+				</div>
+			</div>
+		</form>
+		<p class="text-center text-secondary mt-3">Clients authenticate with a token instead: see <a href="/guide">How it works</a>.</p>
+	</div>
+</div>
+{{end}}

@@ -1,0 +1,49 @@
+# Release binaries: reproducible (-trimpath, commit time as file time), one SBOM per archive, and a
+# keyless cosign signature of the checksums, which covers every archive. The image is built by release.yml.
+version: 2
+
+project_name: alvenia
+
+builds:
+  - main: ./cmd/alvenia
+    binary: alvenia
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - LICENSE*
+      - README.md
+      - CHANGELOG.md
+
+checksum:
+  name_template: checksums.txt
+
+sboms:
+  - artifacts: archive
+
+signs:
+  - cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args: ["sign-blob", "--bundle=${signature}", "${artifact}", "--yes"]
+
+release:
+  github:
+    owner: Alvenia-AM
+    name: alvenia
+  prerelease: auto
+
+changelog:
+  disable: true

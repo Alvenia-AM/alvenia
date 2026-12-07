@@ -1,0 +1,157 @@
+package npm
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/alvenia-am/alvenia/internal/core/coretest"
+	"github.com/alvenia-am/alvenia/internal/meta"
+)
+
+func TestParseRequest(t *testing.T) {
+	for p, want := range map[string]request{
+		"lodash":                        {Package: "lodash"},
+		"lodash/-/lodash-4.17.21.tgz":   {Package: "lodash", Tarball: "lodash-4.17.21.tgz"},
+		"@types/node":                   {Package: "@types/node"},
+		"@types/node/-/node-22.0.0.tgz": {Package: "@types/node", Tarball: "node-22.0.0.tgz"},
+	} {
+		if got, ok := parseRequest(p); !ok || got != want {
+			t.Errorf("parseRequest(%s) = %+v, %v", p, got, ok)
+		}
+	}
+	for _, bad := range []string{"Upper", "_private", ".hidden", "@/x", "@scope", "a/b", "lodash/-/x.zip", "lodash/-/a/b.tgz", "@s/n/extra"} {
+		if _, ok := parseRequest(bad); ok {
+			t.Errorf("parseRequest(%s) accepted", bad)
+		}
+	}
+}
+
+func TestOnlyPackumentsAreMutable(t *testing.T) {
+	if !(Format{}).Mutable("@types/node") || (Format{}).Mutable("@types/node/-/node-22.0.0.tgz") {
+		t.Error("a packument must be revalidated and a tarball never")
+	}
+}
+
+// publishBody builds the body npm publish sends for one version.
+func publishBody(
+	name string,
+	version string,
+	content string,
+) string {
+	file := name[strings.LastIndex(name, "/")+1:] + "-" + version + ".tgz"
+	body, _ := json.Marshal(map[string]any{
+		"_id":       name,
+		"name":      name,
+		"dist-tags": map[string]string{"latest": version},
+		"versions": map[string]any{version: map[string]any{
+			"name": name, "version": version,
+			"dist": map[string]string{"tarball": "http://localhost:4873/" + name + "/-/" + file, "shasum": "x"},
+		}},
+		"_attachments": map[string]any{name[:strings.LastIndex(name, "/")+1] + file: map[string]any{"content_type": "application/octet-stream", "data": base64.StdEncoding.EncodeToString([]byte(content))}},
+	})
+	return string(body)
+}
+
+type packument struct {
+	DistTags map[string]string `json:"dist-tags"`
+	Versions map[string]struct {
+		Dist struct {
+			Tarball string `json:"tarball"`
+		} `json:"dist"`
+	} `json:"versions"`
+}
+
+func getPackument(
+	t *testing.T,
+	env *coretest.Env,
+	path string,
+) packument {
+	t.Helper()
+	r := env.Do(t, http.MethodGet, path, nil, nil)
+	if r.Status != http.StatusOK {
+		t.Fatalf("GET %s = %d %s", path, r.Status, r.Body)
+	}
+	var p packument
+	if err := json.Unmarshal([]byte(r.Body), &p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestPublishingVersions(t *testing.T) {
+	env := coretest.New(t, Format{})
+	env.Repository(t, meta.Repository{Name: "npm-private", Format: "npm", Type: meta.Hosted})
+	put := func(body string) int {
+		return env.Do(t, http.MethodPut, "/repository/npm-private/@acme/widget", strings.NewReader(body), nil).Status
+	}
+	if got := put(publishBody("@acme/widget", "1.0.0", "tar 1")); got != http.StatusCreated {
+		t.Fatalf("publish 1.0.0 = %d", got)
+	}
+	if got := put(publishBody("@acme/widget", "1.0.0", "other")); got != http.StatusForbidden {
+		t.Errorf("publishing over 1.0.0 = %d, want 403", got)
+	}
+	if got := put(publishBody("@acme/widget", "1.1.0", "tar 2")); got != http.StatusCreated {
+		t.Fatalf("publish 1.1.0 = %d", got)
+	}
+	if got := put(publishBody("@acme/other", "1.0.0", "x")); got != http.StatusBadRequest {
+		t.Errorf("a publication naming another package = %d, want 400", got)
+	}
+
+	p := getPackument(t, env, "/repository/npm-private/@acme/widget")
+	if len(p.Versions) != 2 || p.DistTags["latest"] != "1.1.0" {
+		t.Errorf("packument = %+v, want both versions and latest 1.1.0", p)
+	}
+	tarball := p.Versions["1.0.0"].Dist.Tarball
+	if tarball != env.URL+"/repository/npm-private/@acme/widget/-/widget-1.0.0.tgz" {
+		t.Errorf("tarball URL = %s, want it on this repository", tarball)
+	}
+	if r := env.Do(t, http.MethodGet, strings.TrimPrefix(tarball, env.URL), nil, nil); r.Body != "tar 1" {
+		t.Errorf("tarball 1.0.0 = %q", r.Body)
+	}
+}
+
+func TestATarballNameCannotEscapeItsPackage(t *testing.T) {
+	env := coretest.New(t, Format{})
+	env.Repository(t, meta.Repository{Name: "npm-private", Format: "npm", Type: meta.Hosted})
+	body := strings.ReplaceAll(publishBody("widget", "1.0.0", "x"), "widget-1.0.0.tgz", "..")
+	if r := env.Do(t, http.MethodPut, "/repository/npm-private/widget", strings.NewReader(body), nil); r.Status != http.StatusBadRequest {
+		t.Errorf("tarball named .. = %d, want 400", r.Status)
+	}
+}
+
+func TestInstallingThroughAProxyAndAGroup(t *testing.T) {
+	var registry *httptest.Server
+	registry = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/is-number":
+			_, _ = w.Write([]byte(`{"name":"is-number","dist-tags":{"latest":"7.0.0"},"versions":{"7.0.0":{"name":"is-number","version":"7.0.0","dist":{"tarball":"` + registry.URL + `/is-number/-/is-number-7.0.0.tgz"}}}}`))
+		case "/is-number/-/is-number-7.0.0.tgz":
+			_, _ = w.Write([]byte("upstream tarball"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(registry.Close)
+	env := coretest.New(t, Format{})
+	proxy := env.Repository(t, meta.Repository{Name: "npmjs", Format: "npm", Type: meta.Proxy, RemoteURL: registry.URL})
+	env.Group(t, "npm-all", "npm", proxy)
+
+	p := getPackument(t, env, "/repository/npm-all/is-number")
+	tarball := p.Versions["7.0.0"].Dist.Tarball
+	if tarball != env.URL+"/repository/npm-all/is-number/-/is-number-7.0.0.tgz" {
+		t.Errorf("tarball URL = %s, want it through the group", tarball)
+	}
+	if r := env.Do(t, http.MethodGet, strings.TrimPrefix(tarball, env.URL), nil, nil); r.Status != http.StatusOK || r.Body != "upstream tarball" {
+		t.Errorf("tarball through the group = %d %q", r.Status, r.Body)
+	}
+	if r := env.Do(t, http.MethodPut, "/repository/npmjs/is-number", strings.NewReader(publishBody("is-number", "8.0.0", "x")), nil); r.Status != http.StatusMethodNotAllowed {
+		t.Errorf("publishing to a proxy = %d, want 405", r.Status)
+	}
+	if r := env.Do(t, http.MethodGet, "/repository/npm-all/missing", nil, nil); r.Status != http.StatusNotFound {
+		t.Errorf("unknown package = %d, want 404", r.Status)
+	}
+}

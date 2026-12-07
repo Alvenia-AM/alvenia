@@ -1,0 +1,597 @@
+package meta
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgerrcode"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/alvenia-am/alvenia/internal/blob"
+)
+
+// Conflict marks a unique or foreign key violation of err with ErrConflict, and returns other errors as they are.
+func Conflict(
+	err error,
+) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && (pgErr.Code == pgerrcode.UniqueViolation || pgErr.Code == pgerrcode.ForeignKeyViolation) {
+		return fmt.Errorf("%w: %s", ErrConflict, pgErr.Message)
+	}
+	return err
+}
+
+// DB reads and writes the metadata.
+type DB struct {
+	pool *pgxpool.Pool
+}
+
+// New wraps a pool whose schema is migrated.
+func New(
+	pool *pgxpool.Pool,
+) *DB {
+	return &DB{pool: pool}
+}
+
+// CreateBlobStore registers a storage backend.
+func (db *DB) CreateBlobStore(
+	ctx context.Context,
+	s BlobStore,
+) (BlobStore, error) {
+	err := db.pool.QueryRow(ctx, `INSERT INTO blob_stores (name, type, config) VALUES ($1, $2, $3) RETURNING id`,
+		s.Name, s.Type, s.Config).Scan(&s.ID)
+	if err != nil {
+		return BlobStore{}, fmt.Errorf("create blob store %s: %w", s.Name, Conflict(err))
+	}
+	return s, nil
+}
+
+// BlobStore returns a storage backend by id.
+func (db *DB) BlobStore(
+	ctx context.Context,
+	id int64,
+) (BlobStore, error) {
+	var s BlobStore
+	err := db.pool.QueryRow(ctx, `SELECT id, name, type, config FROM blob_stores WHERE id = $1`, id).
+		Scan(&s.ID, &s.Name, &s.Type, &s.Config)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return BlobStore{}, fmt.Errorf("blob store %d: %w", id, ErrNotFound)
+	}
+	if err != nil {
+		return BlobStore{}, fmt.Errorf("read blob store %d: %w", id, err)
+	}
+	return s, nil
+}
+
+// BlobStores lists the storage backends by name.
+func (db *DB) BlobStores(
+	ctx context.Context,
+) ([]BlobStore, error) {
+	rows, err := db.pool.Query(ctx, `SELECT id, name, type, config FROM blob_stores ORDER BY name`)
+	if err != nil {
+		return nil, fmt.Errorf("list blob stores: %w", err)
+	}
+	stores, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (BlobStore, error) {
+		var s BlobStore
+		err := row.Scan(&s.ID, &s.Name, &s.Type, &s.Config)
+		return s, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list blob stores: %w", err)
+	}
+	return stores, nil
+}
+
+const repositoryColumns = `r.id, r.name, r.format, r.type, coalesce(r.blob_store_id, 0), coalesce(r.remote_url, ''), r.metadata_max_age_seconds, r.anonymous_read, coalesce(r.cleanup_unused_days, 0)`
+
+func scanRepository(
+	row pgx.Row,
+) (Repository, error) {
+	var r Repository
+	var maxAge int
+	err := row.Scan(&r.ID, &r.Name, &r.Format, &r.Type, &r.BlobStoreID, &r.RemoteURL, &maxAge, &r.AnonymousRead, &r.CleanupUnusedDays)
+	r.MetadataMaxAge = time.Duration(maxAge) * time.Second
+	return r, err
+}
+
+func collectRepository(
+	row pgx.CollectableRow,
+) (Repository, error) {
+	return scanRepository(row)
+}
+
+func nullable[T comparable](
+	v T,
+) *T {
+	var zero T
+	if v == zero {
+		return nil
+	}
+	return &v
+}
+
+// CreateRepository registers a repository; the schema rejects a type inconsistent with its fields.
+func (db *DB) CreateRepository(
+	ctx context.Context,
+	r Repository,
+) (Repository, error) {
+	err := db.pool.QueryRow(ctx, `INSERT INTO repositories (name, format, type, blob_store_id, remote_url, metadata_max_age_seconds, anonymous_read, cleanup_unused_days)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+		r.Name, r.Format, r.Type, nullable(r.BlobStoreID), nullable(r.RemoteURL), int(r.MetadataMaxAge/time.Second), r.AnonymousRead, nullable(r.CleanupUnusedDays),
+	).Scan(&r.ID)
+	if err != nil {
+		return Repository{}, fmt.Errorf("create repository %s: %w", r.Name, Conflict(err))
+	}
+	return r, nil
+}
+
+// RepositoryByName returns a repository, or ErrNotFound.
+func (db *DB) RepositoryByName(
+	ctx context.Context,
+	name string,
+) (Repository, error) {
+	r, err := scanRepository(db.pool.QueryRow(ctx, `SELECT `+repositoryColumns+` FROM repositories r WHERE r.name = $1`, name))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Repository{}, fmt.Errorf("repository %s: %w", name, ErrNotFound)
+	}
+	if err != nil {
+		return Repository{}, fmt.Errorf("read repository %s: %w", name, err)
+	}
+	return r, nil
+}
+
+// TakenRepositoryNames returns, sorted, those of names a repository already has.
+func (db *DB) TakenRepositoryNames(
+	ctx context.Context,
+	names []string,
+) ([]string, error) {
+	rows, err := db.pool.Query(ctx, `SELECT name FROM repositories WHERE name = ANY($1) ORDER BY name`, names)
+	if err != nil {
+		return nil, fmt.Errorf("check repository names: %w", err)
+	}
+	taken, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("check repository names: %w", err)
+	}
+	return taken, nil
+}
+
+// Repositories lists every repository by name.
+func (db *DB) Repositories(
+	ctx context.Context,
+) ([]Repository, error) {
+	rows, err := db.pool.Query(ctx, `SELECT `+repositoryColumns+` FROM repositories r ORDER BY r.name`)
+	if err != nil {
+		return nil, fmt.Errorf("list repositories: %w", err)
+	}
+	repos, err := pgx.CollectRows(rows, collectRepository)
+	if err != nil {
+		return nil, fmt.Errorf("list repositories: %w", err)
+	}
+	return repos, nil
+}
+
+// DeleteRepository removes a repository with its components and assets; its blobs wait for the orphan purge.
+// The schema refuses to delete a repository that is still a group member.
+func (db *DB) DeleteRepository(
+	ctx context.Context,
+	id int64,
+) error {
+	tag, err := db.pool.Exec(ctx, `DELETE FROM repositories WHERE id = $1`, id)
+	if err != nil {
+		return fmt.Errorf("delete repository %d: %w", id, Conflict(err))
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("repository %d: %w", id, ErrNotFound)
+	}
+	return nil
+}
+
+// SetGroupMembers replaces the members of a group, in resolution order.
+func (db *DB) SetGroupMembers(
+	ctx context.Context,
+	groupID int64,
+	memberIDs []int64,
+) error {
+	return pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM group_members WHERE group_id = $1`, groupID); err != nil {
+			return fmt.Errorf("clear members of group %d: %w", groupID, err)
+		}
+		positions := make([]int, len(memberIDs))
+		for i := range positions {
+			positions[i] = i
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO group_members (group_id, member_id, position)
+			SELECT $1, m.id, m.position FROM unnest($2::bigint[], $3::int[]) AS m(id, position)`,
+			groupID, memberIDs, positions)
+		if err != nil {
+			return fmt.Errorf("set members of group %d: %w", groupID, Conflict(err))
+		}
+		return nil
+	})
+}
+
+// GroupMembers returns the members of a group in resolution order.
+func (db *DB) GroupMembers(
+	ctx context.Context,
+	groupID int64,
+) ([]Repository, error) {
+	rows, err := db.pool.Query(ctx, `SELECT `+repositoryColumns+`
+		FROM group_members g JOIN repositories r ON r.id = g.member_id
+		WHERE g.group_id = $1 ORDER BY g.position`, groupID)
+	if err != nil {
+		return nil, fmt.Errorf("read members of group %d: %w", groupID, err)
+	}
+	members, err := pgx.CollectRows(rows, collectRepository)
+	if err != nil {
+		return nil, fmt.Errorf("read members of group %d: %w", groupID, err)
+	}
+	return members, nil
+}
+
+const assetColumns = `id, repository_id, coalesce(component_id, 0), path, blob_digest, size, content_type, created_at, verified_at,
+	last_downloaded_at`
+
+// scanAsset reads a row of assetColumns.
+func scanAsset(
+	row pgx.Row,
+) (Asset, error) {
+	var a Asset
+	err := row.Scan(&a.ID, &a.RepositoryID, &a.ComponentID, &a.Path, &a.Digest, &a.Size, &a.ContentType, &a.CreatedAt, &a.VerifiedAt,
+		&a.LastDownloadedAt)
+	return a, err
+}
+
+// Asset returns the asset at path in a repository, or ErrNotFound.
+func (db *DB) Asset(
+	ctx context.Context,
+	repositoryID int64,
+	path string,
+) (Asset, error) {
+	a, err := scanAsset(db.pool.QueryRow(ctx, `SELECT `+assetColumns+` FROM assets WHERE repository_id = $1 AND path = $2`, repositoryID, path))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Asset{}, fmt.Errorf("asset %s: %w", path, ErrNotFound)
+	}
+	if err != nil {
+		return Asset{}, fmt.Errorf("read asset %s: %w", path, err)
+	}
+	return a, nil
+}
+
+// AssetsUnder returns the assets of a repository whose path starts with prefix, by path.
+func (db *DB) AssetsUnder(
+	ctx context.Context,
+	repositoryID int64,
+	prefix string,
+) ([]Asset, error) {
+	rows, err := db.pool.Query(ctx, `SELECT `+assetColumns+` FROM assets
+		WHERE repository_id = $1 AND left(path, length($2)) = $2 ORDER BY path`, repositoryID, prefix)
+	if err != nil {
+		return nil, fmt.Errorf("list assets under %s: %w", prefix, err)
+	}
+	assets, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Asset, error) {
+		return scanAsset(row)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list assets under %s: %w", prefix, err)
+	}
+	return assets, nil
+}
+
+// Component returns the package version an asset belongs to, or ErrNotFound.
+func (db *DB) Component(
+	ctx context.Context,
+	id int64,
+) (ComponentKey, error) {
+	var c ComponentKey
+	err := db.pool.QueryRow(ctx, `SELECT namespace, name, version FROM components WHERE id = $1`, id).Scan(&c.Namespace, &c.Name, &c.Version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ComponentKey{}, fmt.Errorf("component %d: %w", id, ErrNotFound)
+	}
+	if err != nil {
+		return ComponentKey{}, fmt.Errorf("read component %d: %w", id, err)
+	}
+	return c, nil
+}
+
+// Stats sums the assets of the given repositories; a blob shared by several assets of a blob store counts once in Stored.
+func (db *DB) Stats(
+	ctx context.Context,
+	repositoryIDs []int64,
+) (Stats, error) {
+	var s Stats
+	err := db.pool.QueryRow(ctx, `WITH held AS (
+			SELECT r.blob_store_id, a.blob_digest, a.size FROM assets a JOIN repositories r ON r.id = a.repository_id
+			WHERE a.repository_id = ANY($1)
+		)
+		SELECT count(*), coalesce(sum(size), 0),
+			(SELECT coalesce(sum(size), 0) FROM (SELECT DISTINCT blob_store_id, blob_digest, size FROM held) d)
+		FROM held`, repositoryIDs).Scan(&s.Assets, &s.Bytes, &s.Stored)
+	if err != nil {
+		return Stats{}, fmt.Errorf("sum assets: %w", err)
+	}
+	return s, nil
+}
+
+// AssetInput is what SaveAsset records.
+type AssetInput struct {
+	Repository  Repository
+	Path        string
+	Blob        blob.Info
+	ContentType string
+	// Component is nil for an asset outside any component, such as a raw file or an index.
+	Component *ComponentKey
+}
+
+// SaveAsset records the blob in its store and creates or replaces the asset at its path.
+// A replaced asset's former blob stays in the store until the orphan purge.
+func (db *DB) SaveAsset(
+	ctx context.Context,
+	in AssetInput,
+) (Asset, error) {
+	var a Asset
+	err := pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO blobs (blob_store_id, digest, size) VALUES ($1, $2, $3)
+			ON CONFLICT (blob_store_id, digest) DO UPDATE SET written_at = now()`,
+			in.Repository.BlobStoreID, in.Blob.Digest, in.Blob.Size); err != nil {
+			return fmt.Errorf("record blob: %w", err)
+		}
+		var componentID *int64
+		if c := in.Component; c != nil {
+			var id int64
+			err := tx.QueryRow(ctx, `INSERT INTO components (repository_id, namespace, name, version) VALUES ($1, $2, $3, $4)
+				ON CONFLICT (repository_id, namespace, name, version) DO UPDATE SET name = EXCLUDED.name RETURNING id`,
+				in.Repository.ID, c.Namespace, c.Name, c.Version).Scan(&id)
+			if err != nil {
+				return fmt.Errorf("record component: %w", err)
+			}
+			componentID = &id
+		}
+		saved, err := scanAsset(tx.QueryRow(ctx, `INSERT INTO assets (repository_id, component_id, path, blob_digest, size, content_type)
+			VALUES ($1, $2, $3, $4, $5, $6)
+			ON CONFLICT (repository_id, path) DO UPDATE SET component_id = EXCLUDED.component_id, blob_digest = EXCLUDED.blob_digest,
+				size = EXCLUDED.size, content_type = EXCLUDED.content_type, verified_at = now()
+			RETURNING `+assetColumns,
+			in.Repository.ID, componentID, in.Path, in.Blob.Digest, in.Blob.Size, in.ContentType,
+		))
+		if err != nil {
+			return err
+		}
+		a = saved
+		return notifyAssetSaved(ctx, tx, AssetEvent{RepositoryID: in.Repository.ID, Repository: in.Repository.Name, Path: in.Path, Size: in.Blob.Size})
+	})
+	if err != nil {
+		return Asset{}, fmt.Errorf("save asset %s: %w", in.Path, err)
+	}
+	return a, nil
+}
+
+// assetsChannel names, in SQL, the notification channel of saved assets: the schema completes it, so two
+// installations sharing a database never hear each other. Its MD5 keeps the name at 47 bytes whatever the
+// schema, under the 64 bytes pg_notify refuses. Both the sender and ListenAssets use it.
+const assetsChannel = `'alvenia_assets.' || md5(current_schema())`
+
+// ListenAssets makes conn listen to the saved assets of its schema; it must not serve other queries after.
+func ListenAssets(
+	ctx context.Context,
+	conn *pgx.Conn,
+) error {
+	var channel string
+	if err := conn.QueryRow(ctx, `SELECT `+assetsChannel).Scan(&channel); err != nil {
+		return fmt.Errorf("name the assets channel: %w", err)
+	}
+	if _, err := conn.Exec(ctx, "LISTEN "+pgx.Identifier{channel}.Sanitize()); err != nil {
+		return fmt.Errorf("listen to %s: %w", channel, err)
+	}
+	return nil
+}
+
+// maxNotifyPayload stays under PostgreSQL's 8000-byte limit on a notification payload.
+const maxNotifyPayload = 7900
+
+// AssetEvent tells that an asset was saved; it travels as the JSON payload of a notification.
+type AssetEvent struct {
+	RepositoryID int64  `json:"repository_id"`
+	Repository   string `json:"repository"`
+	Path         string `json:"path"`
+	Size         int64  `json:"size"`
+}
+
+// notifyAssetSaved queues the event with tx, so it is sent at commit only. An event too large for a
+// notification, a path of several kilobytes, is dropped: a page misses one refresh, the upload succeeds.
+func notifyAssetSaved(
+	ctx context.Context,
+	tx pgx.Tx,
+	e AssetEvent,
+) error {
+	payload, err := json.Marshal(e)
+	if err != nil {
+		return fmt.Errorf("encode the saved asset event: %w", err)
+	}
+	if len(payload) > maxNotifyPayload {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_notify(`+assetsChannel+`, $1)`, string(payload)); err != nil {
+		return fmt.Errorf("notify the saved asset: %w", err)
+	}
+	return nil
+}
+
+// DeleteAsset removes the asset at path, and its component once it holds no other asset.
+func (db *DB) DeleteAsset(
+	ctx context.Context,
+	repositoryID int64,
+	path string,
+) error {
+	return pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
+		var componentID *int64
+		err := tx.QueryRow(ctx, `DELETE FROM assets WHERE repository_id = $1 AND path = $2 RETURNING component_id`, repositoryID, path).
+			Scan(&componentID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("asset %s: %w", path, ErrNotFound)
+		}
+		if err != nil {
+			return fmt.Errorf("delete asset %s: %w", path, err)
+		}
+		if componentID == nil {
+			return nil
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM components c WHERE c.id = $1 AND NOT EXISTS (SELECT 1 FROM assets a WHERE a.component_id = c.id)`, *componentID)
+		if err != nil {
+			return fmt.Errorf("delete empty component %d: %w", *componentID, err)
+		}
+		return nil
+	})
+}
+
+// Entry is one name directly under a browsed folder: a sub-folder or an asset.
+type Entry struct {
+	Name string
+	Dir  bool
+	// Size is the size of the asset, zero for a folder.
+	Size int64
+}
+
+// Children lists what is directly under prefix ("" or a path ending in "/") in a repository,
+// folders first, then by name.
+func (db *DB) Children(
+	ctx context.Context,
+	repositoryID int64,
+	prefix string,
+) ([]Entry, error) {
+	rows, err := db.pool.Query(ctx, `SELECT split_part(rest, '/', 1) AS name, strpos(rest, '/') > 0 AS dir,
+			CASE WHEN strpos(rest, '/') > 0 THEN 0 ELSE max(size) END
+		FROM (SELECT substr(path, length($2) + 1) AS rest, size FROM assets
+			WHERE repository_id = $1 AND left(path, length($2)) = $2) a
+		GROUP BY 1, 2 ORDER BY 2 DESC, 1`, repositoryID, prefix)
+	if err != nil {
+		return nil, fmt.Errorf("list %s: %w", prefix, err)
+	}
+	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
+		var e Entry
+		err := row.Scan(&e.Name, &e.Dir, &e.Size)
+		return e, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list %s: %w", prefix, err)
+	}
+	return entries, nil
+}
+
+// Hit is an asset found by a search.
+type Hit struct {
+	Repository string
+	Path       string
+	Size       int64
+	CreatedAt  time.Time
+}
+
+// SearchAssets finds up to limit assets whose path contains text, case ignored, among the given repositories.
+func (db *DB) SearchAssets(
+	ctx context.Context,
+	text string,
+	repositoryIDs []int64,
+	limit int,
+) ([]Hit, error) {
+	pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(text) + "%"
+	rows, err := db.pool.Query(ctx, `SELECT r.name, a.path, a.size, a.created_at FROM assets a JOIN repositories r ON r.id = a.repository_id
+		WHERE a.repository_id = ANY($1) AND a.path ILIKE $2 ORDER BY a.path, r.name LIMIT $3`, repositoryIDs, pattern, limit)
+	if err != nil {
+		return nil, fmt.Errorf("search %q: %w", text, err)
+	}
+	hits, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Hit, error) {
+		var h Hit
+		err := row.Scan(&h.Repository, &h.Path, &h.Size, &h.CreatedAt)
+		return h, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("search %q: %w", text, err)
+	}
+	return hits, nil
+}
+
+// RecentAssets returns the limit assets most recently added to the given repositories, newest first.
+func (db *DB) RecentAssets(
+	ctx context.Context,
+	repositoryIDs []int64,
+	limit int,
+) ([]Hit, error) {
+	rows, err := db.pool.Query(ctx, `SELECT r.name, a.path, a.size, a.created_at FROM assets a JOIN repositories r ON r.id = a.repository_id
+		WHERE a.repository_id = ANY($1) ORDER BY a.created_at DESC, a.id DESC LIMIT $2`, repositoryIDs, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list recent assets: %w", err)
+	}
+	hits, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Hit, error) {
+		var h Hit
+		err := row.Scan(&h.Repository, &h.Path, &h.Size, &h.CreatedAt)
+		return h, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list recent assets: %w", err)
+	}
+	return hits, nil
+}
+
+// TouchDownload records that an asset was served, at most once an hour so a busy asset costs no write per download.
+func (db *DB) TouchDownload(
+	ctx context.Context,
+	assetID int64,
+) error {
+	_, err := db.pool.Exec(ctx, `UPDATE assets SET last_downloaded_at = now()
+		WHERE id = $1 AND (last_downloaded_at IS NULL OR last_downloaded_at < now() - interval '1 hour')`, assetID)
+	if err != nil {
+		return fmt.Errorf("record download of asset %d: %w", assetID, err)
+	}
+	return nil
+}
+
+// DeleteUnusedAssets applies every repository's cleanup policy: it deletes the assets neither downloaded
+// nor written for cleanup_unused_days, then the components left empty. It returns the assets deleted.
+func (db *DB) DeleteUnusedAssets(
+	ctx context.Context,
+) (int64, error) {
+	var deleted int64
+	err := pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM assets a USING repositories r
+			WHERE r.id = a.repository_id AND r.cleanup_unused_days IS NOT NULL
+				AND greatest(a.last_downloaded_at, a.verified_at) < now() - make_interval(days => r.cleanup_unused_days)`)
+		if err != nil {
+			return fmt.Errorf("delete unused assets: %w", err)
+		}
+		deleted = tag.RowsAffected()
+		_, err = tx.Exec(ctx, `DELETE FROM components c WHERE NOT EXISTS (SELECT 1 FROM assets a WHERE a.component_id = c.id)`)
+		if err != nil {
+			return fmt.Errorf("delete empty components: %w", err)
+		}
+		return nil
+	})
+	return deleted, err
+}
+
+// PurgeOrphanBlobs forgets the blobs of a store that no asset references and that were not written
+// within grace, and returns their digests for the caller to delete from the store.
+func (db *DB) PurgeOrphanBlobs(
+	ctx context.Context,
+	storeID int64,
+	grace time.Duration,
+) ([]blob.Digest, error) {
+	rows, err := db.pool.Query(ctx, `DELETE FROM blobs b
+		WHERE b.blob_store_id = $1 AND b.written_at < now() - make_interval(secs => $2)
+			AND NOT EXISTS (SELECT 1 FROM assets a JOIN repositories r ON r.id = a.repository_id
+				WHERE r.blob_store_id = b.blob_store_id AND a.blob_digest = b.digest)
+		RETURNING b.digest`, storeID, grace.Seconds())
+	if err != nil {
+		return nil, fmt.Errorf("purge orphan blobs of store %d: %w", storeID, err)
+	}
+	digests, err := pgx.CollectRows(rows, pgx.RowTo[blob.Digest])
+	if err != nil {
+		return nil, fmt.Errorf("purge orphan blobs of store %d: %w", storeID, err)
+	}
+	return digests, nil
+}

@@ -1,0 +1,143 @@
+# Alvenia
+
+[![CI](https://github.com/Alvenia-AM/alvenia/actions/workflows/ci.yml/badge.svg)](https://github.com/Alvenia-AM/alvenia/actions/workflows/ci.yml) [![Quality gate](https://sonarcloud.io/api/project_badges/measure?project=alvenia-am_alvenia&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=alvenia-am_alvenia) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Alvenia-AM/alvenia/badge)](https://scorecard.dev/viewer/?uri=github.com/Alvenia-AM/alvenia)
+
+European artifact repository manager: it stores, proxies and serves build artifacts and packages, as an alternative to Sonatype Nexus and JFrog Artifactory. Architecture decisions are in [PROJECT.md](PROJECT.md), changes in [CHANGELOG.md](CHANGELOG.md), how to report a vulnerability in [SECURITY.md](SECURITY.md), and the rules of the community in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+
+Each format has three kinds of repositories: **hosted** (what you publish), **proxy** (a cache of a public registry) and **group** (one URL resolving through several repositories, first match wins).
+
+| Format | Clients               | Repository URL                         |
+|--------|-----------------------|----------------------------------------|
+| raw    | curl, any HTTP client | `/repository/<name>/<path>`            |
+| maven2 | mvn, Gradle           | `/repository/<name>/`                  |
+| npm    | npm, pnpm, yarn       | `/repository/<name>/`                  |
+| docker | docker, podman        | `<host>/<name>/<image>:<tag>` (`/v2/`) |
+| pypi   | pip, twine            | `/repository/<name>/simple/`           |
+
+## Running it
+
+Alvenia is one binary (`alvenia`) with one command per role, backed by PostgreSQL. The image runs `serve` by default.
+
+```sh
+docker run --rm -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia alvenia migrate
+```
+
+```sh
+echo 'a-long-admin-password' | docker run --rm -i -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia alvenia create-admin admin
+```
+
+```sh
+docker run -d -p 8081:8081 -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia alvenia
+```
+
+```sh
+docker run -d -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia alvenia worker
+```
+
+| Command        | Role                                                              |
+|----------------|-------------------------------------------------------------------|
+| `migrate`      | applies the database migrations, safe to run from every instance  |
+| `create-admin` | creates an administrator, the password read from stdin            |
+| `serve`        | serves the repositories, the API and the web interface            |
+| `worker`       | runs the cleanup passes                                           |
+| `version`      | prints the version                                                |
+
+| Variable                   | Default | Meaning                                       |
+|----------------------------|---------|-----------------------------------------------|
+| `ALVENIA_DATABASE_URL`    |         | PostgreSQL connection string, required        |
+| `ALVENIA_LISTEN`          | `:8081` | address `serve` binds                         |
+| `ALVENIA_WORKER_INTERVAL` | `1h`    | time between two cleanup passes of `worker`   |
+
+Several `serve` instances can share the database and an S3 blob store. Docker uploads in progress are held by the instance that started them, so `/v2/` needs sticky sessions behind a load balancer. The home and folder pages refresh themselves through a WebSocket on `/ws`, fed by every instance through PostgreSQL notifications: a reverse proxy must pass the `Upgrade` and `Connection` headers there, as `docker/dev-stack/nginx/default.conf.template` does.
+
+## Setting up repositories
+
+Everything is administered through the REST API under `/api/v1/`, as an administrator. Create a blob store first, then repositories.
+
+```sh
+curl -u admin -H 'Content-Type: application/json' -d '{"name":"default","type":"file","config":{"path":"/data/blobs"}}' http://localhost:8081/api/v1/blob-stores
+```
+
+```sh
+curl -u admin -H 'Content-Type: application/json' -d '{"name":"maven-releases","format":"maven2","type":"hosted","blob_store":"default"}' http://localhost:8081/api/v1/repositories
+```
+
+```sh
+curl -u admin -H 'Content-Type: application/json' -d '{"name":"maven-central","format":"maven2","type":"proxy","blob_store":"default","remote_url":"https://repo1.maven.org/maven2/"}' http://localhost:8081/api/v1/repositories
+```
+
+```sh
+curl -u admin -H 'Content-Type: application/json' -d '{"name":"maven-public","format":"maven2","type":"group","members":["maven-releases","maven-central"]}' http://localhost:8081/api/v1/repositories
+```
+
+An S3 blob store takes `{"endpoint", "region", "bucket", "prefix", "access_key", "secret_key", "insecure"}`; its secret key is never returned. A repository also takes `anonymous_read` (anyone may download), `metadata_max_age_seconds` (how long a proxy trusts a cached index, 86400 by default) and `cleanup_unused_days` (the worker deletes assets unused for that long).
+
+| Endpoint                                                       | Use                                    |
+|----------------------------------------------------------------|----------------------------------------|
+| `GET, POST /api/v1/blob-stores`                                | list, create blob stores               |
+| `GET, POST /api/v1/repositories`                               | list, create repositories              |
+| `GET, DELETE /api/v1/repositories/{name}`                      | read, delete a repository              |
+| `PUT /api/v1/repositories/{name}/members`                      | set the members of a group, in order   |
+| `PUT, DELETE /api/v1/repositories/{name}/permissions/{user}`   | grant `read` or `write`, revoke        |
+| `GET, POST /api/v1/users`                                      | list, create users                     |
+| `POST /api/v1/me/tokens`                                       | issue a token to the caller            |
+
+Clients authenticate with HTTP Basic, the password or a token (`alv_...`) as password, or with `Authorization: Bearer <token>`. The web interface at `/` lists the repositories you may read, browses them, searches files by path and shows each repository's client setup; `/guide` explains how Alvenia works, `/tokens` lets each user issue and revoke their tokens, and administrators set up a hosted, proxy and group trio per ecosystem in one click from `/admin/`.
+
+## Configuring the clients
+
+Maven, in `~/.m2/settings.xml`, with the group as mirror and the hosted repository in the project's `distributionManagement`:
+
+```xml
+<mirrors><mirror><id>alvenia</id><mirrorOf>*</mirrorOf><url>https://repo.example.org/repository/maven-public/</url></mirror></mirrors>
+<servers><server><id>alvenia</id><username>me</username><password>alv_...</password></server></servers>
+```
+
+npm, in `.npmrc`; the token line must name the exact repository path:
+
+```ini
+registry=https://repo.example.org/repository/npm-all/
+//repo.example.org/repository/npm-all/:_authToken=alv_...
+```
+
+Docker:
+
+```sh
+docker login repo.example.org && docker pull repo.example.org/docker-all/library/alpine:3.20
+```
+
+pip and twine, which ask for the username and the token when the repository requires them:
+
+```sh
+pip install --index-url https://repo.example.org/repository/pypi-all/simple/ requests
+```
+
+```sh
+twine upload --repository-url https://repo.example.org/repository/pypi-hosted/ dist/*
+```
+
+## Developing
+
+The [dev stack](docker/dev-stack/README.md) runs the whole application locally with docker compose. Go is run from its image; the database tests need a PostgreSQL and are skipped without `TEST_DATABASE_URL`. They use the dev stack's, each test in a throwaway schema, with `POSTGRES_PASSWORD` as set in `docker/dev-stack/.env`.
+
+```sh
+docker run --rm --network host -u "$(id -u):$(id -g)" -e HOME=/tmp -e TEST_DATABASE_URL="postgres://alvenia:$POSTGRES_PASSWORD@127.0.0.1:55433/alvenia?sslmode=disable" -v "$PWD:/src" -w /src golang:1.27 go test -race ./...
+```
+
+`test/clients/run.sh` runs the real clients (curl, mvn, npm, docker, pip and twine) against a fresh server in containers; it needs Docker and Internet access. On every push and pull request, the CI checks that the module is tidy, runs go vet, golangci-lint, the tests with the race detector against PostgreSQL 17 and govulncheck, then the SonarQube Cloud analysis. Dependencies, actions and base images are pinned and kept up to date by Renovate.
+
+## Releases
+
+A tag `vX.Y.Z` publishes the binaries for Linux, macOS and Windows, with an SBOM each, and the image `ghcr.io/alvenia-am/alvenia` for amd64 and arm64. Builds are reproducible. The checksums file and the image are signed with cosign by the release workflow, and both carry SLSA provenance:
+
+```sh
+cosign verify-blob --bundle checksums.txt.sigstore.json --certificate-identity-regexp '^https://github.com/Alvenia-AM/alvenia/.github/workflows/release.yml@refs/tags/v' --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
+```
+
+```sh
+cosign verify --certificate-identity-regexp '^https://github.com/Alvenia-AM/alvenia/.github/workflows/release.yml@refs/tags/v' --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/alvenia-am/alvenia:<version>
+```
+
+```sh
+gh attestation verify alvenia_<version>_linux_amd64.tar.gz --repo Alvenia-AM/alvenia
+```

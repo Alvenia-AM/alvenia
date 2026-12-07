@@ -1,0 +1,6 @@
+---
+blank_issues_enabled: false
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/Alvenia-AM/alvenia/security/advisories/new
+    about: Privately, never in a public issue.

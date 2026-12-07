@@ -1,0 +1,38 @@
+# Alvenia
+
+European artifact repository manager: an alternative to Sonatype Nexus (US) and JFrog Artifactory (Israel). It stores, proxies and serves build artifacts and packages.
+
+## Scope
+
+Reference scope is Nexus OSS: for each format, **hosted** (artifacts published here), **proxy** (cache of a remote repository) and **group** (one URL aggregating several repositories) repositories, file system and S3 blob stores, users, roles and tokens, cleanup tasks, a web UI and a REST API.
+
+| Stage     | Formats                                                    | Estimate |
+|-----------|------------------------------------------------------------|---------:|
+| Prototype | Maven, npm, Docker/OCI, PyPI, raw                          |   ~370 h |
+| Parity    | + Helm, NuGet, Go, Composer, Cargo, RubyGems, apt, yum, HA |  ~1850 h |
+
+Most of the cost is compatibility with the real clients (`mvn`, `npm`, `docker`, `pip`, ...), not storage.
+
+## Decisions
+
+- **Backend in Go.** Streaming multi-GB blobs and proxying an upstream download to a client at the same time are native (`io.Reader`, goroutines). Single static binary, small image. Most modern registries are Go (CNCF `distribution`, Harbor, Zot, Athens, Gitea/Forgejo packages), so protocol code can be reused; check each license before reusing.
+- **Frontend in Go `html/template` + htmx**, embedded in the binary with `embed`. The UI is lists, search, detail and admin forms: no client state worth a JS framework, no Node toolchain, and every rule stays server-side. A Svelte component may be added for one screen that genuinely needs it.
+- **Modular monolith.** One repository, one Go module, one binary. Formats share storage, permissions, metadata and the proxy cache, so splitting them into services would only add network calls and distributed consistency. Scale out by running several stateless instances on shared PostgreSQL and S3, with an optional `worker` role (same binary, other command) for background tasks.
+- **Formats are compile-time modules, not runtime plugins.** Each format is an internal package implementing a common `Format` interface and registered at build time. Go's `plugin` package is Linux-only and requires the exact same toolchain and dependency versions as the host binary, which rules it out for extensions.
+- **Repository named after the product** (`alvenia`), like `gitea/gitea` or `goharbor/harbor`: it holds the whole product (server, UI, deployment, client tests), not only a backend. Future tools get their own repositories next to it (`cli`, `terraform-provider-alvenia`, `docs`).
+
+## Layout
+
+```
+cmd/alvenia/          entry point (serve, worker, migrate)
+internal/core/         hosted/proxy/group repositories, resolution, component lifecycle
+internal/blob/         BlobStore interface: file system, S3
+internal/meta/         metadata in PostgreSQL, migrations
+internal/auth/         users, roles, tokens, OIDC/LDAP
+internal/format/       Format interface, one package per format (maven, npm, oci, pypi, raw, ...)
+internal/task/         scheduled tasks (cleanup, index rebuild)
+internal/web/          templates + htmx (embedded)
+internal/api/          REST administration API
+test/clients/          compatibility tests against the real clients, in containers
+deploy/                Dockerfile, Helm chart
+```
