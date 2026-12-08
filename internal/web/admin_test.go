@@ -70,6 +70,9 @@ func TestCreatingARepositoryFromThePage(t *testing.T) {
 	if r := post(t, env, "/admin/repositories", url.Values{"name": {"x"}, "format": {"raw"}, "type": {"hosted"}, "blob_store": {"default"}, "cleanup_unused_days": {"soon"}}); r.Status != http.StatusBadRequest {
 		t.Errorf("non-numeric cleanup = %d, want 400", r.Status)
 	}
+	if r := post(t, env, "/admin/repositories", url.Values{"name": {"x"}, "format": {"raw"}, "type": {"proxy"}, "blob_store": {"default"}, "remote_url": {"https://example.org/"}, "metadata_max_age_hours": {"4611686018427387904"}}); r.Status != http.StatusBadRequest {
+		t.Errorf("max age overflowing a duration = %d, want 400", r.Status)
+	}
 	if r := post(t, env, "/admin/repositories", url.Values{"name": {"mirror"}, "format": {"raw"}, "type": {"hosted"}, "blob_store": {"default"}}); r.Status != http.StatusConflict {
 		t.Errorf("duplicate = %d, want 409", r.Status)
 	}

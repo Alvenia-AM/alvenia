@@ -500,18 +500,13 @@ components:
           $ref: "#/components/schemas/Name"
           description: Absent for a group.
         remote_url:
-          type: string
-          format: uri
-          pattern: "^https?://"
-          description: The remote of a proxy.
+          $ref: "#/components/schemas/RemoteUrl"
         metadata_max_age_seconds:
-          type: integer
-          description: How long a proxy trusts a cached index before asking its remote again.
+          $ref: "#/components/schemas/MetadataMaxAgeSeconds"
         anonymous_read:
-          type: boolean
+          $ref: "#/components/schemas/AnonymousRead"
         cleanup_unused_days:
-          type: integer
-          description: Assets not downloaded for this many days are deleted; absent when cleanup is off.
+          $ref: "#/components/schemas/CleanupUnusedDays"
         members:
           type: array
           items:
@@ -565,15 +560,9 @@ components:
         blob_store:
           $ref: "#/components/schemas/Name"
         remote_url:
-          type: string
-          format: uri
-          pattern: "^https?://"
-          description: The remote proxied, over HTTP or HTTPS.
+          $ref: "#/components/schemas/RemoteUrl"
         metadata_max_age_seconds:
-          type: integer
-          minimum: 0
-          default: 86400
-          description: How long a cached index is trusted before asking the remote again.
+          $ref: "#/components/schemas/MetadataMaxAgeSeconds"
         anonymous_read:
           $ref: "#/components/schemas/AnonymousRead"
         cleanup_unused_days:
@@ -605,7 +594,19 @@ components:
     CleanupUnusedDays:
       type: integer
       minimum: 0
+      maximum: 36500
       description: Assets not downloaded for this many days are deleted; none are when absent or 0.
+    RemoteUrl:
+      type: string
+      format: uri
+      pattern: "^https?://"
+      description: The remote a proxy serves, over HTTP or HTTPS.
+    MetadataMaxAgeSeconds:
+      type: integer
+      minimum: 0
+      maximum: 31536000
+      default: 86400
+      description: How long a proxy trusts a cached index before asking its remote again, a year at most.
     GroupMembers:
       type: object
       additionalProperties: false
