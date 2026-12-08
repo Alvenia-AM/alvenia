@@ -1,0 +1,672 @@
+# SPDX-License-Identifier: EUPL-1.2
+openapi: 3.1.0
+info:
+  title: Alvenia API
+  version: 1.0.0
+  summary: Administration of an Alvenia artifact repository manager.
+  description: |
+    The contract of the Alvenia REST API: the server is generated from it, and so is the Go client.
+
+    Every operation but `getOpenAPI` needs credentials, either a user's password (HTTP Basic) or one of their tokens (Bearer). The `admin` role in an operation's security requirement means the caller must be an administrator.
+
+    Errors are problem details (RFC 9457), served as `application/problem+json`.
+  license:
+    name: EUPL-1.2
+    identifier: EUPL-1.2
+servers:
+  - url: /api/v1
+security:
+  - basic: [admin]
+  - bearer: [admin]
+tags:
+  - name: blob-stores
+    description: Where the bytes of artifacts are stored.
+  - name: repositories
+    description: Hosted, proxy and group repositories, their members and permissions.
+  - name: users
+    description: Users and their tokens.
+  - name: meta
+    description: This contract.
+paths:
+  /openapi.json:
+    get:
+      operationId: getOpenAPI
+      summary: This contract, as JSON.
+      tags: [meta]
+      security: []
+      responses:
+        "200":
+          description: The OpenAPI document.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /blob-stores:
+    get:
+      operationId: listBlobStores
+      summary: List the blob stores.
+      tags: [blob-stores]
+      responses:
+        "200":
+          description: The blob stores, by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/BlobStore"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createBlobStore
+      summary: Create a blob store.
+      tags: [blob-stores]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BlobStore"
+      responses:
+        "201":
+          description: The blob store, its secrets left out.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlobStore"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+  /repositories:
+    get:
+      operationId: listRepositories
+      summary: List the repositories.
+      tags: [repositories]
+      responses:
+        "200":
+          description: The repositories, by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Repository"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createRepository
+      summary: Create a repository.
+      tags: [repositories]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RepositoryCreate"
+      responses:
+        "201":
+          description: The repository.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Repository"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+  /repositories/{name}:
+    parameters:
+      - $ref: "#/components/parameters/RepositoryName"
+    get:
+      operationId: getRepository
+      summary: Read a repository.
+      tags: [repositories]
+      responses:
+        "200":
+          description: The repository.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Repository"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: deleteRepository
+      summary: Delete a repository and what it holds.
+      description: Refused while the repository is a member of a group.
+      tags: [repositories]
+      responses:
+        "204":
+          description: Deleted.
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /repositories/{name}/members:
+    parameters:
+      - $ref: "#/components/parameters/RepositoryName"
+    put:
+      operationId: setGroupMembers
+      summary: Replace the members of a group, in the order they are tried.
+      tags: [repositories]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GroupMembers"
+      responses:
+        "200":
+          description: The group.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Repository"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+  /repositories/{name}/permissions/{username}:
+    parameters:
+      - $ref: "#/components/parameters/RepositoryName"
+      - $ref: "#/components/parameters/Username"
+    put:
+      operationId: grantPermission
+      summary: Give a user a permission on a repository, replacing the one they had.
+      tags: [repositories]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PermissionGrant"
+      responses:
+        "204":
+          description: Granted.
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+    delete:
+      operationId: revokePermission
+      summary: Take a user's permission on a repository away.
+      tags: [repositories]
+      responses:
+        "204":
+          description: Revoked.
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /users:
+    get:
+      operationId: listUsers
+      summary: List the users.
+      tags: [users]
+      responses:
+        "200":
+          description: The users, by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createUser
+      summary: Create a user.
+      tags: [users]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserCreate"
+      responses:
+        "201":
+          description: The user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+  /me/tokens:
+    post:
+      operationId: createToken
+      summary: Issue a token to the caller.
+      description: The token is shown once, in this response; any authenticated user may issue their own.
+      tags: [users]
+      security:
+        - basic: []
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TokenCreate"
+      responses:
+        "201":
+          description: The token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Token"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+components:
+  securitySchemes:
+    basic:
+      type: http
+      scheme: basic
+      description: A username and its password.
+    bearer:
+      type: http
+      scheme: bearer
+      description: A token issued by createToken, starting with alv_.
+  parameters:
+    RepositoryName:
+      name: name
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/Name"
+    Username:
+      name: username
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/Name"
+  responses:
+    Invalid:
+      description: The request is malformed or breaks a rule; detail says which.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Unauthenticated:
+      description: Credentials are missing or wrong.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Forbidden:
+      description: The caller is not an administrator.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    NotFound:
+      description: A named repository or user does not exist.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Conflict:
+      description: The name is taken, or the change conflicts with the current state.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    TooLarge:
+      description: The body exceeds 1 MiB.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  schemas:
+    Name:
+      description: A repository, user, blob store or token name, safe in a URL path segment.
+      type: string
+      pattern: "^[a-z0-9][a-z0-9._-]{0,63}$"
+    Problem:
+      description: An error, as RFC 9457 describes it.
+      type: object
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+          description: Always about:blank; the status says what kind of error it is.
+        title:
+          type: string
+          description: The reason phrase of the status.
+        status:
+          type: integer
+        detail:
+          type: string
+          description: What to correct; absent when the server hides the cause.
+    BlobStore:
+      description: A blob store, its configuration depending on its type; the secret_key is never served.
+      oneOf:
+        - $ref: "#/components/schemas/FileBlobStore"
+        - $ref: "#/components/schemas/S3BlobStore"
+      discriminator:
+        propertyName: type
+        mapping:
+          file: "#/components/schemas/FileBlobStore"
+          s3: "#/components/schemas/S3BlobStore"
+    FileBlobStore:
+      type: object
+      additionalProperties: false
+      required: [name, type, config]
+      properties:
+        name:
+          $ref: "#/components/schemas/Name"
+        type:
+          type: string
+          enum: [file]
+        config:
+          $ref: "#/components/schemas/FileBlobStoreConfig"
+    FileBlobStoreConfig:
+      type: object
+      additionalProperties: false
+      required: [path]
+      properties:
+        path:
+          type: string
+          minLength: 1
+          description: The directory holding the blobs, created when missing.
+    S3BlobStore:
+      type: object
+      additionalProperties: false
+      required: [name, type, config]
+      properties:
+        name:
+          $ref: "#/components/schemas/Name"
+        type:
+          type: string
+          enum: [s3]
+        config:
+          $ref: "#/components/schemas/S3BlobStoreConfig"
+    S3BlobStoreConfig:
+      type: object
+      additionalProperties: false
+      required: [endpoint, bucket]
+      properties:
+        endpoint:
+          type: string
+          minLength: 1
+          description: The host, and port if any, of the S3 service.
+        bucket:
+          type: string
+          minLength: 1
+        region:
+          type: string
+        prefix:
+          type: string
+          description: Put before every object key.
+        access_key:
+          type: string
+        secret_key:
+          type: string
+          format: password
+          writeOnly: true
+        insecure:
+          type: boolean
+          default: false
+          description: Plain HTTP instead of HTTPS.
+        spool_dir:
+          type: string
+          description: Holds uploads while they are hashed; the system temporary directory when absent.
+    Format:
+      type: string
+      enum: [raw, maven2, npm, docker, pypi]
+    RepositoryType:
+      type: string
+      enum: [hosted, proxy, group]
+    Repository:
+      type: object
+      required: [name, format, type, metadata_max_age_seconds, anonymous_read, url]
+      properties:
+        name:
+          $ref: "#/components/schemas/Name"
+        format:
+          $ref: "#/components/schemas/Format"
+        type:
+          $ref: "#/components/schemas/RepositoryType"
+        blob_store:
+          $ref: "#/components/schemas/Name"
+          description: Absent for a group.
+        remote_url:
+          type: string
+          format: uri
+          pattern: "^https?://"
+          description: The remote of a proxy.
+        metadata_max_age_seconds:
+          type: integer
+          description: How long a proxy trusts a cached index before asking its remote again.
+        anonymous_read:
+          type: boolean
+        cleanup_unused_days:
+          type: integer
+          description: Assets not downloaded for this many days are deleted; absent when cleanup is off.
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/Name"
+          description: The members of a group, in the order they are tried.
+        url:
+          type: string
+          description: The path clients use, relative to the server.
+    RepositoryCreate:
+      description: A repository to create; the fields it takes depend on its type.
+      oneOf:
+        - $ref: "#/components/schemas/HostedRepositoryCreate"
+        - $ref: "#/components/schemas/ProxyRepositoryCreate"
+        - $ref: "#/components/schemas/GroupRepositoryCreate"
+      discriminator:
+        propertyName: type
+        mapping:
+          hosted: "#/components/schemas/HostedRepositoryCreate"
+          proxy: "#/components/schemas/ProxyRepositoryCreate"
+          group: "#/components/schemas/GroupRepositoryCreate"
+    HostedRepositoryCreate:
+      type: object
+      additionalProperties: false
+      required: [name, format, type, blob_store]
+      properties:
+        name:
+          $ref: "#/components/schemas/Name"
+        format:
+          $ref: "#/components/schemas/Format"
+        type:
+          type: string
+          enum: [hosted]
+        blob_store:
+          $ref: "#/components/schemas/Name"
+        anonymous_read:
+          $ref: "#/components/schemas/AnonymousRead"
+        cleanup_unused_days:
+          $ref: "#/components/schemas/CleanupUnusedDays"
+    ProxyRepositoryCreate:
+      type: object
+      additionalProperties: false
+      required: [name, format, type, blob_store, remote_url]
+      properties:
+        name:
+          $ref: "#/components/schemas/Name"
+        format:
+          $ref: "#/components/schemas/Format"
+        type:
+          type: string
+          enum: [proxy]
+        blob_store:
+          $ref: "#/components/schemas/Name"
+        remote_url:
+          type: string
+          format: uri
+          pattern: "^https?://"
+          description: The remote proxied, over HTTP or HTTPS.
+        metadata_max_age_seconds:
+          type: integer
+          minimum: 0
+          default: 86400
+          description: How long a cached index is trusted before asking the remote again.
+        anonymous_read:
+          $ref: "#/components/schemas/AnonymousRead"
+        cleanup_unused_days:
+          $ref: "#/components/schemas/CleanupUnusedDays"
+    GroupRepositoryCreate:
+      type: object
+      additionalProperties: false
+      required: [name, format, type, members]
+      properties:
+        name:
+          $ref: "#/components/schemas/Name"
+        format:
+          $ref: "#/components/schemas/Format"
+        type:
+          type: string
+          enum: [group]
+        members:
+          type: array
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/Name"
+          description: Repositories of the same format, in the order they are tried.
+        anonymous_read:
+          $ref: "#/components/schemas/AnonymousRead"
+    AnonymousRead:
+      type: boolean
+      default: false
+      description: Clients without credentials may read the repository.
+    CleanupUnusedDays:
+      type: integer
+      minimum: 0
+      description: Assets not downloaded for this many days are deleted; none are when absent or 0.
+    GroupMembers:
+      type: object
+      additionalProperties: false
+      required: [members]
+      properties:
+        members:
+          type: array
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/Name"
+    Permission:
+      type: string
+      enum: [read, write]
+    PermissionGrant:
+      type: object
+      additionalProperties: false
+      required: [permission]
+      properties:
+        permission:
+          $ref: "#/components/schemas/Permission"
+    User:
+      type: object
+      required: [username, admin]
+      properties:
+        username:
+          $ref: "#/components/schemas/Name"
+        admin:
+          type: boolean
+    UserCreate:
+      type: object
+      additionalProperties: false
+      required: [username, password]
+      properties:
+        username:
+          $ref: "#/components/schemas/Name"
+        password:
+          type: string
+          format: password
+          minLength: 12
+        admin:
+          type: boolean
+          default: false
+    TokenCreate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          $ref: "#/components/schemas/Name"
+        expires_at:
+          type: string
+          format: date-time
+          description: In the future; the token never expires when absent.
+    Token:
+      type: object
+      required: [name, token]
+      properties:
+        name:
+          $ref: "#/components/schemas/Name"
+        token:
+          type: string
+          description: The secret, shown only here.
+        expires_at:
+          type: string
+          format: date-time

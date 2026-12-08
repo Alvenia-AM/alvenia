@@ -4,14 +4,61 @@ package api_test
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/getkin/kin-openapi/openapi3filter"
+	"github.com/getkin/kin-openapi/routers"
+	"github.com/getkin/kin-openapi/routers/gorillamux"
+
+	"github.com/alvenia-am/alvenia/internal/api"
 	"github.com/alvenia-am/alvenia/internal/core/coretest"
 	"github.com/alvenia-am/alvenia/internal/format/raw"
 )
+
+// contract routes requests through the API contract, its paths relative to /api/v1.
+var contract = sync.OnceValues(func() (routers.Router, error) {
+	spec, err := api.GetSwagger()
+	if err != nil {
+		return nil, err
+	}
+	spec.Servers = nil
+	return gorillamux.NewRouter(spec)
+})
+
+// conforms fails the test when the answer to method path is not one the contract describes.
+func conforms(
+	t *testing.T,
+	method string,
+	path string,
+	r coretest.Response,
+) {
+	t.Helper()
+	router, err := contract()
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(method, strings.TrimPrefix(path, "/api/v1"), nil)
+	route, params, err := router.FindRoute(req)
+	if err != nil {
+		t.Fatalf("%s %s is not in the contract: %v", method, path, err)
+	}
+	in := &openapi3filter.ResponseValidationInput{
+		RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req, PathParams: params, Route: route},
+		Status:                 r.Status,
+		Header:                 r.Header,
+		Body:                   io.NopCloser(strings.NewReader(r.Body)),
+		Options:                &openapi3filter.Options{IncludeResponseStatus: true},
+	}
+	if err := openapi3filter.ValidateResponse(t.Context(), in); err != nil {
+		t.Errorf("%s %s answered %d %s, which breaks the contract: %v", method, path, r.Status, r.Body, err)
+	}
+}
 
 func newEnv(
 	t *testing.T,
@@ -20,7 +67,7 @@ func newEnv(
 	return coretest.New(t, raw.Format{})
 }
 
-// call sends a JSON request, checks its status and returns the body.
+// call sends a JSON request, checks its status and that the answer keeps to the contract, and returns the body.
 func call(
 	t *testing.T,
 	env *coretest.Env,
@@ -34,6 +81,7 @@ func call(
 	if r.Status != want {
 		t.Fatalf("%s %s = %d %s, want %d", method, path, r.Status, r.Body, want)
 	}
+	conforms(t, method, path, r)
 	return r.Body
 }
 
@@ -63,6 +111,10 @@ func TestBlobStoresHideTheirSecrets(t *testing.T) {
 	call(t, env, http.MethodPost, "/api/v1/blob-stores", `{"name": "s3", "type": "file", "config": {"path": "`+t.TempDir()+`"}}`, http.StatusConflict)
 	call(t, env, http.MethodPost, "/api/v1/blob-stores", `{"name": "bad", "type": "ftp", "config": {}}`, http.StatusBadRequest)
 	call(t, env, http.MethodPost, "/api/v1/blob-stores", `{"name": "bad", "type": "file", "config": {}, "typo": 1}`, http.StatusBadRequest)
+	call(t, env, http.MethodPost, "/api/v1/blob-stores", `{"name": "bad", "type": "file"}`, http.StatusBadRequest)
+	call(t, env, http.MethodPost, "/api/v1/blob-stores", `{"name": "bad", "type": "s3", "config": {"endpoint": "s3.example.org"}}`, http.StatusBadRequest)
+	call(t, env, http.MethodPost, "/api/v1/blob-stores", `{"name": "bad", "type": "file", "config": {"path": "/tmp/x", "bucket": "b"}}`, http.StatusBadRequest)
+	call(t, env, http.MethodPost, "/api/v1/blob-stores", `{"name": "bad", "type": "file", "config": null}`, http.StatusBadRequest)
 }
 
 func TestRepositoryCreationIsValidated(t *testing.T) {
@@ -73,6 +125,15 @@ func TestRepositoryCreationIsValidated(t *testing.T) {
 		"bad name":       `{"name": "Bad Name", "format": "raw", "type": "hosted", "blob_store": "default"}`,
 		"unknown member": `{"name": "x", "format": "raw", "type": "group", "members": ["nope"]}`,
 		"negative age":   `{"name": "x", "format": "raw", "type": "hosted", "blob_store": "default", "metadata_max_age_seconds": -1}`,
+		"ftp remote":     `{"name": "x", "format": "raw", "type": "proxy", "blob_store": "default", "remote_url": "ftp://example.org/"}`,
+		// What each type requires, and what it does not take.
+		"hosted without store":  `{"name": "x", "format": "raw", "type": "hosted"}`,
+		"proxy without remote":  `{"name": "x", "format": "raw", "type": "proxy", "blob_store": "default"}`,
+		"group without members": `{"name": "x", "format": "raw", "type": "group"}`,
+		"hosted with remote":    `{"name": "x", "format": "raw", "type": "hosted", "blob_store": "default", "remote_url": "https://example.org/"}`,
+		"hosted with max age":   `{"name": "x", "format": "raw", "type": "hosted", "blob_store": "default", "metadata_max_age_seconds": 60}`,
+		"group with store":      `{"name": "x", "format": "raw", "type": "group", "members": [], "blob_store": "default"}`,
+		"unknown type":          `{"name": "x", "format": "raw", "type": "mirror", "blob_store": "default"}`,
 	}
 	for name, body := range rejected {
 		if r := env.Do(t, http.MethodPost, "/api/v1/repositories", strings.NewReader(body), nil); r.Status != http.StatusBadRequest {
@@ -113,6 +174,7 @@ func TestGroupsAreBuiltAndReordered(t *testing.T) {
 		t.Errorf("members after reorder = %v", group.Members)
 	}
 	call(t, env, http.MethodPut, "/api/v1/repositories/a/members", `{"members": ["b"]}`, http.StatusBadRequest)
+	call(t, env, http.MethodPut, "/api/v1/repositories/all/members", `{"members": ["a", "a"]}`, http.StatusBadRequest)
 
 	var proxy repositoryView
 	if err := json.Unmarshal([]byte(call(t, env, http.MethodGet, "/api/v1/repositories/b", "", http.StatusOK)), &proxy); err != nil {
@@ -172,9 +234,112 @@ func TestUsers(t *testing.T) {
 	call(t, env, http.MethodPost, "/api/v1/users", `{"username": "Dev!", "password": "dev-password-long"}`, http.StatusBadRequest)
 	call(t, env, http.MethodPost, "/api/v1/users", `{"username": "dev", "password": "dev-password-long"}`, http.StatusCreated)
 	call(t, env, http.MethodPost, "/api/v1/users", `{"username": "dev", "password": "dev-password-long"}`, http.StatusConflict)
-	body := call(t, env, http.MethodGet, "/api/v1/users", "", http.StatusOK)
-	if body != `[{"username":"admin","admin":true},{"username":"dev","admin":false}]`+"\n" {
-		t.Errorf("users = %s", body)
+	var users []api.User
+	if err := json.Unmarshal([]byte(call(t, env, http.MethodGet, "/api/v1/users", "", http.StatusOK)), &users); err != nil {
+		t.Fatal(err)
+	}
+	want := []api.User{{Username: "admin", Admin: true}, {Username: "dev", Admin: false}}
+	if len(users) != len(want) || users[0] != want[0] || users[1] != want[1] {
+		t.Errorf("users = %+v, want %+v", users, want)
+	}
+}
+
+func TestErrorsAreProblemDetails(t *testing.T) {
+	env := newEnv(t)
+	call(t, env, http.MethodPost, "/api/v1/users", `{"username": "dev", "password": "dev-password-long"}`, http.StatusCreated)
+	cases := []struct {
+		name   string
+		user   string
+		method string
+		path   string
+		body   string
+		status int
+		detail bool
+	}{
+		{"invalid", "admin", http.MethodPost, "/api/v1/users", `{"username": "dev"}`, http.StatusBadRequest, true},
+		{"unknown field", "admin", http.MethodPost, "/api/v1/users", `{"username": "x", "password": "xxxxxxxxxxxxxx", "typo": 1}`, http.StatusBadRequest, true},
+		{"unauthenticated", "", http.MethodGet, "/api/v1/users", "", http.StatusUnauthorized, false},
+		{"forbidden", "dev", http.MethodGet, "/api/v1/users", "", http.StatusForbidden, false},
+		{"not found", "admin", http.MethodGet, "/api/v1/repositories/nope", "", http.StatusNotFound, true},
+		{"conflict", "admin", http.MethodPost, "/api/v1/users", `{"username": "dev", "password": "dev-password-long"}`, http.StatusConflict, true},
+		{"unknown route", "admin", http.MethodGet, "/api/v1/nowhere", "", http.StatusNotFound, true},
+	}
+	passwords := map[string]string{"admin": coretest.AdminPassword, "dev": "dev-password-long"}
+	for _, c := range cases {
+		env.User, env.Password = c.user, passwords[c.user]
+		r := env.Do(t, c.method, c.path, strings.NewReader(c.body), http.Header{"Content-Type": {"application/json"}})
+		var p api.Problem
+		if err := json.Unmarshal([]byte(r.Body), &p); err != nil {
+			t.Fatalf("%s: body %q is not a problem: %v", c.name, r.Body, err)
+		}
+		if r.Status != c.status || p.Status != c.status || p.Title != http.StatusText(c.status) || p.Type != "about:blank" {
+			t.Errorf("%s = %d %+v, want a %d problem", c.name, r.Status, p, c.status)
+		}
+		if got := r.Header.Get("Content-Type"); got != "application/problem+json" {
+			t.Errorf("%s content type = %q", c.name, got)
+		}
+		if (p.Detail != nil) != c.detail {
+			t.Errorf("%s detail = %v, want one: %v", c.name, p.Detail, c.detail)
+		}
+	}
+}
+
+func TestAnInvalidNameInThePathIsRefused(t *testing.T) {
+	env := newEnv(t)
+	call(t, env, http.MethodGet, "/api/v1/repositories/Bad!", "", http.StatusBadRequest)
+	call(t, env, http.MethodDelete, "/api/v1/repositories/Bad!", "", http.StatusBadRequest)
+	call(t, env, http.MethodDelete, "/api/v1/repositories/files/permissions/Bad!", "", http.StatusBadRequest)
+}
+
+func TestAWrongMethodListsTheAllowedOnes(t *testing.T) {
+	env := newEnv(t)
+	for path, want := range map[string]string{"/api/v1/users": "GET, POST", "/api/v1/repositories/files": "GET, DELETE"} {
+		r := env.Do(t, http.MethodPatch, path, nil, nil)
+		if r.Status != http.StatusMethodNotAllowed || r.Header.Get("Allow") != want {
+			t.Errorf("PATCH %s = %d, Allow %q, want 405 with %q", path, r.Status, r.Header.Get("Allow"), want)
+		}
+	}
+}
+
+func TestATooLargeBodyIsRefused(t *testing.T) {
+	env := newEnv(t)
+	body := `{"username": "dev", "password": "` + strings.Repeat("x", 1<<20) + `"}`
+	call(t, env, http.MethodPost, "/api/v1/users", body, http.StatusRequestEntityTooLarge)
+}
+
+func TestTheContractIsServedToAnyone(t *testing.T) {
+	env := newEnv(t)
+	env.User = ""
+	var doc struct {
+		OpenAPI string         `json:"openapi"`
+		Paths   map[string]any `json:"paths"`
+	}
+	if err := json.Unmarshal([]byte(call(t, env, http.MethodGet, "/api/v1/openapi.json", "", http.StatusOK)), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.OpenAPI != "3.1.0" || doc.Paths["/repositories/{name}"] == nil {
+		t.Errorf("served contract = %s with paths %v", doc.OpenAPI, doc.Paths)
+	}
+	// Credentials are checked before the operation, so wrong ones are refused even here.
+	env.User, env.Password = "admin", "wrong-password"
+	call(t, env, http.MethodGet, "/api/v1/openapi.json", "", http.StatusUnauthorized)
+}
+
+func TestTheDocumentationRendersTheServedContract(t *testing.T) {
+	env := newEnv(t)
+	env.User = ""
+	page := env.Do(t, http.MethodGet, "/api/v1/docs", nil, nil)
+	if page.Status != http.StatusOK || !strings.Contains(page.Body, `spec-url="openapi.json"`) {
+		t.Fatalf("docs page = %d %s", page.Status, page.Body)
+	}
+	// What the page's relative references resolve to.
+	for _, ref := range []string{"/api/v1/openapi.json", "/api/v1/docs/redoc.standalone.js"} {
+		if r := env.Do(t, http.MethodGet, ref, nil, nil); r.Status != http.StatusOK {
+			t.Errorf("GET %s = %d", ref, r.Status)
+		}
+	}
+	if csp := page.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "worker-src blob:") {
+		t.Errorf("docs policy = %q", csp)
 	}
 }
 
@@ -192,6 +357,10 @@ func TestAUserIssuesTheirOwnTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	call(t, env, http.MethodPost, "/api/v1/me/tokens", `{"name": "ci"}`, http.StatusConflict)
+	shown := env.Do(t, http.MethodPost, "/api/v1/me/tokens", strings.NewReader(`{"name": "cd"}`), http.Header{"Content-Type": {"application/json"}})
+	if shown.Status != http.StatusCreated || shown.Header.Get("Cache-Control") != "no-store" {
+		t.Errorf("issued token = %d, Cache-Control %q, want 201 not stored", shown.Status, shown.Header.Get("Cache-Control"))
+	}
 	past := time.Now().Add(-time.Hour).Format(time.RFC3339)
 	call(t, env, http.MethodPost, "/api/v1/me/tokens", `{"name": "old", "expires_at": "`+past+`"}`, http.StatusBadRequest)
 

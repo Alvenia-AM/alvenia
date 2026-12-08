@@ -3,90 +3,102 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
-	"net/http"
+	"fmt"
 
 	"github.com/alvenia-am/alvenia/internal/admin"
 	"github.com/alvenia-am/alvenia/internal/blob"
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
 
-type blobStoreView struct {
-	Name   string         `json:"name"`
-	Type   string         `json:"type"`
-	Config map[string]any `json:"config"`
-}
-
-// secretFields never leave the server once stored.
-var secretFields = []string{"secret_key"}
-
-func newBlobStoreView(
+// newBlobStore describes s by its type; the secret key never leaves the server once stored.
+func newBlobStore(
 	s meta.BlobStore,
-) (blobStoreView, error) {
-	var config map[string]any
-	if err := json.Unmarshal(s.Config, &config); err != nil {
-		return blobStoreView{}, err
+) (BlobStore, error) {
+	var out BlobStore
+	var err error
+	switch s.Type {
+	case string(File):
+		var config FileBlobStoreConfig
+		if err := json.Unmarshal(s.Config, &config); err != nil {
+			return BlobStore{}, err
+		}
+		err = out.FromFileBlobStore(FileBlobStore{Name: s.Name, Type: File, Config: config})
+	case string(S3):
+		var config S3BlobStoreConfig
+		if err := json.Unmarshal(s.Config, &config); err != nil {
+			return BlobStore{}, err
+		}
+		config.SecretKey = nil
+		err = out.FromS3BlobStore(S3BlobStore{Name: s.Name, Type: S3, Config: config})
+	default:
+		return BlobStore{}, fmt.Errorf("blob store %s has the unknown type %q", s.Name, s.Type)
 	}
-	for _, f := range secretFields {
-		delete(config, f)
-	}
-	return blobStoreView{Name: s.Name, Type: s.Type, Config: config}, nil
+	// Filled before it is returned: in one return statement, Go does not order reading out and calling From.
+	return out, err
 }
 
-func (a *API) listBlobStores(
-	w http.ResponseWriter,
-	r *http.Request,
-) {
-	stores, err := a.db.BlobStores(r.Context())
+// blobStoreSpec reads the blob store to create in one pass; its configuration is kept as sent, the contract having checked it.
+func blobStoreSpec(
+	body BlobStore,
+) (meta.BlobStore, error) {
+	raw, err := body.MarshalJSON()
 	if err != nil {
-		a.fail(w, r, err)
-		return
+		return meta.BlobStore{}, err
 	}
-	views := make([]blobStoreView, 0, len(stores))
+	var sent struct {
+		Name   string          `json:"name"`
+		Type   string          `json:"type"`
+		Config json.RawMessage `json:"config"`
+	}
+	if err := json.Unmarshal(raw, &sent); err != nil {
+		return meta.BlobStore{}, err
+	}
+	return meta.BlobStore{Name: sent.Name, Type: sent.Type, Config: sent.Config}, nil
+}
+
+func (a *API) ListBlobStores(
+	ctx context.Context,
+	_ ListBlobStoresRequestObject,
+) (ListBlobStoresResponseObject, error) {
+	stores, err := a.db.BlobStores(ctx)
+	if err != nil {
+		return nil, err
+	}
+	views := make(ListBlobStores200JSONResponse, 0, len(stores))
 	for _, s := range stores {
-		v, err := newBlobStoreView(s)
+		v, err := newBlobStore(s)
 		if err != nil {
-			a.fail(w, r, err)
-			return
+			return nil, err
 		}
 		views = append(views, v)
 	}
-	a.reply(w, http.StatusOK, views)
+	return views, nil
 }
 
-type createBlobStoreRequest struct {
-	Name   string          `json:"name"`
-	Type   string          `json:"type"`
-	Config json.RawMessage `json:"config"`
-}
-
-func (a *API) createBlobStore(
-	w http.ResponseWriter,
-	r *http.Request,
-) {
-	var req createBlobStoreRequest
-	if err := decode(r, &req); err != nil {
-		a.fail(w, r, err)
-		return
+func (a *API) CreateBlobStore(
+	ctx context.Context,
+	req CreateBlobStoreRequestObject,
+) (CreateBlobStoreResponseObject, error) {
+	spec, err := blobStoreSpec(*req.Body)
+	if err != nil {
+		return nil, err
 	}
-	if !admin.ValidName(req.Name) {
-		a.fail(w, r, admin.Invalid("name %q must match %s", req.Name, admin.NamePattern))
-		return
+	if !admin.ValidName(spec.Name) {
+		return nil, admin.Invalid("name %q must match %s", spec.Name, admin.NamePattern)
 	}
 	// Opening the store validates its configuration, and creates the directory of a file store.
-	if _, err := blob.Open(req.Type, req.Config); err != nil {
-		a.fail(w, r, admin.Invalid("%v", err))
-		return
+	if _, err := blob.Open(spec.Type, spec.Config); err != nil {
+		return nil, admin.Invalid("%v", err)
 	}
-	s, err := a.db.CreateBlobStore(r.Context(), meta.BlobStore{Name: req.Name, Type: req.Type, Config: req.Config})
+	s, err := a.db.CreateBlobStore(ctx, spec)
 	if err != nil {
-		a.fail(w, r, err)
-		return
+		return nil, err
 	}
-	v, err := newBlobStoreView(s)
+	v, err := newBlobStore(s)
 	if err != nil {
-		a.fail(w, r, err)
-		return
+		return nil, err
 	}
-	a.reply(w, http.StatusCreated, v)
+	return CreateBlobStore201JSONResponse(v), nil
 }

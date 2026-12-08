@@ -237,6 +237,29 @@ func (db *DB) GroupMembers(
 	return members, nil
 }
 
+// GroupMemberNames returns the member names of every group, by group ID, in resolution order.
+func (db *DB) GroupMemberNames(
+	ctx context.Context,
+) (map[int64][]string, error) {
+	rows, err := db.pool.Query(ctx, `SELECT g.group_id, r.name
+		FROM group_members g JOIN repositories r ON r.id = g.member_id
+		ORDER BY g.group_id, g.position`)
+	if err != nil {
+		return nil, fmt.Errorf("read group members: %w", err)
+	}
+	members := map[int64][]string{}
+	var groupID int64
+	var name string
+	_, err = pgx.ForEachRow(rows, []any{&groupID, &name}, func() error {
+		members[groupID] = append(members[groupID], name)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read group members: %w", err)
+	}
+	return members, nil
+}
+
 const assetColumns = `id, repository_id, coalesce(component_id, 0), path, blob_digest, size, content_type, created_at, verified_at,
 	last_downloaded_at`
 
