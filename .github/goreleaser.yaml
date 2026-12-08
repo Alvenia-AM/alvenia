@@ -42,6 +42,9 @@ archives:
 
 checksum:
   name_template: checksums.txt
+  # The API contract of the release, covered by the signed checksums like the archives.
+  extra_files:
+    - glob: api/openapi.yaml
 
 sboms:
   - artifacts: archive
@@ -57,6 +60,8 @@ release:
     owner: Alvenia-AM
     name: alvenia
   prerelease: auto
+  extra_files:
+    - glob: api/openapi.yaml
 
 changelog:
   disable: true
