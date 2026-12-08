@@ -1,6 +1,6 @@
 ---
 # SPDX-License-Identifier: EUPL-1.2
-# Every push and pull request: tidy module, vet, lint, race-checked tests on PostgreSQL, known
+# Every push and pull request: tidy module, vet, lint, the API contract, race-checked tests on PostgreSQL, known
 # vulnerabilities, then the SonarQube Cloud analysis with coverage. Actions are pinned by commit.
 name: CI
 
@@ -75,6 +75,38 @@ jobs:
         with:
           name: coverage
           path: coverage.out
+
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      REDOCLY: redocly/cli:2.88.0@sha256:f1b11d7f96c35f6e9931fc1dc6cc80394fd9278768c8668ac62786c0e1fad386
+      OASDIFF: tufin/oasdiff:v1.42.0@sha256:e40b7fc48900e9d25da18a3dfe0d81b6df2ffa15f3e118b93ee75292ce3b7f6e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+      # The server and the client are generated from api/openapi.yaml: generating again changes nothing.
+      - name: Generated code is up to date
+        run: go generate ./... && git status --porcelain && test -z "$(git status --porcelain)"
+      - name: Lint the contract
+        run: docker run --rm -v "$PWD:/spec:ro" -w /spec "$REDOCLY" lint --config .github/redocly.yaml api/openapi.yaml
+      # A breaking change of /api/v1 is refused: it needs an /api/v2.
+      - name: No breaking change
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --depth=1 origin "$BASE_REF"
+          if git cat-file -e "FETCH_HEAD:api/openapi.yaml" 2>/dev/null; then
+            git show "FETCH_HEAD:api/openapi.yaml" > "$RUNNER_TEMP/base.yaml"
+            docker run --rm -v "$RUNNER_TEMP:/base:ro" -v "$PWD:/head:ro" "$OASDIFF" breaking /base/base.yaml /head/api/openapi.yaml --fail-on ERR
+          else
+            echo "::notice::$BASE_REF has no api/openapi.yaml: no contract to compare with"
+          fi
 
   vulnerabilities:
     runs-on: ubuntu-latest

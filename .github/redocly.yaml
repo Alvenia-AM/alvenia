@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: EUPL-1.2
+# Lint of the API contract: every rule of the recommended set, warnings included, fails the build.
+extends:
+  - recommended-strict
