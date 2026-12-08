@@ -76,15 +76,7 @@ An S3 blob store takes `{"endpoint", "region", "bucket", "prefix", "access_key",
 
 A proxy never connects to a loopback, private or link-local address, even when its remote redirects there, so a compromised remote cannot make Alvenia read the internal network. A remote, or an HTTP proxy, hosted on that network is allowed with `ALVENIA_PROXY_ALLOW_NETWORKS`.
 
-| Endpoint                                                       | Use                                    |
-|----------------------------------------------------------------|----------------------------------------|
-| `GET, POST /api/v1/blob-stores`                                | list, create blob stores               |
-| `GET, POST /api/v1/repositories`                               | list, create repositories              |
-| `GET, DELETE /api/v1/repositories/{name}`                      | read, delete a repository              |
-| `PUT /api/v1/repositories/{name}/members`                      | set the members of a group, in order   |
-| `PUT, DELETE /api/v1/repositories/{name}/permissions/{user}`   | grant `read` or `write`, revoke        |
-| `GET, POST /api/v1/users`                                      | list, create users                     |
-| `POST /api/v1/me/tokens`                                       | issue a token to the caller            |
+The API is described by its OpenAPI 3.1 contract, [`api/openapi.yaml`](api/openapi.yaml), from which the server is generated: a running Alvenia serves it at `/api/v1/openapi.json` and renders it at `/api/v1/docs`, and each release carries it. Errors are problem details ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)), served as `application/problem+json`. Go programs can use the client generated from the same contract, `github.com/alvenia-am/alvenia/api/client`.
 
 Clients authenticate with HTTP Basic, the password or a token (`alv_...`) as password, or with `Authorization: Bearer <token>`. The web interface at `/` lists the repositories you may read, browses them, searches files by path and shows each repository's client setup; `/guide` explains how Alvenia works, `/tokens` lets each user issue and revoke their tokens, and administrators set up a hosted, proxy and group trio per ecosystem in one click from `/admin/`.
 
@@ -128,7 +120,7 @@ The [dev stack](docker/dev-stack/README.md) runs the whole application locally w
 docker run --rm --network host -u "$(id -u):$(id -g)" -e HOME=/tmp -e TEST_DATABASE_URL="postgres://alvenia:$POSTGRES_PASSWORD@127.0.0.1:55433/alvenia?sslmode=disable" -v "$PWD:/src" -w /src golang:1.27 go test -race ./...
 ```
 
-`test/clients/run.sh` runs the real clients (curl, mvn, npm, docker, pip and twine) against a fresh server in containers; it needs Docker and Internet access. The linters run with `golangci-lint run --config .github/golangci.yml ./...`. On every push and pull request, the CI checks that the module is tidy, runs go vet, golangci-lint, the tests with the race detector against PostgreSQL 17 and govulncheck, checks that every file declares its licence ([REUSE](https://reuse.software)) and that every dependency is under a licence the EUPL can include, then runs the SonarQube Cloud analysis. Dependencies, actions and base images are pinned and kept up to date by Renovate.
+A change of the API starts in `api/openapi.yaml`; `go generate ./...` then regenerates the server interface (`internal/api/openapi.gen.go`) and the client (`api/client/client.gen.go`), and the compiler points at every handler left to adapt. `test/clients/run.sh` runs the real clients (curl, mvn, npm, docker, pip and twine) against a fresh server in containers; it needs Docker and Internet access. The linters run with `golangci-lint run --config .github/golangci.yml ./...`. On every push and pull request, the CI checks that the module is tidy, runs go vet, golangci-lint, checks that the generated code matches the API contract, lints the contract and refuses a breaking change of it, runs the tests with the race detector against PostgreSQL 17 and govulncheck, checks that every file declares its licence ([REUSE](https://reuse.software)) and that every dependency is under a licence the EUPL can include, then runs the SonarQube Cloud analysis. Dependencies, actions and base images are pinned and kept up to date by Renovate.
 
 Contributions are welcome: see [CONTRIBUTING.md](.github/CONTRIBUTING.md).
 
