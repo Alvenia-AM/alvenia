@@ -79,8 +79,11 @@ jobs:
           tags="$IMAGE:$version"
           # A pre-release, such as 1.2.0-rc.1, never moves latest.
           case "$version" in *-*) ;; *) tags="$tags,$IMAGE:latest" ;; esac
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+          {
+            echo "version=$version"
+            echo "tags=$tags"
+            echo "epoch=$(git log -1 --format=%ct)"
+          } >> "$GITHUB_OUTPUT"
       # Nothing is pushed while the image carries a fixable HIGH or CRITICAL vulnerability.
       - name: Trivy
         env:
@@ -90,12 +93,15 @@ jobs:
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed alvenia:scan
       - id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        env:
+          SOURCE_DATE_EPOCH: ${{ steps.tags.outputs.epoch }}
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           build-args: VERSION=${{ steps.tags.outputs.version }}
           tags: ${{ steps.tags.outputs.tags }}
-          push: true
+          # Commit time on every layer and in the config, instead of the time of the build.
+          outputs: type=image,push=true,rewrite-timestamp=true
           sbom: true
           provenance: mode=max
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
