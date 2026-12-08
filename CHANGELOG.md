@@ -4,6 +4,10 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 
 ## [Unreleased]
 
+## [0.1.0-rc.1] - 2026-12-08
+
+First pre-release.
+
 ### Added
 
 - Hosted, proxy and group repositories for Maven, npm, PyPI, Docker (OCI) and raw files, on file system or S3 blob stores, with content stored once per digest.
