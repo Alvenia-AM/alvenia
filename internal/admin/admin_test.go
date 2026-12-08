@@ -183,14 +183,30 @@ func TestIssuingATokenChecksItsNameAndExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	past := time.Now().Add(-time.Minute)
-	if _, err := a.IssueToken(ctx, id, "Bad Name", nil); !errors.Is(err, ErrInvalid) {
+	dev := auth.Principal{UserID: id, Username: "dev", Via: auth.ByPassword}
+	if _, err := a.IssueToken(ctx, dev, "Bad Name", nil); !errors.Is(err, ErrInvalid) {
 		t.Errorf("bad name = %v, want ErrInvalid", err)
 	}
-	if _, err := a.IssueToken(ctx, id, "old", &past); !errors.Is(err, ErrInvalid) {
+	if _, err := a.IssueToken(ctx, dev, "old", &past); !errors.Is(err, ErrInvalid) {
 		t.Errorf("past expiry = %v, want ErrInvalid", err)
 	}
-	token, err := a.IssueToken(ctx, id, "ci", nil)
+	token, err := a.IssueToken(ctx, dev, "ci", nil)
 	if err != nil || !strings.HasPrefix(token, auth.TokenPrefix) {
 		t.Errorf("IssueToken = %q, %v", token, err)
+	}
+}
+
+func TestOnlyAPasswordOrASessionIssuesAToken(t *testing.T) {
+	a := newAdmin(t)
+	ctx := context.Background()
+	id, err := a.auth.CreateUser(ctx, "dev", "long-enough-password", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for via, allowed := range map[auth.Credential]bool{auth.ByPassword: true, auth.BySession: true, auth.ByToken: false, "": false} {
+		_, err := a.IssueToken(ctx, auth.Principal{UserID: id, Username: "dev", Via: via}, "via-"+string(via)+"x", nil)
+		if (err == nil) != allowed || (!allowed && !errors.Is(err, core.ErrForbidden)) {
+			t.Errorf("issue through %q = %v, allowed: %v", via, err, allowed)
+		}
 	}
 }

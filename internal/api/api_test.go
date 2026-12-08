@@ -370,4 +370,13 @@ func TestAUserIssuesTheirOwnTokens(t *testing.T) {
 	if r.Status != http.StatusCreated {
 		t.Errorf("upload with the issued token = %d, want 201", r.Status)
 	}
+
+	// A token never issues another, sent as a password or as a bearer.
+	env.User, env.Password = "dev", issued.Token
+	call(t, env, http.MethodPost, "/api/v1/me/tokens", `{"name": "forever"}`, http.StatusForbidden)
+	env.User = ""
+	bearer := env.Do(t, http.MethodPost, "/api/v1/me/tokens", strings.NewReader(`{"name": "forever"}`), http.Header{"Content-Type": {"application/json"}, "Authorization": {"Bearer " + issued.Token}})
+	if bearer.Status != http.StatusForbidden {
+		t.Errorf("token issued with a bearer token = %d, want 403", bearer.Status)
+	}
 }
