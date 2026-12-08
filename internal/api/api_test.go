@@ -189,7 +189,8 @@ func TestGroupsAreBuiltAndReordered(t *testing.T) {
 	if err := json.Unmarshal([]byte(call(t, env, http.MethodGet, "/api/v1/repositories", "", http.StatusOK)), &all); err != nil {
 		t.Fatal(err)
 	}
-	if len(all) != 3 || all[0].Name != "a" || all[0].MetadataMaxAgeSeconds != 86400 {
+	// Listed by name; only the proxy "b" has an index max age.
+	if len(all) != 3 || all[0].Name != "a" || all[0].MetadataMaxAgeSeconds != 0 || all[2].Name != "b" || all[2].MetadataMaxAgeSeconds != 60 {
 		t.Errorf("list = %+v", all)
 	}
 }
