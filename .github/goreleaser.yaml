@@ -24,10 +24,21 @@ archives:
     format_overrides:
       - goos: windows
         formats: [zip]
+    # Fixed owner, time and mode on every entry: a checkout stamps files with its own time, uid and umask.
+    builds_info: &fixed
+      owner: root
+      group: root
+      mtime: "{{ .CommitDate }}"
+      mode: 0o755
     files:
-      - LICENSE*
-      - README.md
-      - CHANGELOG.md
+      - src: LICENSE*
+        info: &document
+          <<: *fixed
+          mode: 0o644
+      - src: README.md
+        info: *document
+      - src: CHANGELOG.md
+        info: *document
 
 checksum:
   name_template: checksums.txt
