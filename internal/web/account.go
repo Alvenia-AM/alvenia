@@ -97,7 +97,7 @@ func (a *Account) issue(
 		t := time.Now().AddDate(0, 0, n)
 		expiresAt = &t
 	}
-	token, err := a.rules.IssueToken(r.Context(), p.UserID, name, expiresAt)
+	token, err := a.rules.IssueToken(r.Context(), p, name, expiresAt)
 	switch {
 	case err == nil:
 		a.render(w, r, p, http.StatusCreated, tokensData{Issued: token, IssuedName: name, Done: "Token created."}, nil)

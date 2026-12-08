@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -276,6 +277,39 @@ func TestReadableListsWhatEachCallerMayRead(t *testing.T) {
 	}
 	if got := names(auth.Principal{UserID: 999, Admin: true}); got != "private,public" {
 		t.Errorf("an admin reads %q", got)
+	}
+}
+
+func TestTheCallerKnowsWhatItAuthenticatedWith(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	token, err := w.env.Auth.CreateToken(ctx, w.userID, "ci", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := w.env.Auth.Login(ctx, "dev", "dev-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[auth.Credential]func(*http.Request){
+		auth.ByPassword: func(r *http.Request) { r.SetBasicAuth("dev", "dev-password") },
+		auth.ByToken:    func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+token) },
+		auth.BySession:  func(r *http.Request) { r.Header.Set("Cookie", auth.SessionCookie+"="+session) },
+	}
+	for want, sign := range cases {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		sign(r)
+		if p, err := w.env.Auth.Authenticate(r); err != nil || p.Via != want || p.Username != "dev" {
+			t.Errorf("%s = %+v, %v", want, p, err)
+		}
+	}
+	basicToken := httptest.NewRequest(http.MethodGet, "/", nil)
+	basicToken.SetBasicAuth("dev", token)
+	if p, err := w.env.Auth.Authenticate(basicToken); err != nil || p.Via != auth.ByToken {
+		t.Errorf("token as a Basic password = %+v, %v, want via token", p, err)
+	}
+	if p, err := w.env.Auth.Authenticate(httptest.NewRequest(http.MethodGet, "/", nil)); err != nil || p != (auth.Principal{}) {
+		t.Errorf("no credentials = %+v, %v, want the anonymous zero value", p, err)
 	}
 }
 

@@ -762,7 +762,7 @@ type ClientInterface interface {
 
 	// CreateTokenWithBody Issue a token to the caller.
 	//
-	// The token is shown once, in this response; any authenticated user may issue their own.
+	// The token is shown once, in this response. Any user may issue their own, with their password only, so that a token cannot outlive itself through another.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -771,7 +771,7 @@ type ClientInterface interface {
 
 	// CreateToken Issue a token to the caller.
 	//
-	// The token is shown once, in this response; any authenticated user may issue their own.
+	// The token is shown once, in this response. Any user may issue their own, with their password only, so that a token cannot outlive itself through another.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -918,7 +918,7 @@ func (c *Client) CreateBlobStore(ctx context.Context, body CreateBlobStoreJSONRe
 
 // CreateTokenWithBody Issue a token to the caller.
 //
-// The token is shown once, in this response; any authenticated user may issue their own.
+// The token is shown once, in this response. Any user may issue their own, with their password only, so that a token cannot outlive itself through another.
 //
 // Takes any type of body and a specified content type.
 //
@@ -937,7 +937,7 @@ func (c *Client) CreateTokenWithBody(ctx context.Context, contentType string, bo
 
 // CreateToken Issue a token to the caller.
 //
-// The token is shown once, in this response; any authenticated user may issue their own.
+// The token is shown once, in this response. Any user may issue their own, with their password only, so that a token cannot outlive itself through another.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -1727,7 +1727,7 @@ type ClientWithResponsesInterface interface {
 
 	// CreateTokenWithBodyWithResponse Issue a token to the caller.
 	//
-	// The token is shown once, in this response; any authenticated user may issue their own.
+	// The token is shown once, in this response. Any user may issue their own, with their password only, so that a token cannot outlive itself through another.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -1736,7 +1736,7 @@ type ClientWithResponsesInterface interface {
 
 	// CreateTokenWithResponse Issue a token to the caller.
 	//
-	// The token is shown once, in this response; any authenticated user may issue their own.
+	// The token is shown once, in this response. Any user may issue their own, with their password only, so that a token cannot outlive itself through another.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -2003,6 +2003,8 @@ type CreateTokenResponse struct {
 	ApplicationproblemJSON400 *Invalid
 	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
 	ApplicationproblemJSON401 *Unauthenticated
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
 	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
 	ApplicationproblemJSON409 *Conflict
 	// ApplicationproblemJSON413 the response for an HTTP 413 `application/problem+json` response
@@ -2024,6 +2026,11 @@ func (r CreateTokenResponse) GetApplicationproblemJSON400() *Invalid {
 // GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
 func (r CreateTokenResponse) GetApplicationproblemJSON401() *Unauthenticated {
 	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r CreateTokenResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
 }
 
 // GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
@@ -2831,7 +2838,7 @@ func (c *ClientWithResponses) CreateBlobStoreWithResponse(ctx context.Context, b
 
 // CreateTokenWithBodyWithResponse Issue a token to the caller.
 //
-// The token is shown once, in this response; any authenticated user may issue their own.
+// The token is shown once, in this response. Any user may issue their own, with their password only, so that a token cannot outlive itself through another.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -2846,7 +2853,7 @@ func (c *ClientWithResponses) CreateTokenWithBodyWithResponse(ctx context.Contex
 
 // CreateTokenWithResponse Issue a token to the caller.
 //
-// The token is shown once, in this response; any authenticated user may issue their own.
+// The token is shown once, in this response. Any user may issue their own, with their password only, so that a token cannot outlive itself through another.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -3204,6 +3211,13 @@ func ParseCreateTokenResponse(rsp *http.Response) (*CreateTokenResponse, error) 
 			return nil, err
 		}
 		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
 		var dest Conflict
