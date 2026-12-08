@@ -397,8 +397,8 @@ components:
       properties:
         type:
           type: string
-          format: uri-reference
-          description: Always about:blank; the status says what kind of error it is.
+          enum: [about:blank]
+          description: The status says what kind of error it is.
         title:
           type: string
           description: The reason phrase of the status.
@@ -488,7 +488,7 @@ components:
       enum: [hosted, proxy, group]
     Repository:
       type: object
-      required: [name, format, type, metadata_max_age_seconds, anonymous_read, url]
+      required: [name, format, type, anonymous_read, url]
       properties:
         name:
           $ref: "#/components/schemas/Name"

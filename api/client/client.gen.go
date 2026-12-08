@@ -107,6 +107,21 @@ func (e Permission) Valid() bool {
 	}
 }
 
+// Defines values for ProblemType.
+const (
+	AboutBlank ProblemType = "about:blank"
+)
+
+// Valid indicates whether the value is a known member of the ProblemType enum.
+func (e ProblemType) Valid() bool {
+	switch e {
+	case AboutBlank:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProxyRepositoryCreateType.
 const (
 	ProxyRepositoryCreateTypeProxy ProxyRepositoryCreateType = "proxy"
@@ -255,9 +270,12 @@ type Problem struct {
 	// Title The reason phrase of the status.
 	Title string `json:"title"`
 
-	// Type Always about:blank; the status says what kind of error it is.
-	Type string `json:"type"`
+	// Type The status says what kind of error it is.
+	Type ProblemType `json:"type"`
 }
+
+// ProblemType The status says what kind of error it is.
+type ProblemType string
 
 // ProxyRepositoryCreate defines model for ProxyRepositoryCreate.
 type ProxyRepositoryCreate struct {
@@ -304,7 +322,7 @@ type Repository struct {
 	Members *[]Name `json:"members,omitempty"`
 
 	// MetadataMaxAgeSeconds How long a proxy trusts a cached index before asking its remote again, a year at most.
-	MetadataMaxAgeSeconds MetadataMaxAgeSeconds `json:"metadata_max_age_seconds"`
+	MetadataMaxAgeSeconds *MetadataMaxAgeSeconds `json:"metadata_max_age_seconds,omitempty"`
 
 	// Name A repository, user, blob store or token name, safe in a URL path segment.
 	Name Name `json:"name"`

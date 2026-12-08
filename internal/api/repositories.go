@@ -34,12 +34,15 @@ func view(
 	members []string,
 ) Repository {
 	v := Repository{
-		Name:                  repo.Name,
-		Format:                Format(repo.Format),
-		Type:                  RepositoryType(repo.Type),
-		MetadataMaxAgeSeconds: int(repo.MetadataMaxAge / time.Second),
-		AnonymousRead:         repo.AnonymousRead,
-		Url:                   core.RoutePrefix + repo.Name + "/",
+		Name:          repo.Name,
+		Format:        Format(repo.Format),
+		Type:          RepositoryType(repo.Type),
+		AnonymousRead: repo.AnonymousRead,
+		Url:           core.RoutePrefix + repo.Name + "/",
+	}
+	if repo.Type == meta.Proxy {
+		age := int(repo.MetadataMaxAge / time.Second)
+		v.MetadataMaxAgeSeconds = &age
 	}
 	if name, ok := stores[repo.BlobStoreID]; ok {
 		v.BlobStore = &name
