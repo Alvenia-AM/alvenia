@@ -4,7 +4,6 @@ package api
 
 import (
 	"context"
-	"net/http"
 	"time"
 
 	"github.com/alvenia-am/alvenia/internal/admin"
@@ -13,50 +12,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
 
-type repositoryView struct {
-	Name                  string   `json:"name"`
-	Format                string   `json:"format"`
-	Type                  string   `json:"type"`
-	BlobStore             string   `json:"blob_store,omitempty"`
-	RemoteURL             string   `json:"remote_url,omitempty"`
-	MetadataMaxAgeSeconds int      `json:"metadata_max_age_seconds"`
-	AnonymousRead         bool     `json:"anonymous_read"`
-	CleanupUnusedDays     int      `json:"cleanup_unused_days,omitempty"`
-	Members               []string `json:"members,omitempty"`
-	URL                   string   `json:"url"`
-}
-
-// view describes repo, with the names of its blob store and of its members.
-func (a *API) view(
-	ctx context.Context,
-	repo meta.Repository,
-	storeNames map[int64]string,
-) (repositoryView, error) {
-	v := repositoryView{
-		Name:                  repo.Name,
-		Format:                repo.Format,
-		Type:                  string(repo.Type),
-		BlobStore:             storeNames[repo.BlobStoreID],
-		RemoteURL:             repo.RemoteURL,
-		MetadataMaxAgeSeconds: int(repo.MetadataMaxAge / time.Second),
-		AnonymousRead:         repo.AnonymousRead,
-		CleanupUnusedDays:     repo.CleanupUnusedDays,
-		URL:                   core.RoutePrefix + repo.Name + "/",
-	}
-	if repo.Type != meta.Group {
-		return v, nil
-	}
-	members, err := a.db.GroupMembers(ctx, repo.ID)
-	if err != nil {
-		return repositoryView{}, err
-	}
-	v.Members = make([]string, len(members))
-	for i, m := range members {
-		v.Members[i] = m.Name
-	}
-	return v, nil
-}
-
+// storeNames reads the name of every blob store, by ID.
 func (a *API) storeNames(
 	ctx context.Context,
 ) (map[int64]string, error) {
@@ -71,173 +27,218 @@ func (a *API) storeNames(
 	return names, nil
 }
 
-func (a *API) listRepositories(
-	w http.ResponseWriter,
-	r *http.Request,
-) {
-	ctx := r.Context()
+// view describes repo, with the name of its blob store among stores and, for a group, its members.
+func view(
+	repo meta.Repository,
+	stores map[int64]string,
+	members []string,
+) Repository {
+	v := Repository{
+		Name:                  repo.Name,
+		Format:                Format(repo.Format),
+		Type:                  RepositoryType(repo.Type),
+		MetadataMaxAgeSeconds: int(repo.MetadataMaxAge / time.Second),
+		AnonymousRead:         repo.AnonymousRead,
+		Url:                   core.RoutePrefix + repo.Name + "/",
+	}
+	if name, ok := stores[repo.BlobStoreID]; ok {
+		v.BlobStore = &name
+	}
+	if repo.RemoteURL != "" {
+		v.RemoteUrl = &repo.RemoteURL
+	}
+	if repo.CleanupUnusedDays != 0 {
+		v.CleanupUnusedDays = &repo.CleanupUnusedDays
+	}
+	if repo.Type == meta.Group {
+		// Non-nil, so an empty group is encoded as [] and not null.
+		names := append([]Name{}, members...)
+		v.Members = &names
+	}
+	return v
+}
+
+func (a *API) ListRepositories(
+	ctx context.Context,
+	_ ListRepositoriesRequestObject,
+) (ListRepositoriesResponseObject, error) {
 	repos, err := a.db.Repositories(ctx)
 	if err != nil {
-		a.fail(w, r, err)
-		return
+		return nil, err
 	}
-	names, err := a.storeNames(ctx)
+	members, err := a.db.GroupMemberNames(ctx)
 	if err != nil {
-		a.fail(w, r, err)
-		return
+		return nil, err
 	}
-	views := make([]repositoryView, 0, len(repos))
+	stores, err := a.storeNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	views := make(ListRepositories200JSONResponse, 0, len(repos))
 	for _, repo := range repos {
-		v, err := a.view(ctx, repo, names)
-		if err != nil {
-			a.fail(w, r, err)
-			return
-		}
-		views = append(views, v)
+		views = append(views, view(repo, stores, members[repo.ID]))
 	}
-	a.reply(w, http.StatusOK, views)
+	return views, nil
 }
 
-func (a *API) getRepository(
-	w http.ResponseWriter,
-	r *http.Request,
-) {
-	a.replyRepository(w, r, http.StatusOK, r.PathValue("name"))
+func (a *API) GetRepository(
+	ctx context.Context,
+	req GetRepositoryRequestObject,
+) (GetRepositoryResponseObject, error) {
+	v, err := a.repository(ctx, req.Name)
+	if err != nil {
+		return nil, err
+	}
+	return GetRepository200JSONResponse(v), nil
 }
 
-func (a *API) replyRepository(
-	w http.ResponseWriter,
-	r *http.Request,
-	status int,
+// repository describes the repository called name.
+func (a *API) repository(
+	ctx context.Context,
 	name string,
-) {
-	ctx := r.Context()
+) (Repository, error) {
 	repo, err := a.db.RepositoryByName(ctx, name)
 	if err != nil {
-		a.fail(w, r, err)
-		return
+		return Repository{}, err
 	}
-	names, err := a.storeNames(ctx)
+	var members []string
+	if repo.Type == meta.Group {
+		group, err := a.db.GroupMembers(ctx, repo.ID)
+		if err != nil {
+			return Repository{}, err
+		}
+		for _, m := range group {
+			members = append(members, m.Name)
+		}
+	}
+	stores, err := a.storeNames(ctx)
 	if err != nil {
-		a.fail(w, r, err)
-		return
+		return Repository{}, err
 	}
-	v, err := a.view(ctx, repo, names)
-	if err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	a.reply(w, status, v)
+	return view(repo, stores, members), nil
 }
 
-type createRepositoryRequest struct {
-	Name                  string   `json:"name"`
-	Format                string   `json:"format"`
-	Type                  string   `json:"type"`
-	BlobStore             string   `json:"blob_store"`
-	RemoteURL             string   `json:"remote_url"`
-	MetadataMaxAgeSeconds *int     `json:"metadata_max_age_seconds"`
-	AnonymousRead         bool     `json:"anonymous_read"`
-	CleanupUnusedDays     int      `json:"cleanup_unused_days"`
-	Members               []string `json:"members"`
-}
-
-func (a *API) createRepository(
-	w http.ResponseWriter,
-	r *http.Request,
-) {
-	var req createRepositoryRequest
-	if err := decode(r, &req); err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	spec := admin.RepositorySpec{
-		Name:              req.Name,
-		Format:            req.Format,
-		Type:              req.Type,
-		BlobStore:         req.BlobStore,
-		RemoteURL:         req.RemoteURL,
-		AnonymousRead:     req.AnonymousRead,
-		CleanupUnusedDays: req.CleanupUnusedDays,
-		Members:           req.Members,
-	}
-	if req.MetadataMaxAgeSeconds != nil {
-		age := time.Duration(*req.MetadataMaxAgeSeconds) * time.Second
-		spec.MetadataMaxAge = &age
-	}
-	created, err := a.admin.CreateRepository(r.Context(), spec)
+func (a *API) CreateRepository(
+	ctx context.Context,
+	req CreateRepositoryRequestObject,
+) (CreateRepositoryResponseObject, error) {
+	spec, err := repositorySpec(*req.Body)
 	if err != nil {
-		a.fail(w, r, err)
-		return
+		return nil, err
 	}
-	a.replyRepository(w, r, http.StatusCreated, created.Name)
-}
-
-type membersRequest struct {
-	Members []string `json:"members"`
-}
-
-func (a *API) setMembers(
-	w http.ResponseWriter,
-	r *http.Request,
-) {
-	var req membersRequest
-	if err := decode(r, &req); err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	group, err := a.admin.SetMembers(r.Context(), r.PathValue("name"), req.Members)
+	created, err := a.admin.CreateRepository(ctx, spec)
 	if err != nil {
-		a.fail(w, r, err)
-		return
+		return nil, err
 	}
-	a.replyRepository(w, r, http.StatusOK, group.Name)
+	v, err := a.repository(ctx, created.Name)
+	if err != nil {
+		return nil, err
+	}
+	return CreateRepository201JSONResponse(v), nil
 }
 
-func (a *API) deleteRepository(
-	w http.ResponseWriter,
-	r *http.Request,
-) {
-	ctx := r.Context()
-	repo, err := a.db.RepositoryByName(ctx, r.PathValue("name"))
+// repositorySpec reads the repository to create from the generated variant its type selects.
+func repositorySpec(
+	body RepositoryCreate,
+) (admin.RepositorySpec, error) {
+	v, err := body.ValueByDiscriminator()
 	if err != nil {
-		a.fail(w, r, err)
-		return
+		return admin.RepositorySpec{}, admin.Invalid("%v", err)
+	}
+	switch r := v.(type) {
+	case HostedRepositoryCreate:
+		return admin.RepositorySpec{
+			Name:              r.Name,
+			Format:            string(r.Format),
+			Type:              string(r.Type),
+			BlobStore:         r.BlobStore,
+			AnonymousRead:     value(r.AnonymousRead),
+			CleanupUnusedDays: value(r.CleanupUnusedDays),
+		}, nil
+	case ProxyRepositoryCreate:
+		spec := admin.RepositorySpec{
+			Name:              r.Name,
+			Format:            string(r.Format),
+			Type:              string(r.Type),
+			BlobStore:         r.BlobStore,
+			RemoteURL:         r.RemoteUrl,
+			AnonymousRead:     value(r.AnonymousRead),
+			CleanupUnusedDays: value(r.CleanupUnusedDays),
+		}
+		if r.MetadataMaxAgeSeconds != nil {
+			age := time.Duration(*r.MetadataMaxAgeSeconds) * time.Second
+			spec.MetadataMaxAge = &age
+		}
+		return spec, nil
+	case GroupRepositoryCreate:
+		return admin.RepositorySpec{
+			Name:          r.Name,
+			Format:        string(r.Format),
+			Type:          string(r.Type),
+			AnonymousRead: value(r.AnonymousRead),
+			Members:       r.Members,
+		}, nil
+	}
+	// ValueByDiscriminator refuses any other type, but Go needs a return after the switch.
+	return admin.RepositorySpec{}, admin.Invalid("type must be hosted, proxy or group")
+}
+
+// value is what p points to, the zero value when the optional field was left out.
+func value[T any](
+	p *T,
+) T {
+	var zero T
+	if p == nil {
+		return zero
+	}
+	return *p
+}
+
+func (a *API) SetGroupMembers(
+	ctx context.Context,
+	req SetGroupMembersRequestObject,
+) (SetGroupMembersResponseObject, error) {
+	group, err := a.admin.SetMembers(ctx, req.Name, req.Body.Members)
+	if err != nil {
+		return nil, err
+	}
+	v, err := a.repository(ctx, group.Name)
+	if err != nil {
+		return nil, err
+	}
+	return SetGroupMembers200JSONResponse(v), nil
+}
+
+func (a *API) DeleteRepository(
+	ctx context.Context,
+	req DeleteRepositoryRequestObject,
+) (DeleteRepositoryResponseObject, error) {
+	repo, err := a.db.RepositoryByName(ctx, req.Name)
+	if err != nil {
+		return nil, err
 	}
 	if err := a.db.DeleteRepository(ctx, repo.ID); err != nil {
-		a.fail(w, r, err)
-		return
+		return nil, err
 	}
-	w.WriteHeader(http.StatusNoContent)
+	return DeleteRepository204Response{}, nil
 }
 
-type permissionRequest struct {
-	Permission auth.Permission `json:"permission"`
+func (a *API) GrantPermission(
+	ctx context.Context,
+	req GrantPermissionRequestObject,
+) (GrantPermissionResponseObject, error) {
+	if err := a.admin.Grant(ctx, req.Name, req.Username, auth.Permission(req.Body.Permission)); err != nil {
+		return nil, err
+	}
+	return GrantPermission204Response{}, nil
 }
 
-func (a *API) grant(
-	w http.ResponseWriter,
-	r *http.Request,
-) {
-	var req permissionRequest
-	if err := decode(r, &req); err != nil {
-		a.fail(w, r, err)
-		return
+func (a *API) RevokePermission(
+	ctx context.Context,
+	req RevokePermissionRequestObject,
+) (RevokePermissionResponseObject, error) {
+	if err := a.admin.Revoke(ctx, req.Name, req.Username); err != nil {
+		return nil, err
 	}
-	if err := a.admin.Grant(r.Context(), r.PathValue("name"), r.PathValue("username"), req.Permission); err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (a *API) revoke(
-	w http.ResponseWriter,
-	r *http.Request,
-) {
-	if err := a.admin.Revoke(r.Context(), r.PathValue("name"), r.PathValue("username")); err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	return RevokePermission204Response{}, nil
 }

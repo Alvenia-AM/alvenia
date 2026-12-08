@@ -95,6 +95,20 @@ func TestGroupMembersKeepTheirOrder(t *testing.T) {
 			t.Errorf("members %v, want %v", got, order)
 		}
 	}
+	h, err := db.CreateRepository(ctx, Repository{Name: "h", Format: "raw", Type: Group})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetGroupMembers(ctx, h.ID, []int64{ids[1], ids[2]}); err != nil {
+		t.Fatal(err)
+	}
+	names, err := db.GroupMemberNames(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) != 2 || !slices.Equal(names[g.ID], []string{"b", "c"}) || !slices.Equal(names[h.ID], []string{"a", "b"}) {
+		t.Errorf("GroupMemberNames = %v, want g [b c] and h [a b]", names)
+	}
 }
 
 func TestSaveAssetReplacesThePathAndRecordsTheBlob(t *testing.T) {
