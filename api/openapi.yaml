@@ -668,6 +668,7 @@ components:
           $ref: "#/components/schemas/Name"
         token:
           type: string
+          format: password
           description: The secret, shown only here.
         expires_at:
           type: string
