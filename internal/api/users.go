@@ -3,81 +3,43 @@
 package api
 
 import (
-	"net/http"
-	"time"
-
-	"github.com/alvenia-am/alvenia/internal/auth"
+	"context"
 )
 
-type userView struct {
-	Username string `json:"username"`
-	Admin    bool   `json:"admin"`
-}
-
-func (a *API) listUsers(
-	w http.ResponseWriter,
-	r *http.Request,
-) {
-	users, err := a.auth.Users(r.Context())
+func (a *API) ListUsers(
+	ctx context.Context,
+	_ ListUsersRequestObject,
+) (ListUsersResponseObject, error) {
+	users, err := a.auth.Users(ctx)
 	if err != nil {
-		a.fail(w, r, err)
-		return
+		return nil, err
 	}
-	views := make([]userView, len(users))
+	views := make(ListUsers200JSONResponse, len(users))
 	for i, u := range users {
-		views[i] = userView{Username: u.Username, Admin: u.Admin}
+		views[i] = User{Username: u.Username, Admin: u.Admin}
 	}
-	a.reply(w, http.StatusOK, views)
+	return views, nil
 }
 
-type createUserRequest struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
-	Admin    bool   `json:"admin"`
-}
-
-func (a *API) createUser(
-	w http.ResponseWriter,
-	r *http.Request,
-) {
-	var req createUserRequest
-	if err := decode(r, &req); err != nil {
-		a.fail(w, r, err)
-		return
+func (a *API) CreateUser(
+	ctx context.Context,
+	req CreateUserRequestObject,
+) (CreateUserResponseObject, error) {
+	isAdmin := req.Body.Admin != nil && *req.Body.Admin
+	if err := a.admin.CreateUser(ctx, req.Body.Username, req.Body.Password, isAdmin); err != nil {
+		return nil, err
 	}
-	if err := a.admin.CreateUser(r.Context(), req.Username, req.Password, req.Admin); err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	a.reply(w, http.StatusCreated, userView{Username: req.Username, Admin: req.Admin})
+	return CreateUser201JSONResponse{Username: req.Body.Username, Admin: isAdmin}, nil
 }
 
-type createTokenRequest struct {
-	Name      string     `json:"name"`
-	ExpiresAt *time.Time `json:"expires_at"`
-}
-
-type tokenView struct {
-	Name      string     `json:"name"`
-	Token     string     `json:"token"`
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
-}
-
-// createToken issues a token to the caller, never to another user.
-func (a *API) createToken(
-	w http.ResponseWriter,
-	r *http.Request,
-) {
-	p := r.Context().Value(principalKey{}).(auth.Principal)
-	var req createTokenRequest
-	if err := decode(r, &req); err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	token, err := a.admin.IssueToken(r.Context(), p.UserID, req.Name, req.ExpiresAt)
+// CreateToken issues a token to the caller, never to another user.
+func (a *API) CreateToken(
+	ctx context.Context,
+	req CreateTokenRequestObject,
+) (CreateTokenResponseObject, error) {
+	token, err := a.admin.IssueToken(ctx, principal(ctx).UserID, req.Body.Name, req.Body.ExpiresAt)
 	if err != nil {
-		a.fail(w, r, err)
-		return
+		return nil, err
 	}
-	a.reply(w, http.StatusCreated, tokenView{Name: req.Name, Token: token, ExpiresAt: req.ExpiresAt})
+	return CreateToken201JSONResponse{Name: req.Body.Name, Token: token, ExpiresAt: req.Body.ExpiresAt}, nil
 }

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: EUPL-1.2
+package: api
+output: openapi.gen.go
+generate:
+  std-http-server: true
+  strict-server: true
+  models: true
+  embedded-spec: true

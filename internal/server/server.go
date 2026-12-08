@@ -62,9 +62,13 @@ func New(
 	if err != nil {
 		return nil, err
 	}
+	rest, err := api.New(db, authn, adm, logger)
+	if err != nil {
+		return nil, err
+	}
 	mux := http.NewServeMux()
 	mux.Handle(core.RoutePrefix, svc.Router())
-	mux.Handle(api.Prefix, api.New(db, authn, adm, logger).Handler())
+	mux.Handle(api.Prefix, rest.Handler())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
