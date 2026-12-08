@@ -61,11 +61,25 @@ const (
 	Write Permission = "write"
 )
 
+// Credential is what a caller authenticated with.
+type Credential string
+
+const (
+	// ByPassword is the user's password.
+	ByPassword Credential = "password"
+	// BySession is the token of a web session, opened by signing in with the password.
+	BySession Credential = "session"
+	// ByToken is a token the user issued for a client.
+	ByToken Credential = "token"
+)
+
 // Principal is the authenticated caller; the zero value is anonymous.
 type Principal struct {
 	UserID   int64
 	Username string
 	Admin    bool
+	// Via is empty for an anonymous caller.
+	Via Credential
 }
 
 // Service authenticates requests against the users and tokens of the database.
@@ -332,14 +346,23 @@ func (s *Service) byToken(
 	token string,
 ) (Principal, error) {
 	var p Principal
-	err := s.pool.QueryRow(ctx, `SELECT u.id, u.username, u.admin FROM tokens t JOIN users u ON u.id = t.user_id
+	var kind TokenKind
+	err := s.pool.QueryRow(ctx, `SELECT u.id, u.username, u.admin, t.kind FROM tokens t JOIN users u ON u.id = t.user_id
 		WHERE t.token_hash = $1 AND (t.expires_at IS NULL OR t.expires_at > now())`, hashToken(token)).
-		Scan(&p.UserID, &p.Username, &p.Admin)
+		Scan(&p.UserID, &p.Username, &p.Admin, &kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Principal{}, fmt.Errorf("unknown or expired token: %w", core.ErrUnauthenticated)
 	}
 	if err != nil {
 		return Principal{}, fmt.Errorf("read token: %w", err)
+	}
+	switch kind {
+	case UserToken:
+		p.Via = ByToken
+	case SessionToken:
+		p.Via = BySession
+	default:
+		return Principal{}, fmt.Errorf("token of unknown kind %q: %w", kind, core.ErrUnauthenticated)
 	}
 	return p, nil
 }
@@ -349,7 +372,7 @@ func (s *Service) byPassword(
 	username string,
 	password string,
 ) (Principal, error) {
-	var p Principal
+	p := Principal{Via: ByPassword}
 	var hash string
 	err := s.pool.QueryRow(ctx, `SELECT id, username, admin, password_hash FROM users WHERE username = $1`, username).
 		Scan(&p.UserID, &p.Username, &p.Admin, &hash)

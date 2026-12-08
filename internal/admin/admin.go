@@ -244,20 +244,24 @@ func (a *Admin) CreateUser(
 	return err
 }
 
-// IssueToken checks the name and the expiry, then issues a token to the user and returns its value.
+// IssueToken checks the name and the expiry, then issues a token to the caller and returns its value.
+// Only a password or a web session may issue one: a stolen token must not outlive itself through another.
 func (a *Admin) IssueToken(
 	ctx context.Context,
-	userID int64,
+	caller auth.Principal,
 	name string,
 	expiresAt *time.Time,
 ) (string, error) {
+	if caller.Via != auth.ByPassword && caller.Via != auth.BySession {
+		return "", fmt.Errorf("issue a token with %q: %w", caller.Via, core.ErrForbidden)
+	}
 	if !ValidName(name) {
 		return "", Invalid("name %q must match %s", name, NamePattern)
 	}
 	if expiresAt != nil && !expiresAt.After(time.Now()) {
 		return "", Invalid("expires_at must be in the future")
 	}
-	return a.auth.CreateToken(ctx, userID, name, expiresAt)
+	return a.auth.CreateToken(ctx, caller.UserID, name, expiresAt)
 }
 
 // starter is the public registry a starter set proxies and the prefix of its repository names.

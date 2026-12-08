@@ -294,11 +294,10 @@ paths:
     post:
       operationId: createToken
       summary: Issue a token to the caller.
-      description: The token is shown once, in this response; any authenticated user may issue their own.
+      description: The token is shown once, in this response. Any user may issue their own, with their password only, so that a token cannot outlive itself through another.
       tags: [users]
       security:
         - basic: []
-        - bearer: []
       requestBody:
         required: true
         content:
@@ -316,6 +315,8 @@ paths:
           $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
         "413":
@@ -361,7 +362,7 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     Forbidden:
-      description: The caller is not an administrator.
+      description: The caller may not do this, as a user who is not an administrator or with a token where a password is required.
       content:
         application/problem+json:
           schema:

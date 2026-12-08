@@ -37,7 +37,7 @@ func (a *API) CreateToken(
 	ctx context.Context,
 	req CreateTokenRequestObject,
 ) (CreateTokenResponseObject, error) {
-	token, err := a.admin.IssueToken(ctx, principal(ctx).UserID, req.Body.Name, req.Body.ExpiresAt)
+	token, err := a.admin.IssueToken(ctx, principal(ctx), req.Body.Name, req.Body.ExpiresAt)
 	if err != nil {
 		return nil, err
 	}

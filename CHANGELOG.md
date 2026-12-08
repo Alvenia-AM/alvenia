@@ -9,7 +9,7 @@ First pre-release.
 ### Added
 
 - Hosted, proxy and group repositories for Maven, npm, PyPI, Docker (OCI) and raw files, on file system or S3 blob stores, with content stored once per digest.
-- Users, administrators, per-repository read and write permissions, anonymous read, and tokens usable by every client.
+- Users, administrators, per-repository read and write permissions, anonymous read, and tokens usable by every client; a token is issued with a password or a web session, never with another token.
 - Cleanup of assets unused for a set number of days, and of the blobs no asset references, by the `worker` command.
 - REST administration API under `/api/v1/`, generated from its OpenAPI 3.1 contract `api/openapi.yaml`, against which every request is validated; the contract is served at `/api/v1/openapi.json`, rendered at `/api/v1/docs` and attached to each release, and errors are problem details (RFC 9457).
 - Go client of the API generated from the contract, `github.com/alvenia-am/alvenia/api/client`.
