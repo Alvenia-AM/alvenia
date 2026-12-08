@@ -48,6 +48,38 @@ const minPassword = 12
 // defaultMetadataMaxAge is how long a proxy trusts a cached index when the request sets none.
 const defaultMetadataMaxAge = 24 * time.Hour
 
+// MaxMetadataMaxAge bounds how long a proxy trusts a cached index.
+const MaxMetadataMaxAge = 365 * 24 * time.Hour
+
+// MaxCleanupUnusedDays bounds cleanup_unused_days, an SQL integer, to a century.
+const MaxCleanupUnusedDays = 36500
+
+// MetadataMaxAge converts n units to how long a proxy trusts a cached index, refused beyond MaxMetadataMaxAge
+// before the product can overflow.
+func MetadataMaxAge(
+	n int,
+	unit time.Duration,
+) (time.Duration, error) {
+	if n < 0 || n > int(MaxMetadataMaxAge/unit) {
+		return 0, errMetadataMaxAge()
+	}
+	return time.Duration(n) * unit, nil
+}
+
+// checkMetadataMaxAge holds age to the range a proxy may trust its index for.
+func checkMetadataMaxAge(
+	age time.Duration,
+) error {
+	if age < 0 || age > MaxMetadataMaxAge {
+		return errMetadataMaxAge()
+	}
+	return nil
+}
+
+func errMetadataMaxAge() error {
+	return Invalid("the index max age must be from 0 to a year (%d hours, %d seconds)", int(MaxMetadataMaxAge/time.Hour), int(MaxMetadataMaxAge/time.Second))
+}
+
 // Admin applies the administration rules.
 type Admin struct {
 	db   *meta.DB
@@ -124,12 +156,12 @@ func (a *Admin) repository(
 	if !a.svc.HasFormat(spec.Format) {
 		return repo, Invalid("unknown format %q", spec.Format)
 	}
-	if spec.CleanupUnusedDays < 0 {
-		return repo, Invalid("cleanup_unused_days must not be negative")
+	if spec.CleanupUnusedDays < 0 || spec.CleanupUnusedDays > MaxCleanupUnusedDays {
+		return repo, Invalid("cleanup_unused_days must be from 0 to %d", MaxCleanupUnusedDays)
 	}
 	if spec.MetadataMaxAge != nil {
-		if *spec.MetadataMaxAge < 0 {
-			return repo, Invalid("metadata_max_age_seconds must not be negative")
+		if err := checkMetadataMaxAge(*spec.MetadataMaxAge); err != nil {
+			return repo, err
 		}
 		repo.MetadataMaxAge = *spec.MetadataMaxAge
 	}

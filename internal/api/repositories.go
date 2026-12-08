@@ -166,7 +166,10 @@ func repositorySpec(
 			CleanupUnusedDays: value(r.CleanupUnusedDays),
 		}
 		if r.MetadataMaxAgeSeconds != nil {
-			age := time.Duration(*r.MetadataMaxAgeSeconds) * time.Second
+			age, err := admin.MetadataMaxAge(*r.MetadataMaxAgeSeconds, time.Second)
+			if err != nil {
+				return admin.RepositorySpec{}, err
+			}
 			spec.MetadataMaxAge = &age
 		}
 		return spec, nil
@@ -178,9 +181,9 @@ func repositorySpec(
 			AnonymousRead: value(r.AnonymousRead),
 			Members:       r.Members,
 		}, nil
+	default:
+		return admin.RepositorySpec{}, admin.Invalid("type must be hosted, proxy or group")
 	}
-	// ValueByDiscriminator refuses any other type, but Go needs a return after the switch.
-	return admin.RepositorySpec{}, admin.Invalid("type must be hosted, proxy or group")
 }
 
 // value is what p points to, the zero value when the optional field was left out.
