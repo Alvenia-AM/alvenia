@@ -232,6 +232,9 @@ type HostedRepositoryCreate struct {
 // HostedRepositoryCreateType defines model for HostedRepositoryCreate.Type.
 type HostedRepositoryCreateType string
 
+// MetadataMaxAgeSeconds How long a proxy trusts a cached index before asking its remote again, a year at most.
+type MetadataMaxAgeSeconds = int
+
 // Name A repository, user, blob store or token name, safe in a URL path segment.
 type Name = string
 
@@ -268,42 +271,46 @@ type ProxyRepositoryCreate struct {
 	CleanupUnusedDays *CleanupUnusedDays `json:"cleanup_unused_days,omitempty"`
 	Format            Format             `json:"format"`
 
-	// MetadataMaxAgeSeconds How long a cached index is trusted before asking the remote again.
-	MetadataMaxAgeSeconds *int `json:"metadata_max_age_seconds,omitempty"`
+	// MetadataMaxAgeSeconds How long a proxy trusts a cached index before asking its remote again, a year at most.
+	MetadataMaxAgeSeconds *MetadataMaxAgeSeconds `json:"metadata_max_age_seconds,omitempty"`
 
 	// Name A repository, user, blob store or token name, safe in a URL path segment.
 	Name Name `json:"name"`
 
-	// RemoteUrl The remote proxied, over HTTP or HTTPS.
-	RemoteUrl string                    `json:"remote_url"`
+	// RemoteUrl The remote a proxy serves, over HTTP or HTTPS.
+	RemoteUrl RemoteUrl                 `json:"remote_url"`
 	Type      ProxyRepositoryCreateType `json:"type"`
 }
 
 // ProxyRepositoryCreateType defines model for ProxyRepositoryCreate.Type.
 type ProxyRepositoryCreateType string
 
+// RemoteUrl The remote a proxy serves, over HTTP or HTTPS.
+type RemoteUrl = string
+
 // Repository defines model for Repository.
 type Repository struct {
-	AnonymousRead bool `json:"anonymous_read"`
+	// AnonymousRead Clients without credentials may read the repository.
+	AnonymousRead AnonymousRead `json:"anonymous_read"`
 
 	// BlobStore Absent for a group.
 	BlobStore *Name `json:"blob_store,omitempty"`
 
-	// CleanupUnusedDays Assets not downloaded for this many days are deleted; absent when cleanup is off.
-	CleanupUnusedDays *int   `json:"cleanup_unused_days,omitempty"`
-	Format            Format `json:"format"`
+	// CleanupUnusedDays Assets not downloaded for this many days are deleted; none are when absent or 0.
+	CleanupUnusedDays *CleanupUnusedDays `json:"cleanup_unused_days,omitempty"`
+	Format            Format             `json:"format"`
 
 	// Members The members of a group, in the order they are tried.
 	Members *[]Name `json:"members,omitempty"`
 
-	// MetadataMaxAgeSeconds How long a proxy trusts a cached index before asking its remote again.
-	MetadataMaxAgeSeconds int `json:"metadata_max_age_seconds"`
+	// MetadataMaxAgeSeconds How long a proxy trusts a cached index before asking its remote again, a year at most.
+	MetadataMaxAgeSeconds MetadataMaxAgeSeconds `json:"metadata_max_age_seconds"`
 
 	// Name A repository, user, blob store or token name, safe in a URL path segment.
 	Name Name `json:"name"`
 
-	// RemoteUrl The remote of a proxy.
-	RemoteUrl *string        `json:"remote_url,omitempty"`
+	// RemoteUrl The remote a proxy serves, over HTTP or HTTPS.
+	RemoteUrl *RemoteUrl     `json:"remote_url,omitempty"`
 	Type      RepositoryType `json:"type"`
 
 	// Url The path clients use, relative to the server.

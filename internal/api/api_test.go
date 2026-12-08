@@ -127,13 +127,15 @@ func TestRepositoryCreationIsValidated(t *testing.T) {
 		"negative age":   `{"name": "x", "format": "raw", "type": "hosted", "blob_store": "default", "metadata_max_age_seconds": -1}`,
 		"ftp remote":     `{"name": "x", "format": "raw", "type": "proxy", "blob_store": "default", "remote_url": "ftp://example.org/"}`,
 		// What each type requires, and what it does not take.
-		"hosted without store":  `{"name": "x", "format": "raw", "type": "hosted"}`,
-		"proxy without remote":  `{"name": "x", "format": "raw", "type": "proxy", "blob_store": "default"}`,
-		"group without members": `{"name": "x", "format": "raw", "type": "group"}`,
-		"hosted with remote":    `{"name": "x", "format": "raw", "type": "hosted", "blob_store": "default", "remote_url": "https://example.org/"}`,
-		"hosted with max age":   `{"name": "x", "format": "raw", "type": "hosted", "blob_store": "default", "metadata_max_age_seconds": 60}`,
-		"group with store":      `{"name": "x", "format": "raw", "type": "group", "members": [], "blob_store": "default"}`,
-		"unknown type":          `{"name": "x", "format": "raw", "type": "mirror", "blob_store": "default"}`,
+		"hosted without store":   `{"name": "x", "format": "raw", "type": "hosted"}`,
+		"proxy without remote":   `{"name": "x", "format": "raw", "type": "proxy", "blob_store": "default"}`,
+		"group without members":  `{"name": "x", "format": "raw", "type": "group"}`,
+		"hosted with remote":     `{"name": "x", "format": "raw", "type": "hosted", "blob_store": "default", "remote_url": "https://example.org/"}`,
+		"hosted with max age":    `{"name": "x", "format": "raw", "type": "hosted", "blob_store": "default", "metadata_max_age_seconds": 60}`,
+		"group with store":       `{"name": "x", "format": "raw", "type": "group", "members": [], "blob_store": "default"}`,
+		"unknown type":           `{"name": "x", "format": "raw", "type": "mirror", "blob_store": "default"}`,
+		"max age over a year":    `{"name": "x", "format": "raw", "type": "proxy", "blob_store": "default", "remote_url": "https://example.org/", "metadata_max_age_seconds": 31536001}`,
+		"cleanup over a century": `{"name": "x", "format": "raw", "type": "hosted", "blob_store": "default", "cleanup_unused_days": 36501}`,
 	}
 	for name, body := range rejected {
 		if r := env.Do(t, http.MethodPost, "/api/v1/repositories", strings.NewReader(body), nil); r.Status != http.StatusBadRequest {

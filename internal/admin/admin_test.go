@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -46,20 +47,23 @@ func newAdmin(
 func TestRepositorySpecsAreValidated(t *testing.T) {
 	a := newAdmin(t)
 	negative := -time.Second
+	overYear := MaxMetadataMaxAge + time.Second
 	for name, spec := range map[string]RepositorySpec{
-		"bad name":              {Name: "Bad Name", Format: "raw", Type: "hosted", BlobStore: "default"},
-		"unknown format":        {Name: "x", Format: "cobol", Type: "hosted", BlobStore: "default"},
-		"unknown type":          {Name: "x", Format: "raw", Type: "mirror", BlobStore: "default"},
-		"unknown blob store":    {Name: "x", Format: "raw", Type: "hosted", BlobStore: "nope"},
-		"hosted with a remote":  {Name: "x", Format: "raw", Type: "hosted", BlobStore: "default", RemoteURL: "https://a"},
-		"proxy without remote":  {Name: "x", Format: "raw", Type: "proxy", BlobStore: "default"},
-		"proxy with a bad url":  {Name: "x", Format: "raw", Type: "proxy", BlobStore: "default", RemoteURL: "ftp://a"},
-		"group with a store":    {Name: "x", Format: "raw", Type: "group", BlobStore: "default"},
-		"hosted with members":   {Name: "x", Format: "raw", Type: "hosted", BlobStore: "default", Members: []string{"files"}},
-		"unknown member":        {Name: "x", Format: "raw", Type: "group", Members: []string{"nope"}},
-		"group containing self": {Name: "x", Format: "raw", Type: "group", Members: []string{"x"}},
-		"negative max age":      {Name: "x", Format: "raw", Type: "hosted", BlobStore: "default", MetadataMaxAge: &negative},
-		"negative cleanup":      {Name: "x", Format: "raw", Type: "hosted", BlobStore: "default", CleanupUnusedDays: -1},
+		"bad name":               {Name: "Bad Name", Format: "raw", Type: "hosted", BlobStore: "default"},
+		"unknown format":         {Name: "x", Format: "cobol", Type: "hosted", BlobStore: "default"},
+		"unknown type":           {Name: "x", Format: "raw", Type: "mirror", BlobStore: "default"},
+		"unknown blob store":     {Name: "x", Format: "raw", Type: "hosted", BlobStore: "nope"},
+		"hosted with a remote":   {Name: "x", Format: "raw", Type: "hosted", BlobStore: "default", RemoteURL: "https://a"},
+		"proxy without remote":   {Name: "x", Format: "raw", Type: "proxy", BlobStore: "default"},
+		"proxy with a bad url":   {Name: "x", Format: "raw", Type: "proxy", BlobStore: "default", RemoteURL: "ftp://a"},
+		"group with a store":     {Name: "x", Format: "raw", Type: "group", BlobStore: "default"},
+		"hosted with members":    {Name: "x", Format: "raw", Type: "hosted", BlobStore: "default", Members: []string{"files"}},
+		"unknown member":         {Name: "x", Format: "raw", Type: "group", Members: []string{"nope"}},
+		"group containing self":  {Name: "x", Format: "raw", Type: "group", Members: []string{"x"}},
+		"negative max age":       {Name: "x", Format: "raw", Type: "hosted", BlobStore: "default", MetadataMaxAge: &negative},
+		"negative cleanup":       {Name: "x", Format: "raw", Type: "hosted", BlobStore: "default", CleanupUnusedDays: -1},
+		"max age over a year":    {Name: "x", Format: "raw", Type: "proxy", BlobStore: "default", RemoteURL: "https://a", MetadataMaxAge: &overYear},
+		"cleanup over a century": {Name: "x", Format: "raw", Type: "hosted", BlobStore: "default", CleanupUnusedDays: MaxCleanupUnusedDays + 1},
 	} {
 		if _, err := a.CreateRepository(context.Background(), spec); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: %v, want ErrInvalid", name, err)
@@ -67,6 +71,23 @@ func TestRepositorySpecsAreValidated(t *testing.T) {
 	}
 	if _, err := a.CreateRepository(context.Background(), RepositorySpec{Name: "files", Format: "raw", Type: "hosted", BlobStore: "default"}); !errors.Is(err, meta.ErrConflict) {
 		t.Errorf("duplicate name = %v, want ErrConflict", err)
+	}
+}
+
+func TestAMaxAgeIsRefusedBeforeItCanOverflow(t *testing.T) {
+	if got, err := MetadataMaxAge(2, time.Hour); err != nil || got != 2*time.Hour {
+		t.Errorf("2 hours = %v, %v", got, err)
+	}
+	if got, err := MetadataMaxAge(int(MaxMetadataMaxAge/time.Second), time.Second); err != nil || got != MaxMetadataMaxAge {
+		t.Errorf("the bound itself = %v, %v", got, err)
+	}
+	// 1<<62 hours wraps around in time.Duration, and math.MinInt64 seconds wraps to 0: both must be refused.
+	for _, unit := range []time.Duration{time.Second, time.Hour} {
+		for _, n := range []int{-1, int(MaxMetadataMaxAge/unit) + 1, 1 << 62, math.MinInt64} {
+			if _, err := MetadataMaxAge(n, unit); !errors.Is(err, ErrInvalid) {
+				t.Errorf("%d of %v = %v, want ErrInvalid", n, unit, err)
+			}
+		}
 	}
 }
 

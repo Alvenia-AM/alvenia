@@ -175,7 +175,11 @@ func (a *Admin) createRepository(
 			a.answer(w, r, admin.Invalid("metadata max age must be a number of hours"), "")
 			return
 		}
-		age := time.Duration(n) * time.Hour
+		age, err := admin.MetadataMaxAge(n, time.Hour)
+		if err != nil {
+			a.answer(w, r, err, "")
+			return
+		}
 		spec.MetadataMaxAge = &age
 	}
 	_, err := a.rules.CreateRepository(r.Context(), spec)
