@@ -12,3 +12,6 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 - REST administration API under `/api/v1/`.
 - Web interface: repositories, folders, files with their digest and client setup, search, a guide to how Alvenia works, token management, administration with a one-click quick start, light and dark themes.
 - Live refresh of the home and folder pages over a WebSocket, fed by every instance through PostgreSQL notifications.
+- Proxy repositories refuse to connect to loopback, private and link-local addresses, after redirects and DNS resolution included, unless `ALVENIA_PROXY_ALLOW_NETWORKS` allows their network.
+- `healthcheck` command, used by the image's `HEALTHCHECK`.
+- Licensed under the EUPL-1.2, with contributions under a Contributor License Agreement.
