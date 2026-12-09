@@ -14,7 +14,7 @@ import (
 
 func TestTheClientSpeaksToTheServer(t *testing.T) {
 	env := coretest.New(t, raw.Format{})
-	c, err := client.NewClientWithResponses(env.URL+"/api/v1", client.WithRequestEditorFn(func(_ context.Context, r *http.Request) error {
+	c, err := client.NewClientWithResponses(env.URL+"/api/v1beta", client.WithRequestEditorFn(func(_ context.Context, r *http.Request) error {
 		r.SetBasicAuth("admin", coretest.AdminPassword)
 		return nil
 	}))

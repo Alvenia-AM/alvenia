@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: EUPL-1.2
 
-// Package api is the REST administration API under /api/v1/.
+// Package api is the REST administration API under /api/v1beta/.
 //
 // The contract api/openapi.yaml is the source: the routes, the request and the
 // response types are generated from it (openapi.gen.go), and every request is
@@ -34,7 +34,7 @@ import (
 )
 
 // Prefix is where the API is served.
-const Prefix = "/api/v1/"
+const Prefix = "/api/v1beta/"
 
 // adminRole is the role of the contract's security requirements that only the platform administrator holds.
 const adminRole = "admin"
@@ -75,7 +75,7 @@ func New(
 	if err := json.Unmarshal(raw, &a.contract); err != nil {
 		return nil, fmt.Errorf("decode the API contract: %w", err)
 	}
-	// The paths of the contract are relative to its server, /api/v1, which the handler strips.
+	// The paths of the contract are relative to its server, /api/v1beta, which the handler strips.
 	spec.Servers = nil
 	if a.router, err = gorillamux.NewRouter(spec); err != nil {
 		return nil, fmt.Errorf("route the API contract: %w", err)

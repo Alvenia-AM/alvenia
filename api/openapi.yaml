@@ -2,10 +2,10 @@
 openapi: 3.1.0
 info:
   title: Alvenia API
-  version: 1.0.0
+  version: 1.0.0-beta.1
   summary: Administration of an Alvenia artifact repository manager.
   description: |
-    The contract of the Alvenia REST API: the server is generated from it, and so is the Go client.
+    The contract of the Alvenia REST API: the server is generated from it, and so is the Go client. This is a beta, served under `/api/v1beta`: it may still change in incompatible ways, each one listed in the changelog, until it becomes the stable `/api/v1`.
 
     Every operation but `getOpenAPI` needs credentials, either a user's password (HTTP Basic) or one of their tokens (Bearer). The `admin` role in an operation's security requirement means the caller must be an administrator of the platform: organizations, blob stores and accounts. The operations under `/organizations/{org}/` need an administrator of that organization or of one above it; the platform administrator is not one unless also a member, but names the members and administrators of every organization, by password only. An organization the caller does not administer answers 404, as if it did not exist.
 
@@ -14,7 +14,7 @@ info:
     name: EUPL-1.2
     identifier: EUPL-1.2
 servers:
-  - url: /api/v1
+  - url: /api/v1beta
 security:
   - basic: [admin]
   - bearer: [admin]

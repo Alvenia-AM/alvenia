@@ -57,45 +57,45 @@ Several `serve` instances can share the database and an S3 blob store. Docker up
 
 ## Setting up repositories
 
-Everything is administered through the REST API under `/api/v1/`. As the platform administrator, create a blob store and grant it to the organization, which may then put repositories in it, as may every organization below it; then, as an administrator of the organization, create its repositories.
+Everything is administered through the REST API under `/api/v1beta/`. As the platform administrator, create a blob store and grant it to the organization, which may then put repositories in it, as may every organization below it; then, as an administrator of the organization, create its repositories.
 
 ```sh
-curl -u admin -H 'Content-Type: application/json' -d '{"name":"default","type":"file","config":{"path":"/data/blobs"}}' http://localhost:8081/api/v1/blob-stores
+curl -u admin -H 'Content-Type: application/json' -d '{"name":"default","type":"file","config":{"path":"/data/blobs"}}' http://localhost:8081/api/v1beta/blob-stores
 ```
 
 ```sh
-curl -u admin -X PUT http://localhost:8081/api/v1/blob-stores/default/grants/default
+curl -u admin -X PUT http://localhost:8081/api/v1beta/blob-stores/default/grants/default
 ```
 
 ```sh
-curl -u admin -H 'Content-Type: application/json' -d '{"name":"maven-releases","format":"maven2","type":"hosted","blob_store":"default"}' http://localhost:8081/api/v1/organizations/default/repositories
+curl -u admin -H 'Content-Type: application/json' -d '{"name":"maven-releases","format":"maven2","type":"hosted","blob_store":"default"}' http://localhost:8081/api/v1beta/organizations/default/repositories
 ```
 
 ```sh
-curl -u admin -H 'Content-Type: application/json' -d '{"name":"maven-central","format":"maven2","type":"proxy","blob_store":"default","remote_url":"https://repo1.maven.org/maven2/"}' http://localhost:8081/api/v1/organizations/default/repositories
+curl -u admin -H 'Content-Type: application/json' -d '{"name":"maven-central","format":"maven2","type":"proxy","blob_store":"default","remote_url":"https://repo1.maven.org/maven2/"}' http://localhost:8081/api/v1beta/organizations/default/repositories
 ```
 
 ```sh
-curl -u admin -H 'Content-Type: application/json' -d '{"name":"maven-public","format":"maven2","type":"group","members":["maven-releases","maven-central"]}' http://localhost:8081/api/v1/organizations/default/repositories
+curl -u admin -H 'Content-Type: application/json' -d '{"name":"maven-public","format":"maven2","type":"group","members":["maven-releases","maven-central"]}' http://localhost:8081/api/v1beta/organizations/default/repositories
 ```
 
 An organization is created under a parent by one of its administrators, or as a root by the platform administrator, who then names its first administrator:
 
 ```sh
-curl -u admin -H 'Content-Type: application/json' -d '{"slug":"treasury","name":"Treasury","parent":"default"}' http://localhost:8081/api/v1/organizations
+curl -u admin -H 'Content-Type: application/json' -d '{"slug":"treasury","name":"Treasury","parent":"default"}' http://localhost:8081/api/v1beta/organizations
 ```
 
 ```sh
-curl -u admin -X PUT -H 'Content-Type: application/json' -d '{"role":"admin"}' http://localhost:8081/api/v1/organizations/treasury/members/ann
+curl -u admin -X PUT -H 'Content-Type: application/json' -d '{"role":"admin"}' http://localhost:8081/api/v1beta/organizations/treasury/members/ann
 ```
 
 An S3 blob store takes `{"endpoint", "region", "bucket", "prefix", "access_key", "secret_key", "insecure"}`; its secret key is never returned. A repository also takes `anonymous_read` (anyone may download), `metadata_max_age_seconds` (how long a proxy trusts a cached index, 86400 by default) and `cleanup_unused_days` (the worker deletes assets unused for that long).
 
-Blob stores, repositories, users and permissions are also read, changed and deleted through the API, and each user lists and revokes their own tokens under `/api/v1/me/tokens`. What says where data lives never changes: the path of a file blob store, the endpoint, bucket and prefix of an S3 one, and the blob store of a repository; only an S3 store's credentials and access settings do. A repository's name, format and type stay too. A deleted repository leaves the groups it belongs to. A blob store still used by a repository or holding blobs cannot be deleted, an organization is deleted only once it has no sub-organization nor repository left, and the last platform administrator can neither be deleted nor lose the role.
+Blob stores, repositories, users and permissions are also read, changed and deleted through the API, and each user lists and revokes their own tokens under `/api/v1beta/me/tokens`. What says where data lives never changes: the path of a file blob store, the endpoint, bucket and prefix of an S3 one, and the blob store of a repository; only an S3 store's credentials and access settings do. A repository's name, format and type stay too. A deleted repository leaves the groups it belongs to. A blob store still used by a repository or holding blobs cannot be deleted, an organization is deleted only once it has no sub-organization nor repository left, and the last platform administrator can neither be deleted nor lose the role.
 
 A proxy never connects to a loopback, private or link-local address, even when its remote redirects there, so a compromised remote cannot make Alvenia read the internal network. A remote, or an HTTP proxy, hosted on that network is allowed with `ALVENIA_PROXY_ALLOW_NETWORKS`.
 
-The API is described by its OpenAPI 3.1 contract, [`api/openapi.yaml`](api/openapi.yaml), from which the server is generated: a running Alvenia serves it at `/api/v1/openapi.json` and renders it at `/api/v1/docs`, and each release carries it. Errors are problem details ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)), served as `application/problem+json`. Go programs can use the client generated from the same contract, `github.com/alvenia-am/alvenia/api/client`.
+The API is described by its OpenAPI 3.1 contract, [`api/openapi.yaml`](api/openapi.yaml), from which the server is generated: a running Alvenia serves it at `/api/v1beta/openapi.json` and renders it at `/api/v1beta/docs`, and each release carries it. Errors are problem details ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)), served as `application/problem+json`. Go programs can use the client generated from the same contract, `github.com/alvenia-am/alvenia/api/client`.
 
 Clients authenticate with HTTP Basic, the password or a token (`alv_...`) as password, or with `Authorization: Bearer <token>`. The web interface at `/` lists the repositories you may read, browses them, searches files by path and shows each repository's client setup; `/guide` explains how Alvenia works, `/tokens` lets each user issue and revoke their tokens, `/admin/<org>/` gives an organization's administrators its repositories and members, and `/platform/` gives the platform administrator the organizations, blob stores and accounts. Each section has a filterable list, a step-by-step creation and a page to change or delete one, applying the same rules as the API; a hosted, proxy and group trio per ecosystem is set up in one click.
 

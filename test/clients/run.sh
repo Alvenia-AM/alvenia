@@ -57,15 +57,15 @@ start() {
 	echo "$PASSWORD" | docker run --rm -i --network "$NET" -e ALVENIA_DATABASE_URL="$dburl" alvenia:clients create-admin admin >/dev/null 2>&1
 	docker run -d --name "$SERVER" --network "$NET" -p "127.0.0.1:$PORT:8081" -e ALVENIA_DATABASE_URL="$dburl" alvenia:clients >/dev/null
 	until on curlimages/curl:8.11.1 -sf "$URL/healthz" >/dev/null 2>&1; do sleep 1; done
-	api POST /api/v1/blob-stores '{"name":"default","type":"file","config":{"path":"/data/blobs/clients"}}'
-	api PUT "/api/v1/blob-stores/default/grants/$ORG"
+	api POST /api/v1beta/blob-stores '{"name":"default","type":"file","config":{"path":"/data/blobs/clients"}}'
+	api PUT "/api/v1beta/blob-stores/default/grants/$ORG"
 }
 
 # repositories creates <prefix>-hosted, a proxy of remote and <prefix>-all grouping both.
 repositories() {
-	api POST "/api/v1/organizations/$ORG/repositories" "{\"name\":\"$1-hosted\",\"format\":\"$2\",\"type\":\"hosted\",\"blob_store\":\"default\"}"
-	api POST "/api/v1/organizations/$ORG/repositories" "{\"name\":\"$1-proxy\",\"format\":\"$2\",\"type\":\"proxy\",\"blob_store\":\"default\",\"remote_url\":\"$3\"}"
-	api POST "/api/v1/organizations/$ORG/repositories" "{\"name\":\"$1-all\",\"format\":\"$2\",\"type\":\"group\",\"members\":[\"$1-hosted\",\"$1-proxy\"]}"
+	api POST "/api/v1beta/organizations/$ORG/repositories" "{\"name\":\"$1-hosted\",\"format\":\"$2\",\"type\":\"hosted\",\"blob_store\":\"default\"}"
+	api POST "/api/v1beta/organizations/$ORG/repositories" "{\"name\":\"$1-proxy\",\"format\":\"$2\",\"type\":\"proxy\",\"blob_store\":\"default\",\"remote_url\":\"$3\"}"
+	api POST "/api/v1beta/organizations/$ORG/repositories" "{\"name\":\"$1-all\",\"format\":\"$2\",\"type\":\"group\",\"members\":[\"$1-hosted\",\"$1-proxy\"]}"
 }
 
 scenario_raw() {
@@ -86,7 +86,7 @@ scenario_npm() {
 	cp -r "$HERE/npm/." "$WORK/npm"
 	mkdir -p "$WORK/npm-app"
 	echo '{"name":"app","version":"1.0.0","private":true}' >"$WORK/npm-app/package.json"
-	token=$(on curlimages/curl:8.11.1 -sf -u "admin:$PASSWORD" -X POST -H 'Content-Type: application/json' -d "{\"name\":\"npm-clients\",\"organization\":\"$ORG\"}" "$URL/api/v1/me/tokens" | sed 's/.*"token":"\([^"]*\)".*/\1/')
+	token=$(on curlimages/curl:8.11.1 -sf -u "admin:$PASSWORD" -X POST -H 'Content-Type: application/json' -d "{\"name\":\"npm-clients\",\"organization\":\"$ORG\"}" "$URL/api/v1beta/me/tokens" | sed 's/.*"token":"\([^"]*\)".*/\1/')
 	host=${URL#http:}
 	printf 'registry=%s/repository/%s/npm-hosted/\n%s/repository/%s/npm-hosted/:_authToken=%s\n' "$URL" "$ORG" "$host" "$ORG" "$token" >"$WORK/npm/.npmrc"
 	printf 'registry=%s/repository/%s/npm-all/\n%s/repository/%s/npm-all/:_authToken=%s\n' "$URL" "$ORG" "$host" "$ORG" "$token" >"$WORK/npm-app/.npmrc"

@@ -22,7 +22,8 @@ func TestEverySurfaceIsMounted(t *testing.T) {
 	for path, want := range map[string]int{
 		"/healthz":                      http.StatusNoContent,
 		"/repository/default/unknown/x": http.StatusNotFound,
-		"/api/v1/organizations":         http.StatusUnauthorized,
+		"/api/v1beta/organizations":     http.StatusUnauthorized,
+		"/api/v1/organizations":         http.StatusNotFound,
 		"/":                             http.StatusOK,
 		"/static/htmx.min.js":           http.StatusOK,
 		"/static/alvenia.css":           http.StatusOK,

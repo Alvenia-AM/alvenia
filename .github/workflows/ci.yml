@@ -94,18 +94,33 @@ jobs:
         run: go generate ./... && git status --porcelain && test -z "$(git status --porcelain)"
       - name: Lint the contract
         run: docker run --rm -v "$PWD:/spec:ro" -w /spec "$REDOCLY" lint --config .github/redocly.yaml api/openapi.yaml
-      # A breaking change of /api/v1 is refused: it needs an /api/v2.
+      # A breaking change within a stable version (/api/v1) is refused: it needs the next one. An alpha or beta, or a
+      # move to another version, has its breaking changes listed without failing.
       - name: No breaking change
         if: github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
           git fetch --depth=1 origin "$BASE_REF"
-          if git cat-file -e "FETCH_HEAD:api/openapi.yaml" 2>/dev/null; then
-            git show "FETCH_HEAD:api/openapi.yaml" > "$RUNNER_TEMP/base.yaml"
-            docker run --rm -v "$RUNNER_TEMP:/base:ro" -v "$PWD:/head:ro" "$OASDIFF" breaking /base/base.yaml /head/api/openapi.yaml --fail-on ERR
-          else
+          if ! git cat-file -e "FETCH_HEAD:api/openapi.yaml" 2>/dev/null; then
             echo "::notice::$BASE_REF has no api/openapi.yaml: no contract to compare with"
+            exit 0
+          fi
+          git show "FETCH_HEAD:api/openapi.yaml" > "$RUNNER_TEMP/base.yaml"
+          base=$(sed -n 's/^  - url: *//p' "$RUNNER_TEMP/base.yaml" | head -1)
+          head=$(sed -n 's/^  - url: *//p' api/openapi.yaml | head -1)
+          diff() {
+            docker run --rm -v "$RUNNER_TEMP:/base:ro" -v "$PWD:/head:ro" "$OASDIFF" breaking /base/base.yaml /head/api/openapi.yaml "$@"
+          }
+          case "$head" in
+            *alpha* | *beta*) stable=false ;;
+            *) stable=true ;;
+          esac
+          if [ "$stable" = true ] && [ "$base" = "$head" ]; then
+            diff --fail-on ERR
+          else
+            echo "::notice::$base to $head: an alpha, a beta or another version, its breaking changes are listed, not refused"
+            diff
           fi
 
   vulnerabilities:
