@@ -261,8 +261,11 @@ func guideFormats(
 		if !ok {
 			names = admin.StarterNames{Hosted: "files", Group: "files-all"}
 		}
-		group := clientSetup(base, meta.Repository{Organization: meta.DefaultOrganization, Name: names.Group, Format: f.format, Type: meta.Group})
-		hosted := clientSetup(base, meta.Repository{Organization: meta.DefaultOrganization, Name: names.Hosted, Format: f.format, Type: meta.Hosted})
+		example := meta.Repository{Organization: meta.DefaultOrganization, Format: f.format}
+		example.Name, example.Type = names.Group, meta.Group
+		group := clientSetup(base, example)
+		example.Name, example.Type = names.Hosted, meta.Hosted
+		hosted := clientSetup(base, example)
 		out = append(out, guideFormat{
 			Format:  f.format,
 			Label:   f.label,

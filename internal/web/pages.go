@@ -34,11 +34,7 @@ func (u *UI) readableRepositories(
 func (u *UI) repository(
 	r *http.Request,
 ) (meta.Repository, error) {
-	o, err := u.db.OrganizationBySlug(r.Context(), r.PathValue("org"))
-	if err != nil {
-		return meta.Repository{}, err
-	}
-	return u.db.RepositoryByName(r.Context(), o.ID, r.PathValue("name"))
+	return u.db.RepositoryAt(r.Context(), r.PathValue("org"), r.PathValue("name"))
 }
 
 type homeData struct {

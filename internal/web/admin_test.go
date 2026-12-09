@@ -326,7 +326,7 @@ func TestUsersAreCreatedChangedAndDeletedFromTheirPages(t *testing.T) {
 		t.Errorf("the deleted user = %d, want 404", r.Status)
 	}
 	refused := post(t, env, "/platform/users/admin/delete", nil)
-	if refused.Status != http.StatusConflict || !strings.Contains(refused.Body, "last administrator") {
+	if refused.Status != http.StatusConflict || !strings.Contains(refused.Body, "last platform administrator") {
 		t.Errorf("the last administrator = %d, want 409 saying why", refused.Status)
 	}
 }
@@ -399,6 +399,64 @@ func TestThePlatformCreatesAnOrganizationAndNamesItsAdministrator(t *testing.T) 
 	env.User, env.Password = "dev", "dev-password"
 	if r := env.Do(t, http.MethodGet, "/admin/treasury/repositories", nil, nil); r.Status != http.StatusNotFound {
 		t.Errorf("dev once taken out of treasury = %d, want 404", r.Status)
+	}
+}
+
+func TestABlobStoreIsSharedFromItsPageAndAWithdrawalNamesWhatItLeaves(t *testing.T) {
+	env := newEnv(t)
+	redirected(t, post(t, env, "/platform/organizations", url.Values{"slug": {"treasury"}, "name": {"Treasury"}, "parent": {"default"}}), "/platform/organizations?done=created")
+	page := get(t, env, "/admin/default/blob-stores/default")
+	if !strings.Contains(page, `name="sharing" value="none" checked`) || !strings.Contains(page, `name="organizations" value="treasury"`) {
+		t.Error("the sharing card does not start unshared, offering the treasury")
+	}
+	redirected(t, post(t, env, "/admin/default/blob-stores/default/sharing", url.Values{"sharing": {"selected"}, "organizations": {"treasury"}}), "/admin/default/blob-stores/default?done=saved")
+	if page := get(t, env, "/admin/default/blob-stores/default"); !strings.Contains(page, `value="treasury" checked`) {
+		t.Error("the treasury is not shown as chosen")
+	}
+	redirected(t, post(t, env, "/admin/treasury/repositories", url.Values{"name": {"files"}, "format": {"raw"}, "type": {"hosted"}, "blob_store": {"default"}}), "/admin/treasury/repositories/files?done=created")
+
+	redirected(t, post(t, env, "/admin/default/blob-stores/default/sharing", url.Values{"sharing": {"none"}, "organizations": {"treasury"}}), "/admin/default/blob-stores/default?done=stranded")
+	if page := get(t, env, "/admin/default/blob-stores/default?done=stranded"); !strings.Contains(page, "without leave") || !strings.Contains(page, `<a href="/admin/treasury/repositories/files"><code>treasury/files</code></a>`) {
+		t.Error("the withdrawal does not warn about treasury/files")
+	}
+	if r := post(t, env, "/admin/default/blob-stores/default/sharing", url.Values{"sharing": {"selected"}}); r.Status != http.StatusBadRequest {
+		t.Errorf("a selection naming none = %d, want 400", r.Status)
+	}
+}
+
+func TestQuickStartLeadsToItsFormInTheAdministeredOrganization(t *testing.T) {
+	env := newEnv(t)
+	ctx := context.Background()
+	acme, err := env.DB.CreateOrganization(ctx, meta.Organization{Slug: "acme", Name: "Acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := env.Auth.CreateUser(ctx, "ann", "ann-password-long", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.DB.SetMembership(ctx, id, acme.ID, meta.OrgAdmin); err != nil {
+		t.Fatal(err)
+	}
+	// Nothing anonymous either, so that ann reads no repository.
+	if _, err := env.Pool.Exec(ctx, `UPDATE repositories SET anonymous_read = false`); err != nil {
+		t.Fatal(err)
+	}
+	env.User, env.Password = "ann", "ann-password-long"
+	if page := get(t, env, "/"); !strings.Contains(page, `href="/admin/acme/create/repository#quick-start"`) {
+		t.Error("Quick start does not lead to the form of acme, the organization ann administers")
+	}
+}
+
+func TestAnAccountInNoOrganizationIsToldWhyItCannotCreateAToken(t *testing.T) {
+	env := newEnv(t)
+	if _, err := env.Auth.CreateUser(context.Background(), "loner", "loner-password-long", false); err != nil {
+		t.Fatal(err)
+	}
+	env.User, env.Password = "loner", "loner-password-long"
+	page := get(t, env, "/tokens")
+	if !strings.Contains(page, "No organization yet") || strings.Contains(page, `action="/tokens"`) {
+		t.Error("an account in no organization is offered a form it cannot submit")
 	}
 }
 

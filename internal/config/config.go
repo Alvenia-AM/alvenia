@@ -45,7 +45,7 @@ func Load(
 	if v := getenv("ALVENIA_FILE_BLOB_STORES"); v != "" {
 		allowed, err := strconv.ParseBool(v)
 		if err != nil {
-			return Config{}, fmt.Errorf("ALVENIA_FILE_BLOB_STORES %q must be true or false", v)
+			return Config{}, fmt.Errorf("ALVENIA_FILE_BLOB_STORES %q must be a boolean (true or false): %w", v, err)
 		}
 		cfg.FileBlobStores = allowed
 	}

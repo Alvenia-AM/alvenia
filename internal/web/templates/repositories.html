@@ -73,7 +73,7 @@ SPDX-License-Identifier: EUPL-1.2
 										<td>{{template "type-badge" .Type}}</td>
 										<td>
 											<code>/repository/{{.Organization}}/{{.Name}}/</code>
-											<button type="button" class="btn btn-ghost-secondary btn-sm ms-1" data-copy="{{$base}}/repository/{{.Organization}}/{{.Name}}/" title="Copy the URL">{{template "icon" "copy"}}<span class="visually-hidden">Copy the URL of {{.Name}}</span></button>
+											<button type="button" class="btn btn-ghost-secondary btn-sm ms-1" data-copy="{{$base}}/repository/{{.Organization}}/{{.Name}}/" title="Copy the URL">{{template "icon" "copy"}}<span class="visually-hidden">Copy the URL of {{.Organization}}/{{.Name}}</span></button>
 										</td>
 									</tr>
 									{{end}}
@@ -86,7 +86,7 @@ SPDX-License-Identifier: EUPL-1.2
 							<p class="empty-title">No repository you can read</p>
 							{{if $.Administered}}
 							<p class="empty-subtitle text-secondary">Create a hosted repository, a proxy of the public registry and a group of both, in one click.</p>
-							<div class="empty-action"><a class="btn btn-primary" href="/admin/">{{template "icon" "rocket"}} Quick start</a></div>
+							<div class="empty-action"><a class="btn btn-primary" href="/admin/{{(index $.Administered 0).Slug}}/create/repository#quick-start">{{template "icon" "rocket"}} Quick start</a></div>
 							{{else if $.User.UserID}}
 							<p class="empty-subtitle text-secondary">Ask an administrator for access.</p>
 							{{else}}

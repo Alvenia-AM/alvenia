@@ -43,14 +43,14 @@ func createAdmin(
 	db := meta.New(pool)
 	org, err := db.OrganizationBySlug(ctx, meta.DefaultOrganization)
 	if err != nil {
-		return err
+		return fmt.Errorf("find the default organization: %w", err)
 	}
 	id, err := auth.New(pool).CreateUser(ctx, username, password, true)
 	if err != nil {
 		return err
 	}
 	if err := db.SetMembership(ctx, id, org.ID, meta.OrgAdmin); err != nil {
-		return err
+		return fmt.Errorf("user %d is created but not yet administrator of the default organization (add the membership): %w", id, err)
 	}
 	logger.Info("administrator created", "user_id", id, "username", username)
 	return nil

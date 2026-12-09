@@ -182,9 +182,19 @@ func TestDeletingAnOrganizationTellsNothingToWhoCannotSeeIt(t *testing.T) {
 	env.User, env.Password = "bob", "bob-password-long"
 	call(t, env, http.MethodDelete, "/api/v1beta/organizations/acme", "", http.StatusNotFound)
 	call(t, env, http.MethodDelete, "/api/v1beta/organizations/nope", "", http.StatusNotFound)
-	// Its own administrator sees it, and may not delete it.
+	// Its own administrator sees it, and may not delete it, a root as a sub-organization.
 	env.User, env.Password = "ann", "ann-password-long"
 	call(t, env, http.MethodDelete, "/api/v1beta/organizations/acme", "", http.StatusForbidden)
+	env.User, env.Password = "admin", coretest.AdminPassword
+	call(t, env, http.MethodPost, "/api/v1beta/organizations", `{"slug": "treasury", "name": "Treasury", "parent": "default"}`, http.StatusCreated)
+	call(t, env, http.MethodPut, "/api/v1beta/organizations/treasury/members/bob", `{"role": "admin"}`, http.StatusNoContent)
+	env.User, env.Password = "bob", "bob-password-long"
+	call(t, env, http.MethodDelete, "/api/v1beta/organizations/treasury", "", http.StatusForbidden)
+	env.User, env.Password = "ann", "ann-password-long"
+	call(t, env, http.MethodDelete, "/api/v1beta/organizations/treasury", "", http.StatusNotFound)
+	// An administrator of the parent deletes it.
+	env.User, env.Password = "admin", coretest.AdminPassword
+	call(t, env, http.MethodDelete, "/api/v1beta/organizations/treasury", "", http.StatusNoContent)
 }
 
 func TestATokenNeverCarriesThePlatformAdministratorsRight(t *testing.T) {
@@ -205,7 +215,22 @@ func TestASubOrganizationUsesTheBlobStoresAboveWithoutReadingThem(t *testing.T) 
 	call(t, env, http.MethodPost, "/api/v1beta/organizations", `{"slug": "treasury", "name": "Treasury", "parent": "default"}`, http.StatusCreated)
 	call(t, env, http.MethodPost, "/api/v1beta/users", `{"username": "ann", "password": "ann-password-long"}`, http.StatusCreated)
 	call(t, env, http.MethodPut, "/api/v1beta/organizations/treasury/members/ann", `{"role": "admin"}`, http.StatusNoContent)
+	sharing := "/api/v1beta/organizations/default/blob-stores/default/sharing"
+	if got := call(t, env, http.MethodGet, sharing, "", http.StatusOK); got != `{"organizations":[],"sharing":"none","still_used_by":[]}`+"\n" {
+		t.Errorf("a new blob store's sharing = %s, want none", got)
+	}
+	call(t, env, http.MethodPut, sharing, `{"sharing": "selected", "organizations": ["nope"]}`, http.StatusBadRequest)
 
+	// Not shared, default's blob store does not exist for the treasury.
+	env.User, env.Password = "ann", "ann-password-long"
+	if list := call(t, env, http.MethodGet, "/api/v1beta/organizations/treasury/blob-stores", "", http.StatusOK); list != "[]\n" {
+		t.Errorf("the treasury's blob stores before the share = %s, want none", list)
+	}
+	call(t, env, http.MethodPost, "/api/v1beta/organizations/treasury/repositories", `{"name": "files", "format": "raw", "type": "hosted", "blob_store": "default"}`, http.StatusBadRequest)
+	call(t, env, http.MethodPut, sharing, `{"sharing": "all"}`, http.StatusNotFound)
+
+	env.User, env.Password = "admin", coretest.AdminPassword
+	call(t, env, http.MethodPut, sharing, `{"sharing": "selected", "organizations": ["treasury"]}`, http.StatusOK)
 	env.User, env.Password = "ann", "ann-password-long"
 	list := call(t, env, http.MethodGet, "/api/v1beta/organizations/treasury/blob-stores", "", http.StatusOK)
 	if list != `[{"name":"default","organization":"default","type":"file"}]`+"\n" {
@@ -214,6 +239,12 @@ func TestASubOrganizationUsesTheBlobStoresAboveWithoutReadingThem(t *testing.T) 
 	call(t, env, http.MethodGet, "/api/v1beta/organizations/treasury/blob-stores/default", "", http.StatusNotFound)
 	call(t, env, http.MethodGet, "/api/v1beta/organizations/default/blob-stores/default", "", http.StatusNotFound)
 	call(t, env, http.MethodPost, "/api/v1beta/organizations/treasury/repositories", `{"name": "files", "format": "raw", "type": "hosted", "blob_store": "default"}`, http.StatusCreated)
+
+	// Withdrawn, the share is accepted, and the answer names the repository left in the store.
+	env.User, env.Password = "admin", coretest.AdminPassword
+	if got := call(t, env, http.MethodPut, sharing, `{"sharing": "none"}`, http.StatusOK); got != `{"organizations":[],"sharing":"none","still_used_by":["treasury/files"]}`+"\n" {
+		t.Errorf("withdrawing the share = %s, want treasury/files still using it", got)
+	}
 }
 
 func TestBlobStoresHideTheirSecrets(t *testing.T) {

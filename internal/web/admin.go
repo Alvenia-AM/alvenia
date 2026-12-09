@@ -113,6 +113,7 @@ func (a *Admin) Mount(
 	mux.Handle("POST /admin/{org}/blob-stores", a.orgAdmins(a.createBlobStore))
 	mux.Handle("GET /admin/{org}/blob-stores/{name}", a.orgAdmins(a.blobStore))
 	mux.Handle("POST /admin/{org}/blob-stores/{name}", a.orgAdmins(a.updateBlobStore))
+	mux.Handle("POST /admin/{org}/blob-stores/{name}/sharing", a.orgAdmins(a.shareBlobStore))
 	mux.Handle("POST /admin/{org}/blob-stores/{name}/delete", a.orgAdmins(a.deleteBlobStore))
 
 	mux.Handle("GET /platform/{$}", a.platformAdmins(a.platformHome))
@@ -138,6 +139,7 @@ var doneMessages = map[string]string{
 	"deleted":    "Deleted.",
 	"members":    "Members saved.",
 	"permission": "Permission saved.",
+	"stranded":   "Sharing saved. Some repositories still store here without leave: see below.",
 	"starter":    "Hosted, proxy and group repositories created.",
 }
 
@@ -151,7 +153,7 @@ func (a *Admin) home(
 	switch {
 	case len(p.Administered) > 0:
 		http.Redirect(w, r, orgBase(p.Administered[0].Slug)+orgMenu[0].URL, http.StatusSeeOther)
-	case p.User.PlatformAdmin && p.User.OrganizationID == 0:
+	case p.User.PlatformAdmin:
 		http.Redirect(w, r, platformBase+platformMenu[0].URL, http.StatusSeeOther)
 	default:
 		a.ui.fail(w, r, fmt.Errorf("%s administers no organization: %w", p.User.Username, core.ErrForbidden))
@@ -235,7 +237,7 @@ func (a *Admin) platformAdmins(
 	h http.HandlerFunc,
 ) http.Handler {
 	return a.signedIn(func(w http.ResponseWriter, r *http.Request) {
-		if p := a.ui.caller(r); !p.PlatformAdmin || p.OrganizationID != 0 {
+		if !a.ui.caller(r).PlatformAdmin {
 			a.ui.fail(w, r, core.ErrForbidden)
 			return
 		}
@@ -261,7 +263,9 @@ func (a *Admin) show(
 		return
 	}
 	p := a.ui.newPage(r, name, data)
-	p.Error, p.Done, p.Org = refused, doneMessages[r.URL.Query().Get("done")], org(r)
+	p.Error = refused
+	p.Done = doneMessages[r.URL.Query().Get("done")]
+	p.Org = org(r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	if err := a.pages[name].Execute(w, p); err != nil {

@@ -143,10 +143,12 @@ func (a *Account) render(
 		}
 		a.ui.logger.Error("list tokens after issuing one", "error", listErr)
 	}
-	if orgs, err := a.ui.auth.Organizations(r.Context(), p); err == nil {
-		data.Organizations = orgs
-	} else {
-		a.ui.logger.Error("list the organizations of the caller", "error", err)
+	if data.Organizations, listErr = a.ui.auth.Organizations(r.Context(), p); listErr != nil {
+		if data.Issued == "" {
+			a.ui.fail(w, r, listErr)
+			return
+		}
+		a.ui.logger.Error("list the organizations of the caller", "error", listErr)
 	}
 	pg := a.ui.newPage(r, "tokens", data)
 	if refused != nil {

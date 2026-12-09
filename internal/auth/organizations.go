@@ -22,14 +22,11 @@ func (s *Service) Administers(
 		return false, nil
 	}
 	var ok bool
-	err := s.pool.QueryRow(ctx, `WITH RECURSIVE up AS (
-			SELECT id, parent_id FROM organizations WHERE id = $2
-			UNION SELECT o.id, o.parent_id FROM organizations o JOIN up ON o.id = up.parent_id
-		)
-		SELECT EXISTS (SELECT 1 FROM memberships m JOIN up ON up.id = m.organization_id WHERE m.user_id = $1 AND m.role = 'admin')
-			AND ($3::bigint = 0 OR EXISTS (SELECT 1 FROM up WHERE id = $3))`, p.UserID, orgID, p.OrganizationID).Scan(&ok)
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM memberships m JOIN organizations_above($2) up ON up.id = m.organization_id
+			WHERE m.user_id = $1 AND m.role = 'admin')
+		AND ($3::bigint = 0 OR EXISTS (SELECT 1 FROM organizations_above($2) WHERE id = $3))`, p.UserID, orgID, p.OrganizationID).Scan(&ok)
 	if err != nil {
-		return false, fmt.Errorf("read whether %s administers organization %d: %w", p.Username, orgID, err)
+		return false, fmt.Errorf("read whether user %d administers organization %d: %w", p.UserID, orgID, err)
 	}
 	return ok, nil
 }
@@ -42,7 +39,7 @@ func (s *Service) ManagesMembers(
 	p Principal,
 	orgID int64,
 ) (bool, error) {
-	if p.PlatformAdmin && p.OrganizationID == 0 {
+	if p.PlatformAdmin {
 		return true, nil
 	}
 	return s.Administers(ctx, p, orgID)
@@ -63,27 +60,25 @@ func (s *Service) Organizations(
 	if p.UserID == 0 {
 		return nil, nil
 	}
-	rows, err := s.pool.Query(ctx, `WITH RECURSIVE seen AS (
+	rows, err := s.pool.Query(ctx, `WITH seen AS (
 			SELECT organization_id AS id, role FROM memberships WHERE user_id = $1
-			UNION SELECT o.id, 'admin' FROM organizations o JOIN seen ON o.parent_id = seen.id AND seen.role = 'admin'
-		), reach AS (
-			SELECT id FROM organizations WHERE id = $2
-			UNION SELECT o.id FROM organizations o JOIN reach r ON o.parent_id = r.id
+			UNION SELECT below.id, 'admin' FROM memberships m, organizations_below(m.organization_id) below
+				WHERE m.user_id = $1 AND m.role = 'admin'
 		)
 		SELECT `+meta.OrganizationColumns+`, CASE WHEN bool_or(seen.role = 'admin') THEN 'admin' ELSE 'member' END
 		FROM seen JOIN organizations o ON o.id = seen.id
-		WHERE $2::bigint = 0 OR o.id IN (SELECT id FROM reach)
+		WHERE $2::bigint = 0 OR o.id IN (SELECT id FROM organizations_below($2))
 		GROUP BY o.id ORDER BY o.slug`, p.UserID, p.OrganizationID)
 	if err != nil {
-		return nil, fmt.Errorf("list organizations of %s: %w", p.Username, err)
+		return nil, fmt.Errorf("list organizations of user %d: %w", p.UserID, err)
 	}
 	orgs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (OrganizationRole, error) {
 		var role meta.Role
-		o, err := meta.CollectOrganization(row, &role)
-		return OrganizationRole{Organization: o, Role: role}, err
+		o, scanErr := meta.CollectOrganization(row, &role)
+		return OrganizationRole{Organization: o, Role: role}, scanErr
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list organizations of %s: %w", p.Username, err)
+		return nil, fmt.Errorf("read organizations of user %d: %w", p.UserID, err)
 	}
 	return orgs, nil
 }

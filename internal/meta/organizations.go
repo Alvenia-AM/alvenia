@@ -217,20 +217,16 @@ func (db *DB) Administrators(
 	return admins, nil
 }
 
-// ancestors is the organization $1 and every organization above it, each with its distance from $1.
-const ancestors = `WITH RECURSIVE up AS (
-		SELECT id, parent_id, 0 AS depth FROM organizations WHERE id = $1
-		UNION SELECT o.id, o.parent_id, up.depth + 1 FROM organizations o JOIN up ON o.id = up.parent_id
-	)`
-
-// UsableBlobStores lists by name the blob stores the organization's repositories may use: its own and those of the
-// organizations above it. Of two with one name, the nearest serves and the other is not listed.
+// UsableBlobStores lists by name the blob stores the organization's repositories may use: its own and those an
+// organization above shares with it (blob_store_usable_by). Of two with one name, the nearest serves and the other
+// is not listed.
 func (db *DB) UsableBlobStores(
 	ctx context.Context,
 	orgID int64,
 ) ([]BlobStore, error) {
-	rows, err := db.pool.Query(ctx, ancestors+` SELECT DISTINCT ON (b.name) `+blobStoreColumns+`
-		FROM blob_stores b JOIN up ON up.id = b.organization_id ORDER BY b.name, up.depth`, orgID)
+	rows, err := db.pool.Query(ctx, `SELECT DISTINCT ON (b.name) `+blobStoreColumns+`
+		FROM blob_stores b JOIN organizations_above($1) owner ON owner.id = b.organization_id
+		WHERE blob_store_usable_by(b.id, $1) ORDER BY b.name, owner.depth`, orgID)
 	if err != nil {
 		return nil, fmt.Errorf("list blob stores of organization %d: %w", orgID, err)
 	}
@@ -241,16 +237,73 @@ func (db *DB) UsableBlobStores(
 	return stores, nil
 }
 
-// IsAncestor reports whether the organization ancestorID is orgID itself or one above it.
-func (db *DB) IsAncestor(
+// SetBlobStoreSharing records which organizations below its owner the blob store serves; the selected ones are
+// kept for SharingSelected only.
+func (db *DB) SetBlobStoreSharing(
 	ctx context.Context,
-	ancestorID int64,
-	orgID int64,
-) (bool, error) {
-	var found bool
-	err := db.pool.QueryRow(ctx, ancestors+` SELECT EXISTS (SELECT 1 FROM up WHERE id = $2)`, orgID, ancestorID).Scan(&found)
+	storeID int64,
+	sharing Sharing,
+	orgIDs []int64,
+) error {
+	return pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE blob_stores SET sharing = $2 WHERE id = $1`, storeID, sharing)
+		if err != nil {
+			return fmt.Errorf("share blob store %d: %w", storeID, err)
+		}
+		if tag.RowsAffected() == 0 {
+			return fmt.Errorf("blob store %d: %w", storeID, ErrNotFound)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM blob_store_shares WHERE blob_store_id = $1`, storeID); err != nil {
+			return fmt.Errorf("share blob store %d: %w", storeID, err)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO blob_store_shares (blob_store_id, organization_id) SELECT $1, unnest($2::bigint[])`,
+			storeID, orgIDs); err != nil {
+			return fmt.Errorf("share blob store %d: %w", storeID, Conflict(err))
+		}
+		return nil
+	})
+}
+
+// BlobStoreShares names by slug the organizations the blob store is shared with when it is SharingSelected.
+func (db *DB) BlobStoreShares(
+	ctx context.Context,
+	storeID int64,
+) ([]string, error) {
+	return db.names(ctx, `SELECT o.slug FROM blob_store_shares s JOIN organizations o ON o.id = s.organization_id
+		WHERE s.blob_store_id = $1 ORDER BY o.slug`, storeID)
+}
+
+// StrandedRepositories lists the repositories that store in the blob store though their organization may no
+// longer use it, its sharing having been withdrawn.
+func (db *DB) StrandedRepositories(
+	ctx context.Context,
+	storeID int64,
+) ([]Repository, error) {
+	rows, err := db.pool.Query(ctx, `SELECT `+repositoryColumns+` FROM repositories r
+		WHERE r.blob_store_id = $1 AND NOT blob_store_usable_by($1, r.organization_id) ORDER BY `+repositorySlug+`, r.name`, storeID)
 	if err != nil {
-		return false, fmt.Errorf("read ancestors of organization %d: %w", orgID, err)
+		return nil, fmt.Errorf("list the repositories left in blob store %d: %w", storeID, err)
 	}
-	return found, nil
+	repos, err := pgx.CollectRows(rows, collectRepository)
+	if err != nil {
+		return nil, fmt.Errorf("list the repositories left in blob store %d: %w", storeID, err)
+	}
+	return repos, nil
+}
+
+// OrganizationsBelow lists by slug every organization below orgID, not orgID itself.
+func (db *DB) OrganizationsBelow(
+	ctx context.Context,
+	orgID int64,
+) ([]Organization, error) {
+	rows, err := db.pool.Query(ctx, `SELECT `+OrganizationColumns+` FROM organizations o
+		JOIN organizations_below($1) below ON below.id = o.id WHERE below.depth > 0 ORDER BY o.slug`, orgID)
+	if err != nil {
+		return nil, fmt.Errorf("list organizations below %d: %w", orgID, err)
+	}
+	orgs, err := pgx.CollectRows(rows, collectOrganization)
+	if err != nil {
+		return nil, fmt.Errorf("list organizations below %d: %w", orgID, err)
+	}
+	return orgs, nil
 }

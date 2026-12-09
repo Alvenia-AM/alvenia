@@ -1,7 +1,7 @@
 {{/*
 SPDX-License-Identifier: EUPL-1.2
 */ -}}
-{{define "title"}}Create user - Administration - Alvenia{{end}}
+{{define "title"}}Create user - Platform - Alvenia{{end}}
 {{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="Breadcrumb"><li class="breadcrumb-item">Platform</li><li class="breadcrumb-item"><a href="/platform/users">Users</a></li></ol>{{end}}
 {{define "admin-title"}}Create user{{end}}
 {{define "admin-actions"}}<a class="btn btn-ghost-secondary" href="/platform/users">Cancel</a>{{end}}
@@ -11,7 +11,7 @@ SPDX-License-Identifier: EUPL-1.2
 		<div class="row g-3">
 			<div class="col-md-6"><label class="form-label required">Username <input class="form-control" name="username" value="{{.Data.Get "username"}}" required autocomplete="off"></label></div>
 			<div class="col-md-6"><label class="form-label required">Password <input class="form-control" name="password" type="password" required minlength="{{minPassword}}" autocomplete="new-password"></label><div class="form-hint">{{minPassword}} characters or more.</div></div>
-			<div class="col-12"><label class="form-check"><input class="form-check-input" name="admin" type="checkbox"{{if .Data.Get "admin"}} checked{{end}}> <span class="form-check-label">Platform administrator: manages organizations, blob stores and accounts; sees an organization's repositories only as its member</span></label></div>
+			<div class="col-12"><label class="form-check"><input class="form-check-input" name="admin" type="checkbox"{{if .Data.Get "admin"}} checked{{end}}> <span class="form-check-label">Platform administrator</span></label><div class="form-hint">Manages organizations and accounts; sees an organization's repositories and blob stores only as its member.</div></div>
 		</div>
 	</div>
 	<div class="card-footer text-end">

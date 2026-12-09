@@ -39,7 +39,21 @@ type BlobStore struct {
 	Name         string
 	Type         string
 	Config       json.RawMessage
+	// Sharing says which organizations below the owner may use it.
+	Sharing Sharing
 }
+
+// Sharing is which organizations below its owner a blob store serves.
+type Sharing string
+
+const (
+	// SharingNone serves the owner's repositories only.
+	SharingNone Sharing = "none"
+	// SharingAll serves every organization below the owner.
+	SharingAll Sharing = "all"
+	// SharingSelected serves the organizations the owner chose, and those below them.
+	SharingSelected Sharing = "selected"
+)
 
 // Organization isolates repositories and their members from those of other organizations; organizations form a tree.
 type Organization struct {

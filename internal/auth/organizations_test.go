@@ -5,6 +5,7 @@ package auth_test
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -147,13 +148,24 @@ func TestAdministersFollowsTheTreeAndTheTokenReach(t *testing.T) {
 func TestThePlatformNamesMembersEverywhereButNotThroughAToken(t *testing.T) {
 	w := newOrgWorld(t)
 	ctx := context.Background()
+	// The platform administrator's token, as Authenticate reads it.
+	token, err := w.env.Auth.CreateToken(ctx, 1, w.acme.ID, "platform-ci", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header.Set("Authorization", "Bearer "+token)
+	byToken, err := w.env.Auth.Authenticate(r)
+	if err != nil || byToken.PlatformAdmin {
+		t.Fatalf("the platform administrator's token = %+v, %v; want it without the platform right", byToken, err)
+	}
 	for _, c := range []struct {
 		name string
 		p    auth.Principal
 		want bool
 	}{
 		{"the platform administrator", auth.Principal{UserID: 1, PlatformAdmin: true}, true},
-		{"a token of the platform administrator", auth.Principal{UserID: 1, PlatformAdmin: true, OrganizationID: w.acme.ID}, false},
+		{"a token of the platform administrator", byToken, false},
 		{"the ministry's administrator", auth.Principal{UserID: w.bossID}, false},
 		{"anonymous", auth.Principal{}, false},
 	} {

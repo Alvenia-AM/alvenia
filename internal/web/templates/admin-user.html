@@ -1,7 +1,7 @@
 {{/*
 SPDX-License-Identifier: EUPL-1.2
 */ -}}
-{{define "title"}}{{.Data.Username}} - Users - Administration - Alvenia{{end}}
+{{define "title"}}{{.Data.Username}} - Users - Platform - Alvenia{{end}}
 {{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="Breadcrumb"><li class="breadcrumb-item">Platform</li><li class="breadcrumb-item"><a href="/platform/users">Users</a></li></ol>{{end}}
 {{define "admin-title"}}{{.Data.Username}}{{if .Data.PlatformAdmin}} <span class="badge bg-red-lt">platform administrator</span>{{end}}{{end}}
 {{define "admin-body"}}
@@ -11,7 +11,7 @@ SPDX-License-Identifier: EUPL-1.2
 		<form class="card" method="post" action="/platform/users/{{.Username}}">
 			<div class="card-header"><h3 class="card-title">Settings</h3></div>
 			<div class="card-body">
-				<div class="mb-3"><label class="form-check"><input class="form-check-input" name="admin" type="checkbox"{{if .PlatformAdmin}} checked{{end}}> <span class="form-check-label">Platform administrator: manages organizations, blob stores and accounts; sees an organization's repositories only as its member</span></label></div>
+				<div class="mb-3"><label class="form-check"><input class="form-check-input" name="admin" type="checkbox"{{if .PlatformAdmin}} checked{{end}}> <span class="form-check-label">Platform administrator</span></label><div class="form-hint">Manages organizations and accounts; sees an organization's repositories and blob stores only as its member.</div></div>
 				<label class="form-label">New password <input class="form-control" name="password" type="password" minlength="{{minPassword}}" autocomplete="new-password" placeholder="Unchanged"></label>
 				<div class="form-hint">Left empty, the password is kept. A new one signs the user out of the web interface; their tokens keep working.</div>
 			</div>
@@ -24,7 +24,7 @@ SPDX-License-Identifier: EUPL-1.2
 		<div class="card border-danger">
 			<div class="card-header"><h3 class="card-title text-danger">Delete the user</h3></div>
 			<div class="card-body">
-				<p class="text-secondary">Their tokens and permissions go with them. The last administrator cannot be deleted.</p>
+				<p class="text-secondary">Their tokens and permissions go with them. The last platform administrator cannot be deleted.</p>
 				<form method="post" action="/platform/users/{{.Username}}/delete" data-confirm="Delete the user {{.Username}}, with their tokens and permissions? This cannot be undone.">
 					<button type="submit" class="btn btn-danger">{{template "icon" "trash"}} Delete {{.Username}}</button>
 				</form>

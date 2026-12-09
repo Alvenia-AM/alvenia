@@ -7,9 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
+
+// MaxOrganizationName is the longest name, in characters, an organization may have.
+const MaxOrganizationName = 200
 
 // Organization returns the organization called slug.
 func (a *Admin) Organization(
@@ -31,8 +35,8 @@ func (a *Admin) CreateOrganization(
 		return meta.Organization{}, Invalid("slug %q must match %s", slug, NamePattern)
 	}
 	name = strings.TrimSpace(name)
-	if name == "" {
-		return meta.Organization{}, Invalid("name is required")
+	if name == "" || utf8.RuneCountInString(name) > MaxOrganizationName {
+		return meta.Organization{}, Invalid("name is required, at most %d characters", MaxOrganizationName)
 	}
 	o := meta.Organization{Slug: slug, Name: name}
 	if parent != "" {
@@ -46,7 +50,7 @@ func (a *Admin) CreateOrganization(
 }
 
 // DeleteOrganization removes the organization called slug with its memberships and tokens; it is refused
-// while it has sub-organizations or repositories.
+// while it has sub-organizations, repositories or blob stores.
 func (a *Admin) DeleteOrganization(
 	ctx context.Context,
 	slug string,

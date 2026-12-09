@@ -28,7 +28,7 @@ func (a *API) organizationFor(
 		return meta.Organization{}, err
 	}
 	if !ok {
-		return meta.Organization{}, fmt.Errorf("organization %s: %w", slug, meta.ErrNotFound)
+		return meta.Organization{}, notFound(slug)
 	}
 	return o, nil
 }
@@ -59,8 +59,7 @@ func (a *API) mayManage(
 ) error {
 	p := principal(ctx)
 	if parentID == 0 {
-		// A token never carries the platform administrator's right.
-		if !p.PlatformAdmin || p.OrganizationID != 0 {
+		if !p.PlatformAdmin {
 			return fmt.Errorf("only the platform administrator creates or deletes a root organization: %w", core.ErrForbidden)
 		}
 		return nil
@@ -70,7 +69,7 @@ func (a *API) mayManage(
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("organization %s: %w", parent, meta.ErrNotFound)
+		return notFound(parent)
 	}
 	return nil
 }
@@ -91,7 +90,7 @@ func (a *API) ListOrganizations(
 	_ ListOrganizationsRequestObject,
 ) (ListOrganizationsResponseObject, error) {
 	var orgs []meta.Organization
-	if p := principal(ctx); p.PlatformAdmin && p.OrganizationID == 0 {
+	if p := principal(ctx); p.PlatformAdmin {
 		var err error
 		if orgs, err = a.db.Organizations(ctx); err != nil {
 			return nil, err
@@ -155,21 +154,41 @@ func (a *API) DeleteOrganization(
 	if err != nil {
 		return nil, err
 	}
-	// A root is deleted by the platform administrator, a sub-organization by an administrator above it: an
-	// administrator of the organization alone is refused, and anyone else told it does not exist.
+	// A root is deleted by the platform administrator, a sub-organization by an administrator above it.
 	if err := a.mayManage(ctx, o.ParentID, req.Org); err != nil {
-		if !errors.Is(err, core.ErrForbidden) {
-			return nil, err
-		}
-		if _, err := a.administered(ctx, req.Org); err != nil {
-			return nil, err
-		}
-		return nil, err
+		return nil, a.refuseDeletion(ctx, o, err)
 	}
 	if err := a.admin.DeleteOrganization(ctx, req.Org); err != nil {
 		return nil, err
 	}
 	return DeleteOrganization204Response{}, nil
+}
+
+// refuseDeletion answers whoever may not delete o: refused when they administer o itself, and otherwise told
+// it does not exist.
+func (a *API) refuseDeletion(
+	ctx context.Context,
+	o meta.Organization,
+	refusal error,
+) error {
+	if !errors.Is(refusal, core.ErrForbidden) && !errors.Is(refusal, meta.ErrNotFound) {
+		return refusal
+	}
+	ok, err := a.auth.Administers(ctx, principal(ctx), o.ID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return notFound(o.Slug)
+	}
+	return fmt.Errorf("organization %s is deleted from above it: %w", o.Slug, core.ErrForbidden)
+}
+
+// notFound is the answer about an organization the caller does not see, whether or not it exists.
+func notFound(
+	slug string,
+) error {
+	return fmt.Errorf("organization %s: %w", slug, meta.ErrNotFound)
 }
 
 func (a *API) ListMembers(

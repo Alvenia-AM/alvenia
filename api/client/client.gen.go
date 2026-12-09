@@ -17,6 +17,48 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for BlobStoreSharingSharing.
+const (
+	BlobStoreSharingSharingAll      BlobStoreSharingSharing = "all"
+	BlobStoreSharingSharingNone     BlobStoreSharingSharing = "none"
+	BlobStoreSharingSharingSelected BlobStoreSharingSharing = "selected"
+)
+
+// Valid indicates whether the value is a known member of the BlobStoreSharingSharing enum.
+func (e BlobStoreSharingSharing) Valid() bool {
+	switch e {
+	case BlobStoreSharingSharingAll:
+		return true
+	case BlobStoreSharingSharingNone:
+		return true
+	case BlobStoreSharingSharingSelected:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BlobStoreSharingStateSharing.
+const (
+	BlobStoreSharingStateSharingAll      BlobStoreSharingStateSharing = "all"
+	BlobStoreSharingStateSharingNone     BlobStoreSharingStateSharing = "none"
+	BlobStoreSharingStateSharingSelected BlobStoreSharingStateSharing = "selected"
+)
+
+// Valid indicates whether the value is a known member of the BlobStoreSharingStateSharing enum.
+func (e BlobStoreSharingStateSharing) Valid() bool {
+	switch e {
+	case BlobStoreSharingStateSharingAll:
+		return true
+	case BlobStoreSharingStateSharingNone:
+		return true
+	case BlobStoreSharingStateSharingSelected:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BlobStoreSummaryType.
 const (
 	BlobStoreSummaryTypeFile BlobStoreSummaryType = "file"
@@ -264,6 +306,30 @@ type BlobStore struct {
 
 // BlobStoreOwner The slug of the organization that owns the blob store, the one a repository may use it from or below.
 type BlobStoreOwner = string
+
+// BlobStoreSharing Which organizations below its owner a blob store serves.
+type BlobStoreSharing struct {
+	// Organizations For a selected sharing, the slugs of the organizations below the owner it serves; empty otherwise.
+	Organizations *[]Name `json:"organizations,omitempty"`
+
+	// Sharing none serves the owner alone, all every organization below it, selected the organizations listed and those below them.
+	Sharing BlobStoreSharingSharing `json:"sharing"`
+}
+
+// BlobStoreSharingSharing none serves the owner alone, all every organization below it, selected the organizations listed and those below them.
+type BlobStoreSharingSharing string
+
+// BlobStoreSharingState defines model for BlobStoreSharingState.
+type BlobStoreSharingState struct {
+	Organizations []Name                       `json:"organizations"`
+	Sharing       BlobStoreSharingStateSharing `json:"sharing"`
+
+	// StillUsedBy The repositories, as organization/repository, that store in the blob store though their organization may no longer use it.
+	StillUsedBy []string `json:"still_used_by"`
+}
+
+// BlobStoreSharingStateSharing defines model for BlobStoreSharingState.Sharing.
+type BlobStoreSharingStateSharing string
 
 // BlobStoreSummary A blob store an organization's repositories may use; what it holds is told for the organization's own only.
 type BlobStoreSummary struct {
@@ -723,6 +789,9 @@ type CreateBlobStoreJSONRequestBody = BlobStore
 
 // UpdateBlobStoreJSONRequestBody defines body for UpdateBlobStore for application/json ContentType.
 type UpdateBlobStoreJSONRequestBody = S3BlobStoreSettings
+
+// SetBlobStoreSharingJSONRequestBody defines body for SetBlobStoreSharing for application/json ContentType.
+type SetBlobStoreSharingJSONRequestBody = BlobStoreSharing
 
 // SetMemberJSONRequestBody defines body for SetMember for application/json ContentType.
 type SetMemberJSONRequestBody = MemberRole
@@ -1319,6 +1388,29 @@ type ClientInterface interface {
 	// Corresponds with PUT /organizations/{org}/blob-stores/{name} (the `UpdateBlobStore` operationId).
 	UpdateBlobStore(ctx context.Context, org OrganizationSlug, name BlobStoreName, body UpdateBlobStoreJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetBlobStoreSharing Read which organizations below its owner a blob store serves.
+	//
+	// Corresponds with GET /organizations/{org}/blob-stores/{name}/sharing (the `GetBlobStoreSharing` operationId).
+	GetBlobStoreSharing(ctx context.Context, org OrganizationSlug, name BlobStoreName, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetBlobStoreSharingWithBody Set which organizations below its owner a blob store serves.
+	//
+	// A withdrawn share is accepted; the repositories that still store in the blob store without leave keep working and are named in still_used_by. Organizations are named for a selected sharing only, at least one, each below the owner; anything else is refused with 400.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /organizations/{org}/blob-stores/{name}/sharing (the `SetBlobStoreSharing` operationId).
+	SetBlobStoreSharingWithBody(ctx context.Context, org OrganizationSlug, name BlobStoreName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetBlobStoreSharing Set which organizations below its owner a blob store serves.
+	//
+	// A withdrawn share is accepted; the repositories that still store in the blob store without leave keep working and are named in still_used_by. Organizations are named for a selected sharing only, at least one, each below the owner; anything else is refused with 400.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /organizations/{org}/blob-stores/{name}/sharing (the `SetBlobStoreSharing` operationId).
+	SetBlobStoreSharing(ctx context.Context, org OrganizationSlug, name BlobStoreName, body SetBlobStoreSharingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListMembers List the members of an organization.
 	//
 	// Corresponds with GET /organizations/{org}/members (the `ListMembers` operationId).
@@ -1326,10 +1418,14 @@ type ClientInterface interface {
 
 	// RemoveMember Take a member out of the organization, with their permissions on its repositories and the tokens they issued for it.
 	//
+	// Allowed to the same callers as setMember; anyone else is told the organization does not exist.
+	//
 	// Corresponds with DELETE /organizations/{org}/members/{username} (the `RemoveMember` operationId).
 	RemoveMember(ctx context.Context, org OrganizationSlug, username Username, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SetMemberWithBody Make a user a member of the organization, or change their role.
+	//
+	// Allowed to an administrator of the organization or of one above it, and to the platform administrator by password or web session, never through a token. Anyone else is told the organization does not exist.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -1337,6 +1433,8 @@ type ClientInterface interface {
 	SetMemberWithBody(ctx context.Context, org OrganizationSlug, username Username, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SetMember Make a user a member of the organization, or change their role.
+	//
+	// Allowed to an administrator of the organization or of one above it, and to the platform administrator by password or web session, never through a token. Anyone else is told the organization does not exist.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1460,7 +1558,7 @@ type ClientInterface interface {
 
 	// DeleteUser Delete a user, with their tokens and permissions.
 	//
-	// The last administrator cannot be deleted.
+	// The last platform administrator cannot be deleted.
 	//
 	// Corresponds with DELETE /users/{username} (the `DeleteUser` operationId).
 	DeleteUser(ctx context.Context, username Username, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1472,7 +1570,7 @@ type ClientInterface interface {
 
 	// UpdateUserWithBody Change whether a user is an administrator, and optionally their password.
 	//
-	// A new password ends the user's web sessions. The last administrator cannot lose the role.
+	// A new password ends the user's web sessions. The last platform administrator cannot lose the role.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -1481,7 +1579,7 @@ type ClientInterface interface {
 
 	// UpdateUser Change whether a user is an administrator, and optionally their password.
 	//
-	// A new password ends the user's web sessions. The last administrator cannot lose the role.
+	// A new password ends the user's web sessions. The last platform administrator cannot lose the role.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1784,6 +1882,59 @@ func (c *Client) UpdateBlobStore(ctx context.Context, org OrganizationSlug, name
 	return c.Client.Do(req)
 }
 
+// GetBlobStoreSharing Read which organizations below its owner a blob store serves.
+//
+// Corresponds with GET /organizations/{org}/blob-stores/{name}/sharing (the `GetBlobStoreSharing` operationId).
+func (c *Client) GetBlobStoreSharing(ctx context.Context, org OrganizationSlug, name BlobStoreName, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetBlobStoreSharingRequest(c.Server, org, name)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetBlobStoreSharingWithBody Set which organizations below its owner a blob store serves.
+//
+// A withdrawn share is accepted; the repositories that still store in the blob store without leave keep working and are named in still_used_by. Organizations are named for a selected sharing only, at least one, each below the owner; anything else is refused with 400.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /organizations/{org}/blob-stores/{name}/sharing (the `SetBlobStoreSharing` operationId).
+func (c *Client) SetBlobStoreSharingWithBody(ctx context.Context, org OrganizationSlug, name BlobStoreName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetBlobStoreSharingRequestWithBody(c.Server, org, name, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetBlobStoreSharing Set which organizations below its owner a blob store serves.
+//
+// A withdrawn share is accepted; the repositories that still store in the blob store without leave keep working and are named in still_used_by. Organizations are named for a selected sharing only, at least one, each below the owner; anything else is refused with 400.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /organizations/{org}/blob-stores/{name}/sharing (the `SetBlobStoreSharing` operationId).
+func (c *Client) SetBlobStoreSharing(ctx context.Context, org OrganizationSlug, name BlobStoreName, body SetBlobStoreSharingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetBlobStoreSharingRequest(c.Server, org, name, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListMembers List the members of an organization.
 //
 // Corresponds with GET /organizations/{org}/members (the `ListMembers` operationId).
@@ -1801,6 +1952,8 @@ func (c *Client) ListMembers(ctx context.Context, org OrganizationSlug, reqEdito
 
 // RemoveMember Take a member out of the organization, with their permissions on its repositories and the tokens they issued for it.
 //
+// Allowed to the same callers as setMember; anyone else is told the organization does not exist.
+//
 // Corresponds with DELETE /organizations/{org}/members/{username} (the `RemoveMember` operationId).
 func (c *Client) RemoveMember(ctx context.Context, org OrganizationSlug, username Username, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRemoveMemberRequest(c.Server, org, username)
@@ -1815,6 +1968,8 @@ func (c *Client) RemoveMember(ctx context.Context, org OrganizationSlug, usernam
 }
 
 // SetMemberWithBody Make a user a member of the organization, or change their role.
+//
+// Allowed to an administrator of the organization or of one above it, and to the platform administrator by password or web session, never through a token. Anyone else is told the organization does not exist.
 //
 // Takes any type of body and a specified content type.
 //
@@ -1832,6 +1987,8 @@ func (c *Client) SetMemberWithBody(ctx context.Context, org OrganizationSlug, us
 }
 
 // SetMember Make a user a member of the organization, or change their role.
+//
+// Allowed to an administrator of the organization or of one above it, and to the platform administrator by password or web session, never through a token. Anyone else is told the organization does not exist.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2135,7 +2292,7 @@ func (c *Client) CreateUser(ctx context.Context, body CreateUserJSONRequestBody,
 
 // DeleteUser Delete a user, with their tokens and permissions.
 //
-// The last administrator cannot be deleted.
+// The last platform administrator cannot be deleted.
 //
 // Corresponds with DELETE /users/{username} (the `DeleteUser` operationId).
 func (c *Client) DeleteUser(ctx context.Context, username Username, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -2167,7 +2324,7 @@ func (c *Client) GetUser(ctx context.Context, username Username, reqEditors ...R
 
 // UpdateUserWithBody Change whether a user is an administrator, and optionally their password.
 //
-// A new password ends the user's web sessions. The last administrator cannot lose the role.
+// A new password ends the user's web sessions. The last platform administrator cannot lose the role.
 //
 // Takes any type of body and a specified content type.
 //
@@ -2186,7 +2343,7 @@ func (c *Client) UpdateUserWithBody(ctx context.Context, username Username, cont
 
 // UpdateUser Change whether a user is an administrator, and optionally their password.
 //
-// A new password ends the user's web sessions. The last administrator cannot lose the role.
+// A new password ends the user's web sessions. The last platform administrator cannot lose the role.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2664,6 +2821,101 @@ func NewUpdateBlobStoreRequestWithBody(server string, org OrganizationSlug, name
 	}
 
 	operationPath := "/organizations/" + pathParam0 + "/blob-stores/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetBlobStoreSharingRequest constructs an http.Request for the GetBlobStoreSharing method
+func NewGetBlobStoreSharingRequest(server string, org OrganizationSlug, name BlobStoreName) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/organizations/" + pathParam0 + "/blob-stores/" + pathParam1 + "/sharing"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetBlobStoreSharingRequest calls the generic SetBlobStoreSharing builder with application/json body
+func NewSetBlobStoreSharingRequest(server string, org OrganizationSlug, name BlobStoreName, body SetBlobStoreSharingJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetBlobStoreSharingRequestWithBody(server, org, name, "application/json", bodyReader)
+}
+
+// NewSetBlobStoreSharingRequestWithBody constructs an http.Request for the SetBlobStoreSharing method, with any body, and a specified content type
+func NewSetBlobStoreSharingRequestWithBody(server string, org OrganizationSlug, name BlobStoreName, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/organizations/" + pathParam0 + "/blob-stores/" + pathParam1 + "/sharing"
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -3650,6 +3902,31 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /organizations/{org}/blob-stores/{name} (the `UpdateBlobStore` operationId).
 	UpdateBlobStoreWithResponse(ctx context.Context, org OrganizationSlug, name BlobStoreName, body UpdateBlobStoreJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateBlobStoreResponse, error)
 
+	// GetBlobStoreSharingWithResponse Read which organizations below its owner a blob store serves.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /organizations/{org}/blob-stores/{name}/sharing (the `GetBlobStoreSharing` operationId).
+	GetBlobStoreSharingWithResponse(ctx context.Context, org OrganizationSlug, name BlobStoreName, reqEditors ...RequestEditorFn) (*GetBlobStoreSharingResponse, error)
+
+	// SetBlobStoreSharingWithBodyWithResponse Set which organizations below its owner a blob store serves.
+	//
+	// A withdrawn share is accepted; the repositories that still store in the blob store without leave keep working and are named in still_used_by. Organizations are named for a selected sharing only, at least one, each below the owner; anything else is refused with 400.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /organizations/{org}/blob-stores/{name}/sharing (the `SetBlobStoreSharing` operationId).
+	SetBlobStoreSharingWithBodyWithResponse(ctx context.Context, org OrganizationSlug, name BlobStoreName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetBlobStoreSharingResponse, error)
+
+	// SetBlobStoreSharingWithResponse Set which organizations below its owner a blob store serves.
+	//
+	// A withdrawn share is accepted; the repositories that still store in the blob store without leave keep working and are named in still_used_by. Organizations are named for a selected sharing only, at least one, each below the owner; anything else is refused with 400.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /organizations/{org}/blob-stores/{name}/sharing (the `SetBlobStoreSharing` operationId).
+	SetBlobStoreSharingWithResponse(ctx context.Context, org OrganizationSlug, name BlobStoreName, body SetBlobStoreSharingJSONRequestBody, reqEditors ...RequestEditorFn) (*SetBlobStoreSharingResponse, error)
+
 	// ListMembersWithResponse List the members of an organization.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -3659,6 +3936,8 @@ type ClientWithResponsesInterface interface {
 
 	// RemoveMemberWithResponse Take a member out of the organization, with their permissions on its repositories and the tokens they issued for it.
 	//
+	// Allowed to the same callers as setMember; anyone else is told the organization does not exist.
+	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with DELETE /organizations/{org}/members/{username} (the `RemoveMember` operationId).
@@ -3666,12 +3945,16 @@ type ClientWithResponsesInterface interface {
 
 	// SetMemberWithBodyWithResponse Make a user a member of the organization, or change their role.
 	//
+	// Allowed to an administrator of the organization or of one above it, and to the platform administrator by password or web session, never through a token. Anyone else is told the organization does not exist.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /organizations/{org}/members/{username} (the `SetMember` operationId).
 	SetMemberWithBodyWithResponse(ctx context.Context, org OrganizationSlug, username Username, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetMemberResponse, error)
 
 	// SetMemberWithResponse Make a user a member of the organization, or change their role.
+	//
+	// Allowed to an administrator of the organization or of one above it, and to the platform administrator by password or web session, never through a token. Anyone else is told the organization does not exist.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -3809,7 +4092,7 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteUserWithResponse Delete a user, with their tokens and permissions.
 	//
-	// The last administrator cannot be deleted.
+	// The last platform administrator cannot be deleted.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -3825,7 +4108,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateUserWithBodyWithResponse Change whether a user is an administrator, and optionally their password.
 	//
-	// A new password ends the user's web sessions. The last administrator cannot lose the role.
+	// A new password ends the user's web sessions. The last platform administrator cannot lose the role.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -3834,7 +4117,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateUserWithResponse Change whether a user is an administrator, and optionally their password.
 	//
-	// A new password ends the user's web sessions. The last administrator cannot lose the role.
+	// A new password ends the user's web sessions. The last platform administrator cannot lose the role.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -4747,6 +5030,151 @@ func (r UpdateBlobStoreResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateBlobStoreResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetBlobStoreSharingResponse401Headers the declared response headers of an HTTP 401 response for GetBlobStoreSharing
+type GetBlobStoreSharingResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type GetBlobStoreSharingResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BlobStoreSharingState
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *Invalid
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthenticated
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *GetBlobStoreSharingResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetBlobStoreSharingResponse) GetJSON200() *BlobStoreSharingState {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r GetBlobStoreSharingResponse) GetApplicationproblemJSON400() *Invalid {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r GetBlobStoreSharingResponse) GetApplicationproblemJSON401() *Unauthenticated {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r GetBlobStoreSharingResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetBlobStoreSharingResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetBlobStoreSharingResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetBlobStoreSharingResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetBlobStoreSharingResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// SetBlobStoreSharingResponse401Headers the declared response headers of an HTTP 401 response for SetBlobStoreSharing
+type SetBlobStoreSharingResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type SetBlobStoreSharingResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BlobStoreSharingState
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *Invalid
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthenticated
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSON413 the response for an HTTP 413 `application/problem+json` response
+	ApplicationproblemJSON413 *TooLarge
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *SetBlobStoreSharingResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetBlobStoreSharingResponse) GetJSON200() *BlobStoreSharingState {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r SetBlobStoreSharingResponse) GetApplicationproblemJSON400() *Invalid {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r SetBlobStoreSharingResponse) GetApplicationproblemJSON401() *Unauthenticated {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r SetBlobStoreSharingResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSON413 returns the response for an HTTP 413 `application/problem+json` response
+func (r SetBlobStoreSharingResponse) GetApplicationproblemJSON413() *TooLarge {
+	return r.ApplicationproblemJSON413
+}
+
+// GetBody returns the raw response body bytes
+func (r SetBlobStoreSharingResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetBlobStoreSharingResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetBlobStoreSharingResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetBlobStoreSharingResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -6296,6 +6724,49 @@ func (c *ClientWithResponses) UpdateBlobStoreWithResponse(ctx context.Context, o
 	return ParseUpdateBlobStoreResponse(rsp)
 }
 
+// GetBlobStoreSharingWithResponse Read which organizations below its owner a blob store serves.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /organizations/{org}/blob-stores/{name}/sharing (the `GetBlobStoreSharing` operationId).
+func (c *ClientWithResponses) GetBlobStoreSharingWithResponse(ctx context.Context, org OrganizationSlug, name BlobStoreName, reqEditors ...RequestEditorFn) (*GetBlobStoreSharingResponse, error) {
+	rsp, err := c.GetBlobStoreSharing(ctx, org, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetBlobStoreSharingResponse(rsp)
+}
+
+// SetBlobStoreSharingWithBodyWithResponse Set which organizations below its owner a blob store serves.
+//
+// A withdrawn share is accepted; the repositories that still store in the blob store without leave keep working and are named in still_used_by. Organizations are named for a selected sharing only, at least one, each below the owner; anything else is refused with 400.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /organizations/{org}/blob-stores/{name}/sharing (the `SetBlobStoreSharing` operationId).
+func (c *ClientWithResponses) SetBlobStoreSharingWithBodyWithResponse(ctx context.Context, org OrganizationSlug, name BlobStoreName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetBlobStoreSharingResponse, error) {
+	rsp, err := c.SetBlobStoreSharingWithBody(ctx, org, name, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetBlobStoreSharingResponse(rsp)
+}
+
+// SetBlobStoreSharingWithResponse Set which organizations below its owner a blob store serves.
+//
+// A withdrawn share is accepted; the repositories that still store in the blob store without leave keep working and are named in still_used_by. Organizations are named for a selected sharing only, at least one, each below the owner; anything else is refused with 400.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /organizations/{org}/blob-stores/{name}/sharing (the `SetBlobStoreSharing` operationId).
+func (c *ClientWithResponses) SetBlobStoreSharingWithResponse(ctx context.Context, org OrganizationSlug, name BlobStoreName, body SetBlobStoreSharingJSONRequestBody, reqEditors ...RequestEditorFn) (*SetBlobStoreSharingResponse, error) {
+	rsp, err := c.SetBlobStoreSharing(ctx, org, name, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetBlobStoreSharingResponse(rsp)
+}
+
 // ListMembersWithResponse List the members of an organization.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -6311,6 +6782,8 @@ func (c *ClientWithResponses) ListMembersWithResponse(ctx context.Context, org O
 
 // RemoveMemberWithResponse Take a member out of the organization, with their permissions on its repositories and the tokens they issued for it.
 //
+// Allowed to the same callers as setMember; anyone else is told the organization does not exist.
+//
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with DELETE /organizations/{org}/members/{username} (the `RemoveMember` operationId).
@@ -6324,6 +6797,8 @@ func (c *ClientWithResponses) RemoveMemberWithResponse(ctx context.Context, org 
 
 // SetMemberWithBodyWithResponse Make a user a member of the organization, or change their role.
 //
+// Allowed to an administrator of the organization or of one above it, and to the platform administrator by password or web session, never through a token. Anyone else is told the organization does not exist.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /organizations/{org}/members/{username} (the `SetMember` operationId).
@@ -6336,6 +6811,8 @@ func (c *ClientWithResponses) SetMemberWithBodyWithResponse(ctx context.Context,
 }
 
 // SetMemberWithResponse Make a user a member of the organization, or change their role.
+//
+// Allowed to an administrator of the organization or of one above it, and to the platform administrator by password or web session, never through a token. Anyone else is told the organization does not exist.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -6581,7 +7058,7 @@ func (c *ClientWithResponses) CreateUserWithResponse(ctx context.Context, body C
 
 // DeleteUserWithResponse Delete a user, with their tokens and permissions.
 //
-// The last administrator cannot be deleted.
+// The last platform administrator cannot be deleted.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -6609,7 +7086,7 @@ func (c *ClientWithResponses) GetUserWithResponse(ctx context.Context, username 
 
 // UpdateUserWithBodyWithResponse Change whether a user is an administrator, and optionally their password.
 //
-// A new password ends the user's web sessions. The last administrator cannot lose the role.
+// A new password ends the user's web sessions. The last platform administrator cannot lose the role.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -6624,7 +7101,7 @@ func (c *ClientWithResponses) UpdateUserWithBodyWithResponse(ctx context.Context
 
 // UpdateUserWithResponse Change whether a user is an administrator, and optionally their password.
 //
-// A new password ends the user's web sessions. The last administrator cannot lose the role.
+// A new password ends the user's web sessions. The last platform administrator cannot lose the role.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -7427,6 +7904,133 @@ func ParseUpdateBlobStoreResponse(rsp *http.Response) (*UpdateBlobStoreResponse,
 	switch {
 	case rsp.StatusCode == 401:
 		var headers UpdateBlobStoreResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseGetBlobStoreSharingResponse parses an HTTP response from a GetBlobStoreSharingWithResponse call
+func ParseGetBlobStoreSharingResponse(rsp *http.Response) (*GetBlobStoreSharingResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetBlobStoreSharingResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BlobStoreSharingState
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Invalid
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers GetBlobStoreSharingResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseSetBlobStoreSharingResponse parses an HTTP response from a SetBlobStoreSharingWithResponse call
+func ParseSetBlobStoreSharingResponse(rsp *http.Response) (*SetBlobStoreSharingResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetBlobStoreSharingResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BlobStoreSharingState
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Invalid
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest TooLarge
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON413 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers SetBlobStoreSharingResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {

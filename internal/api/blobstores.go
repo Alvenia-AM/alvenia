@@ -213,3 +213,52 @@ func (a *API) DeleteBlobStore(
 	}
 	return DeleteBlobStore204Response{}, nil
 }
+
+// newSharingState describes s, an empty list for none rather than null.
+func newSharingState(
+	s admin.BlobStoreSharing,
+) BlobStoreSharingState {
+	stillUsedBy := make([]string, len(s.Stranded))
+	for i, r := range s.Stranded {
+		stillUsedBy[i] = r.QualifiedName()
+	}
+	return BlobStoreSharingState{
+		Sharing:       BlobStoreSharingStateSharing(s.Sharing),
+		Organizations: append([]Name{}, s.Organizations...),
+		StillUsedBy:   stillUsedBy,
+	}
+}
+
+func (a *API) GetBlobStoreSharing(
+	ctx context.Context,
+	req GetBlobStoreSharingRequestObject,
+) (GetBlobStoreSharingResponseObject, error) {
+	o, err := a.administered(ctx, req.Org)
+	if err != nil {
+		return nil, err
+	}
+	s, err := a.admin.BlobStoreSharingOf(ctx, o, req.Name)
+	if err != nil {
+		return nil, err
+	}
+	return GetBlobStoreSharing200JSONResponse(newSharingState(s)), nil
+}
+
+func (a *API) SetBlobStoreSharing(
+	ctx context.Context,
+	req SetBlobStoreSharingRequestObject,
+) (SetBlobStoreSharingResponseObject, error) {
+	o, err := a.administered(ctx, req.Org)
+	if err != nil {
+		return nil, err
+	}
+	var orgs []string
+	if req.Body.Organizations != nil {
+		orgs = *req.Body.Organizations
+	}
+	s, err := a.admin.ShareBlobStore(ctx, o, req.Name, meta.Sharing(req.Body.Sharing), orgs)
+	if err != nil {
+		return nil, err
+	}
+	return SetBlobStoreSharing200JSONResponse(newSharingState(s)), nil
+}

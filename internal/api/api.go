@@ -148,7 +148,7 @@ func authorize(
 	case p.UserID == 0:
 		return core.ErrUnauthenticated
 	// A token reaches an organization, not the platform: platform operations need a password or a web session.
-	case slices.Contains(in.Scopes, adminRole) && (!p.PlatformAdmin || p.OrganizationID != 0):
+	case slices.Contains(in.Scopes, adminRole) && !p.PlatformAdmin:
 		return core.ErrForbidden
 	default:
 		return nil

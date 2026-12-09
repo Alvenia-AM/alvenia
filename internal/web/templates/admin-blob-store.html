@@ -20,7 +20,7 @@ SPDX-License-Identifier: EUPL-1.2
 					<dt class="col-sm-4">Path</dt><dd class="col-sm-8"><code>{{.Path}}</code></dd>
 					{{end}}
 					<dt class="col-sm-4">Holds</dt><dd class="col-sm-8">{{count .Usage.Count "blob"}}, {{size .Usage.Bytes}}</dd>
-					<dt class="col-sm-4">Used by</dt><dd class="col-sm-8">{{range $i, $u := .Users}}{{if $i}}, {{end}}<code>{{$u}}</code>{{else}}<span class="text-secondary">no repository</span>{{end}}</dd>
+					<dt class="col-sm-4">Used by</dt><dd class="col-sm-8">{{range $i, $u := .Users}}{{if $i}}, {{end}}<a href="/admin/{{$u.Organization}}/repositories/{{$u.Name}}">{{$u.QualifiedName}}</a>{{else}}<span class="text-secondary">no repository</span>{{end}}</dd>
 				</dl>
 			</div>
 		</div>
@@ -45,6 +45,34 @@ SPDX-License-Identifier: EUPL-1.2
 		{{else}}
 		<div class="card mb-4"><div class="card-body text-secondary">{{template "icon" "info-circle"}} A file store has no setting that may change: its path says where its data lives.</div></div>
 		{{end}}
+
+		<form class="card mb-4" method="post" action="/admin/{{$.Org.Slug}}/blob-stores/{{.Name}}/sharing">
+			<div class="card-header"><h3 class="card-title">{{template "icon" "sitemap"}} Sharing</h3></div>
+			<div class="card-body">
+				{{with .Sharing.Stranded}}
+				<div class="alert alert-warning" role="alert">These repositories still store their files here, though their organization may no longer use this blob store: {{range $i, $u := .}}{{if $i}}, {{end}}<a href="/admin/{{$u.Organization}}/repositories/{{$u.Name}}"><code>{{$u.QualifiedName}}</code></a>{{end}}. They keep working; new repositories there cannot choose it.</div>
+				{{end}}
+				{{$sharing := .Sharing.Sharing}}
+				<div class="mb-3">
+					<label class="form-check"><input class="form-check-input" type="radio" name="sharing" value="none"{{if eq $sharing "none"}} checked{{end}}> <span class="form-check-label">Not shared: {{$.Org.Name}} only</span></label>
+					<label class="form-check"><input class="form-check-input" type="radio" name="sharing" value="all"{{if eq $sharing "all"}} checked{{end}}> <span class="form-check-label">Shared with every organization below {{$.Org.Name}}</span></label>
+					<label class="form-check"><input class="form-check-input" type="radio" name="sharing" value="selected"{{if eq $sharing "selected"}} checked{{end}}> <span class="form-check-label">Shared with the organizations chosen below, and those under them</span></label>
+				</div>
+				{{if .Below}}
+				<fieldset class="ms-4">
+					<legend class="visually-hidden">Organizations it is shared with</legend>
+					{{range .Below}}
+					<label class="form-check"><input class="form-check-input" type="checkbox" name="organizations" value="{{.Slug}}"{{if $.Data.SharedWith .Slug}} checked{{end}}> <span class="form-check-label">{{.Name}} <code>{{.Slug}}</code></span></label>
+					{{end}}
+				</fieldset>
+				{{else}}
+				<p class="text-secondary small mb-0">{{$.Org.Name}} has no organization below it yet.</p>
+				{{end}}
+			</div>
+			<div class="card-footer text-end">
+				<button type="submit" class="btn btn-primary">Save</button>
+			</div>
+		</form>
 	</div>
 
 	<div class="col-lg-4">

@@ -51,15 +51,12 @@ func TestARepositoryNameIsUniqueInItsOrganizationOnly(t *testing.T) {
 	if err != nil || got.OrganizationID != other.ID || got.Organization != "acme" {
 		t.Errorf("files of acme = %+v, %v", got, err)
 	}
-	if names, _ := db.RepositoriesIn(ctx, bs.ID); !slices.Equal(names, []string{"acme/files", "default/files"}) {
-		t.Errorf("repositories in the blob store = %v, want both, named with their organization", names)
+	in, err := db.RepositoriesIn(ctx, bs.ID)
+	if err != nil || len(in) != 2 || in[0].QualifiedName() != "acme/files" || in[1].QualifiedName() != "default/files" {
+		t.Errorf("repositories in the blob store = %+v, %v; want acme/files then default/files", in, err)
 	}
-	byStore, err := db.RepositoriesByStore(ctx, []int64{bs.ID})
-	if err != nil || !slices.Equal(byStore[bs.ID], []string{"acme/files", "default/files"}) {
-		t.Errorf("repositories by blob store = %v, %v", byStore, err)
-	}
-	if none, _ := db.RepositoriesByStore(ctx, []int64{bs.ID + 1}); len(none) != 0 {
-		t.Errorf("repositories of another blob store = %v, want none", none)
+	if none, _ := db.RepositoriesIn(ctx, bs.ID+1); len(none) != 0 {
+		t.Errorf("repositories of another blob store = %+v, want none", none)
 	}
 	// A repository called aaa in default still comes after acme's: the organization sorts first.
 	aaa, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "aaa", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
@@ -102,6 +99,15 @@ func TestABlobStoreServesItsOrganizationAndBelowTheNearestFirst(t *testing.T) {
 		}
 		return ids
 	}
+	// Not shared yet: the ministry's stores serve the ministry alone.
+	if got := usable(child); !slices.Equal(got, []int64{childDisk.ID}) {
+		t.Errorf("stores usable by the treasury before any share = %v, want its own disk %d", got, childDisk.ID)
+	}
+	for _, s := range []BlobStore{shared, parentDisk} {
+		if err := db.SetBlobStoreSharing(ctx, s.ID, SharingAll, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// By name: the treasury's own disk hides the ministry's, and the ministry's shared serves it.
 	if got := usable(child); !slices.Equal(got, []int64{childDisk.ID, shared.ID}) {
 		t.Errorf("stores usable by the treasury = %v, want its disk %d then the shared %d", got, childDisk.ID, shared.ID)
@@ -120,6 +126,62 @@ func TestABlobStoreServesItsOrganizationAndBelowTheNearestFirst(t *testing.T) {
 	}
 	if err := db.DeleteOrganization(ctx, child.ID); !errors.Is(err, ErrConflict) {
 		t.Errorf("deleting the treasury with its blob store = %v, want a conflict", err)
+	}
+}
+
+func TestASelectedShareServesTheChosenOrganizationsAndThoseBelowThemOnly(t *testing.T) {
+	db, _, _ := newDB(t)
+	ctx := context.Background()
+	parent, child, _ := tree(t, db)
+	other, err := db.CreateOrganization(ctx, Organization{Slug: "customs", Name: "Customs", ParentID: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payroll, err := db.CreateOrganization(ctx, Organization{Slug: "payroll", Name: "Payroll", ParentID: child.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := db.CreateBlobStore(ctx, BlobStore{OrganizationID: parent.ID, Name: "shared", Type: "file", Config: []byte(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetBlobStoreSharing(ctx, store.ID, SharingSelected, []int64{child.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetBlobStoreSharing(ctx, store.ID+1000, SharingAll, nil); !errors.Is(err, ErrNotFound) {
+		t.Errorf("sharing a blob store that is none = %v, want ErrNotFound", err)
+	}
+	for org, want := range map[Organization]bool{parent: true, child: true, payroll: true, other: false} {
+		stores, err := db.UsableBlobStores(ctx, org.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := len(stores) == 1; got != want {
+			t.Errorf("%s may use the shared store: %v, want %v", org.Slug, got, want)
+		}
+	}
+	if slugs, _ := db.BlobStoreShares(ctx, store.ID); !slices.Equal(slugs, []string{"treasury"}) {
+		t.Errorf("shares = %v, want treasury", slugs)
+	}
+
+	// Withdrawn, the share leaves payroll's repository working, and told.
+	if _, err := db.CreateRepository(ctx, Repository{OrganizationID: payroll.ID, Name: "files", Format: "raw", Type: Hosted, BlobStoreID: store.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if stranded, _ := db.StrandedRepositories(ctx, store.ID); len(stranded) != 0 {
+		t.Errorf("stranded while shared = %v, want none", stranded)
+	}
+	if err := db.SetBlobStoreSharing(ctx, store.ID, SharingNone, nil); err != nil {
+		t.Fatal(err)
+	}
+	if stranded, _ := db.StrandedRepositories(ctx, store.ID); len(stranded) != 1 || stranded[0].QualifiedName() != "payroll/files" {
+		t.Errorf("stranded once withdrawn = %+v, want payroll/files", stranded)
+	}
+	if kept, err := db.RepositoryByName(ctx, payroll.ID, "files"); err != nil || kept.BlobStoreID != store.ID {
+		t.Errorf("payroll/files after the withdrawal = %+v, %v; want it still in the store", kept, err)
+	}
+	if slugs, _ := db.BlobStoreShares(ctx, store.ID); len(slugs) != 0 {
+		t.Errorf("shares once withdrawn = %v, want none", slugs)
 	}
 }
 
@@ -147,22 +209,31 @@ func TestAnOrganizationWithChildrenOrRepositoriesIsNotDeleted(t *testing.T) {
 	}
 }
 
-func TestIsAncestorFollowsTheTreeUpOnly(t *testing.T) {
+func TestOrganizationsBelowFollowTheTreeDownOnly(t *testing.T) {
 	db, _, _ := newDB(t)
 	ctx := context.Background()
-	parent, child, sibling := tree(t, db)
-	for _, c := range []struct {
-		ancestor, org Organization
-		want          bool
-	}{
-		{parent, child, true},
-		{parent, parent, true},
-		{child, parent, false},
-		{sibling, child, false},
-	} {
-		if got, err := db.IsAncestor(ctx, c.ancestor.ID, c.org.ID); err != nil || got != c.want {
-			t.Errorf("IsAncestor(%s, %s) = %v, %v; want %v", c.ancestor.Slug, c.org.Slug, got, err, c.want)
+	parent, child, _ := tree(t, db)
+	grandchild, err := db.CreateOrganization(ctx, Organization{Slug: "payroll", Name: "Payroll", ParentID: child.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slugs := func(o Organization) []string {
+		t.Helper()
+		below, err := db.OrganizationsBelow(ctx, o.ID)
+		if err != nil {
+			t.Fatal(err)
 		}
+		var out []string
+		for _, b := range below {
+			out = append(out, b.Slug)
+		}
+		return out
+	}
+	if got := slugs(parent); !slices.Equal(got, []string{"payroll", "treasury"}) {
+		t.Errorf("below the ministry = %v, want payroll and treasury, not itself nor acme", got)
+	}
+	if got := slugs(grandchild); len(got) != 0 {
+		t.Errorf("below payroll = %v, want none", got)
 	}
 }
 

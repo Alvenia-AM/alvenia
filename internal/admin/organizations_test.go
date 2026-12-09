@@ -16,15 +16,17 @@ func TestAnOrganizationIsCreatedWithAValidSlugANameAndAKnownParent(t *testing.T)
 	a, _ := newAdmin(t)
 	ctx := context.Background()
 	for name, c := range map[string][3]string{
-		"bad slug":       {"Bad Slug", "Ministry", ""},
-		"no name":        {"ministry", "  ", ""},
-		"unknown parent": {"ministry", "Ministry", "nope"},
+		"bad slug":        {"Bad Slug", "Ministry", ""},
+		"no name":         {"ministry", "  ", ""},
+		"a name too long": {"ministry", strings.Repeat("é", MaxOrganizationName+1), ""},
+		"unknown parent":  {"ministry", "Ministry", "nope"},
 	} {
 		if _, err := a.CreateOrganization(ctx, c[0], c[1], c[2]); !errors.Is(err, ErrInvalid) && !errors.Is(err, meta.ErrNotFound) {
 			t.Errorf("%s = %v, want refused", name, err)
 		}
 	}
-	parent, err := a.CreateOrganization(ctx, "ministry", "Ministry", "")
+	// The limit counts characters, not bytes: 200 accented letters fit.
+	parent, err := a.CreateOrganization(ctx, "ministry", strings.Repeat("é", MaxOrganizationName), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,9 +66,20 @@ func TestARepositoryStoresInABlobStoreOfItsOrganizationOrAbove(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec.BlobStore = "shared"
+	if _, err := a.CreateRepository(ctx, spec); !errors.Is(err, ErrInvalid) {
+		t.Errorf("the ministry's blob store before it shares it = %v, want ErrInvalid", err)
+	}
+	if _, err := a.ShareBlobStore(ctx, ministry, "shared", meta.SharingSelected, []string{"treasury"}); err != nil {
+		t.Fatal(err)
+	}
 	repo, err := a.CreateRepository(ctx, spec)
 	if err != nil || repo.Organization != "treasury" {
-		t.Errorf("the ministry's blob store, used by the treasury = %+v, %v", repo, err)
+		t.Errorf("the ministry's blob store, shared with the treasury, used by it = %+v, %v", repo, err)
+	}
+	// Withdrawn, the share is accepted and names the repository it leaves in the store.
+	withdrawn, err := a.ShareBlobStore(ctx, ministry, "shared", meta.SharingNone, nil)
+	if err != nil || len(withdrawn.Stranded) != 1 || withdrawn.Stranded[0].QualifiedName() != "treasury/files" {
+		t.Errorf("withdrawing the share = %+v, %v; want treasury/files told", withdrawn, err)
 	}
 	// The ministry's administrator sees who uses it, from the ministry's folder.
 	if err := a.DeleteBlobStore(ctx, ministry, "shared"); !errors.Is(err, meta.ErrConflict) || !strings.Contains(err.Error(), "treasury/files") {
@@ -74,6 +87,43 @@ func TestARepositoryStoresInABlobStoreOfItsOrganizationOrAbove(t *testing.T) {
 	}
 	if err := a.DeleteBlobStore(ctx, child, "shared"); !errors.Is(err, meta.ErrNotFound) {
 		t.Errorf("the treasury deleting the ministry's store = %v, want ErrNotFound", err)
+	}
+}
+
+func TestABlobStoreIsSharedOnlyWithTheOrganizationsBelowItsOwner(t *testing.T) {
+	a, _ := newAdmin(t)
+	ctx := context.Background()
+	o := defaultOrg(t, a)
+	if _, err := a.CreateOrganization(ctx, "treasury", "Treasury", "default"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.CreateOrganization(ctx, "acme", "Acme", ""); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		sharing meta.Sharing
+		orgs    []string
+	}{
+		"an unknown sharing":           {"everyone", nil},
+		"a selection naming none":      {meta.SharingSelected, nil},
+		"organizations for all":        {meta.SharingAll, []string{"treasury"}},
+		"an organization beside":       {meta.SharingSelected, []string{"acme"}},
+		"the owner itself":             {meta.SharingSelected, []string{"default"}},
+		"an organization that is none": {meta.SharingSelected, []string{"nope"}},
+	} {
+		if _, err := a.ShareBlobStore(ctx, o, "default", c.sharing, c.orgs); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s = %v, want ErrInvalid", name, err)
+		}
+	}
+	got, err := a.ShareBlobStore(ctx, o, "default", meta.SharingSelected, []string{"treasury", "treasury"})
+	if err != nil || got.Sharing != meta.SharingSelected || !slices.Equal(got.Organizations, []string{"treasury"}) {
+		t.Errorf("sharing with the treasury, named twice = %+v, %v", got, err)
+	}
+	if read, err := a.BlobStoreSharingOf(ctx, o, "default"); err != nil || !slices.Equal(read.Organizations, []string{"treasury"}) {
+		t.Errorf("sharing read back = %+v, %v", read, err)
+	}
+	if _, err := a.ShareBlobStore(ctx, o, "nope", meta.SharingAll, nil); !errors.Is(err, meta.ErrNotFound) {
+		t.Errorf("an unknown blob store = %v, want ErrNotFound", err)
 	}
 }
 

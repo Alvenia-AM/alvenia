@@ -3,7 +3,6 @@
 package core
 
 import (
-	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -16,7 +15,8 @@ import (
 // RoutePrefix is where repositories are served: /repository/<organization>/<name>/<path>.
 const RoutePrefix = "/repository/"
 
-// Address is the path of a repository, relative to the server, its clients use.
+// Address is the server-relative path, ending with a slash, under which clients reach the repository repo of
+// the organization org.
 func Address(
 	org string,
 	repo string,
@@ -44,7 +44,7 @@ func (s *Service) Dispatch(
 	rest string,
 	format string,
 ) {
-	repo, err := s.repository(r.Context(), org, name)
+	repo, err := s.db.RepositoryAt(r.Context(), org, name)
 	if errors.Is(err, meta.ErrNotFound) || (err == nil && format != "" && repo.Format != format) {
 		http.Error(w, "repository not found", http.StatusNotFound)
 		return
@@ -67,19 +67,6 @@ func (s *Service) Dispatch(
 	r2.URL.Path = "/" + rest
 	r2.URL.RawPath = ""
 	f.Handler(repo, s).ServeHTTP(w, r2)
-}
-
-// repository finds the repository name of the organization slug org.
-func (s *Service) repository(
-	ctx context.Context,
-	org string,
-	name string,
-) (meta.Repository, error) {
-	o, err := s.db.OrganizationBySlug(ctx, org)
-	if err != nil {
-		return meta.Repository{}, err
-	}
-	return s.db.RepositoryByName(ctx, o.ID, name)
 }
 
 // FileHandler serves a format that addresses assets by path: GET and HEAD read the asset at the

@@ -107,20 +107,27 @@ jobs:
             exit 0
           fi
           git show "FETCH_HEAD:api/openapi.yaml" > "$RUNNER_TEMP/base.yaml"
-          base=$(sed -n 's/^  - url: *//p' "$RUNNER_TEMP/base.yaml" | head -1)
-          head=$(sed -n 's/^  - url: *//p' api/openapi.yaml | head -1)
-          diff() {
+          api_version() {
+            sed -n -E 's#^  - url: *"?/api/(v[0-9]+[a-z0-9]*)"?[[:space:]]*$#\1#;T;p;q' "$1"
+          }
+          base_version=$(api_version "$RUNNER_TEMP/base.yaml")
+          head_version=$(api_version api/openapi.yaml)
+          if [ -z "$head_version" ]; then
+            echo "::error::api/openapi.yaml declares no /api/<version> server"
+            exit 1
+          fi
+          oasdiff_breaking() {
             docker run --rm -v "$RUNNER_TEMP:/base:ro" -v "$PWD:/head:ro" "$OASDIFF" breaking /base/base.yaml /head/api/openapi.yaml "$@"
           }
-          case "$head" in
-            *alpha* | *beta*) stable=false ;;
-            *) stable=true ;;
+          case "$head_version" in
+            *alpha* | *beta*) reason="$head_version is a pre-release" ;;
+            *) [ -n "$base_version" ] && [ "$base_version" != "$head_version" ] && reason="$base_version becomes $head_version" ;;
           esac
-          if [ "$stable" = true ] && [ "$base" = "$head" ]; then
-            diff --fail-on ERR
+          if [ -n "${reason:-}" ]; then
+            echo "::notice::$reason: its breaking changes are listed, not refused"
+            oasdiff_breaking
           else
-            echo "::notice::$base to $head: an alpha, a beta or another version, its breaking changes are listed, not refused"
-            diff
+            oasdiff_breaking --fail-on ERR
           fi
 
   vulnerabilities:

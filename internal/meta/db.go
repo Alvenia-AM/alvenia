@@ -48,7 +48,7 @@ func (db *DB) CreateBlobStore(
 	s BlobStore,
 ) (BlobStore, error) {
 	err := db.pool.QueryRow(ctx, `INSERT INTO blob_stores (organization_id, name, type, config) VALUES ($1, $2, $3, $4)
-		RETURNING id, (SELECT slug FROM organizations WHERE id = $1)`, s.OrganizationID, s.Name, s.Type, s.Config).Scan(&s.ID, &s.Organization)
+		RETURNING id, (SELECT slug FROM organizations WHERE id = $1), sharing`, s.OrganizationID, s.Name, s.Type, s.Config).Scan(&s.ID, &s.Organization, &s.Sharing)
 	if err != nil {
 		return BlobStore{}, fmt.Errorf("create blob store %s: %w", s.Name, Conflict(err))
 	}
@@ -56,13 +56,14 @@ func (db *DB) CreateBlobStore(
 }
 
 // blobStoreColumns are read by collectBlobStore, the owner's slug with them.
-const blobStoreColumns = `b.id, b.organization_id, (SELECT slug FROM organizations WHERE id = b.organization_id), b.name, b.type, b.config`
+const blobStoreColumns = `b.id, b.organization_id, (SELECT slug FROM organizations WHERE id = b.organization_id), b.name, b.type, b.config,
+	b.sharing`
 
 func collectBlobStore(
 	row pgx.CollectableRow,
 ) (BlobStore, error) {
 	var s BlobStore
-	err := row.Scan(&s.ID, &s.OrganizationID, &s.Organization, &s.Name, &s.Type, &s.Config)
+	err := row.Scan(&s.ID, &s.OrganizationID, &s.Organization, &s.Name, &s.Type, &s.Config, &s.Sharing)
 	return s, err
 }
 
@@ -216,6 +217,24 @@ func (db *DB) RepositoryByName(
 	return r, nil
 }
 
+// RepositoryAt returns the repository an address names, organization slug and repository name, in one query, or
+// ErrNotFound when either is unknown.
+func (db *DB) RepositoryAt(
+	ctx context.Context,
+	org string,
+	name string,
+) (Repository, error) {
+	r, err := scanRepository(db.pool.QueryRow(ctx, `SELECT `+repositoryColumns+` FROM repositories r
+		JOIN organizations o ON o.id = r.organization_id WHERE o.slug = $1 AND r.name = $2`, org, name))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Repository{}, fmt.Errorf("repository %s/%s: %w", org, name, ErrNotFound)
+	}
+	if err != nil {
+		return Repository{}, fmt.Errorf("read repository %s/%s: %w", org, name, err)
+	}
+	return r, nil
+}
+
 // TakenRepositoryNames returns, sorted, those of names a repository of the organization orgID already has.
 func (db *DB) TakenRepositoryNames(
 	ctx context.Context,
@@ -349,36 +368,21 @@ func (db *DB) GroupsOf(
 		WHERE g.member_id = $1 ORDER BY r.name`, memberID)
 }
 
-// RepositoriesByStore names, as organization/repository, the repositories storing their files in each of the
-// blob stores storeIDs, by blob store ID.
-func (db *DB) RepositoriesByStore(
-	ctx context.Context,
-	storeIDs []int64,
-) (map[int64][]string, error) {
-	rows, err := db.pool.Query(ctx, `SELECT r.blob_store_id, `+qualifiedName+` AS name FROM repositories r
-		WHERE r.blob_store_id = ANY($1) ORDER BY name`, storeIDs)
-	if err != nil {
-		return nil, fmt.Errorf("list repositories by blob store: %w", err)
-	}
-	byStore := map[int64][]string{}
-	var storeID int64
-	var name string
-	_, err = pgx.ForEachRow(rows, []any{&storeID, &name}, func() error {
-		byStore[storeID] = append(byStore[storeID], name)
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list repositories by blob store: %w", err)
-	}
-	return byStore, nil
-}
-
-// RepositoriesIn names, as organization/repository, the repositories storing their files in the blob store storeID.
+// RepositoriesIn lists the repositories storing their files in the blob store storeID, by organization then name.
 func (db *DB) RepositoriesIn(
 	ctx context.Context,
 	storeID int64,
-) ([]string, error) {
-	return db.names(ctx, `SELECT `+qualifiedName+` AS name FROM repositories r WHERE r.blob_store_id = $1 ORDER BY name`, storeID)
+) ([]Repository, error) {
+	rows, err := db.pool.Query(ctx, `SELECT `+repositoryColumns+` FROM repositories r WHERE r.blob_store_id = $1
+		ORDER BY `+repositorySlug+`, r.name`, storeID)
+	if err != nil {
+		return nil, fmt.Errorf("list repositories in blob store %d: %w", storeID, err)
+	}
+	repos, err := pgx.CollectRows(rows, collectRepository)
+	if err != nil {
+		return nil, fmt.Errorf("list repositories in blob store %d: %w", storeID, err)
+	}
+	return repos, nil
 }
 
 func (db *DB) names(
@@ -730,8 +734,9 @@ func (db *DB) SearchAssets(
 	limit int,
 ) ([]Hit, error) {
 	pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(text) + "%"
-	rows, err := db.pool.Query(ctx, `SELECT `+qualifiedName+`, a.path, a.size, a.created_at FROM assets a JOIN repositories r ON r.id = a.repository_id
-		WHERE a.repository_id = ANY($1) AND a.path ILIKE $2 ORDER BY a.path, 1 LIMIT $3`, repositoryIDs, pattern, limit)
+	rows, err := db.pool.Query(ctx, `SELECT `+qualifiedName+` AS repository, a.path, a.size, a.created_at FROM assets a
+		JOIN repositories r ON r.id = a.repository_id
+		WHERE a.repository_id = ANY($1) AND a.path ILIKE $2 ORDER BY a.path, repository LIMIT $3`, repositoryIDs, pattern, limit)
 	if err != nil {
 		return nil, fmt.Errorf("search %q: %w", text, err)
 	}

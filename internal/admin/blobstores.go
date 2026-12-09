@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/alvenia-am/alvenia/internal/blob"
@@ -223,6 +224,96 @@ func replace[T any](
 	config[key] = *v
 }
 
+// BlobStoreSharing is which organizations below its owner a blob store serves, and the repositories left in it
+// without leave.
+type BlobStoreSharing struct {
+	Sharing meta.Sharing
+	// Organizations are the slugs chosen when Sharing is meta.SharingSelected.
+	Organizations []string
+	// Stranded are the repositories that still store in it though their organization may no longer use it:
+	// withdrawing a share keeps them working, and they are told here.
+	Stranded []meta.Repository
+}
+
+// BlobStoreSharingOf reads the sharing of the blob store org owns under name.
+func (a *Admin) BlobStoreSharingOf(
+	ctx context.Context,
+	org meta.Organization,
+	name string,
+) (BlobStoreSharing, error) {
+	s, err := a.db.BlobStoreByName(ctx, org.ID, name)
+	if err != nil {
+		return BlobStoreSharing{}, err
+	}
+	return a.sharingOf(ctx, s)
+}
+
+func (a *Admin) sharingOf(
+	ctx context.Context,
+	s meta.BlobStore,
+) (BlobStoreSharing, error) {
+	shared, err := a.db.BlobStoreShares(ctx, s.ID)
+	if err != nil {
+		return BlobStoreSharing{}, err
+	}
+	stranded, err := a.db.StrandedRepositories(ctx, s.ID)
+	if err != nil {
+		return BlobStoreSharing{}, err
+	}
+	return BlobStoreSharing{Sharing: s.Sharing, Organizations: shared, Stranded: stranded}, nil
+}
+
+// ShareBlobStore sets which organizations below org the blob store it owns under name serves: none, all, or those
+// chosen, each among the organizations below org. A withdrawn share is accepted; the repositories it leaves in the
+// store are told in the result.
+func (a *Admin) ShareBlobStore(
+	ctx context.Context,
+	org meta.Organization,
+	name string,
+	sharing meta.Sharing,
+	organizations []string,
+) (BlobStoreSharing, error) {
+	s, err := a.db.BlobStoreByName(ctx, org.ID, name)
+	if err != nil {
+		return BlobStoreSharing{}, err
+	}
+	switch sharing {
+	case meta.SharingNone, meta.SharingAll:
+		if len(organizations) > 0 {
+			return BlobStoreSharing{}, Invalid("organizations are chosen for a %s sharing only", meta.SharingSelected)
+		}
+	case meta.SharingSelected:
+		if len(organizations) == 0 {
+			return BlobStoreSharing{}, Invalid("a %s sharing names at least one organization", meta.SharingSelected)
+		}
+	default:
+		return BlobStoreSharing{}, Invalid("sharing must be %s, %s or %s", meta.SharingNone, meta.SharingAll, meta.SharingSelected)
+	}
+	below, err := a.db.OrganizationsBelow(ctx, org.ID)
+	if err != nil {
+		return BlobStoreSharing{}, err
+	}
+	bySlug := make(map[string]int64, len(below))
+	for _, o := range below {
+		bySlug[o.Slug] = o.ID
+	}
+	var ids []int64
+	for _, slug := range organizations {
+		id, ok := bySlug[slug]
+		if !ok {
+			return BlobStoreSharing{}, Invalid("%s is not an organization below %s", slug, org.Slug)
+		}
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	if err := a.db.SetBlobStoreSharing(ctx, s.ID, sharing, ids); err != nil {
+		return BlobStoreSharing{}, err
+	}
+	s.Sharing = sharing
+	return a.sharingOf(ctx, s)
+}
+
 // DeleteBlobStore removes the blob store org owns under name; it is refused while a repository uses it, of org or
 // of one below, naming them, or while it holds a blob.
 func (a *Admin) DeleteBlobStore(
@@ -243,7 +334,11 @@ func (a *Admin) DeleteBlobStore(
 		return err
 	}
 	if len(users) > 0 {
-		return fmt.Errorf("%w: blob store %s is used by %s: delete these repositories first", meta.ErrConflict, name, strings.Join(users, ", "))
+		names := make([]string, len(users))
+		for i, u := range users {
+			names[i] = u.QualifiedName()
+		}
+		return fmt.Errorf("%w: blob store %s is used by %s: delete these repositories first", meta.ErrConflict, name, strings.Join(names, ", "))
 	}
 	return fmt.Errorf("%w: blob store %s still holds blobs: the worker purges them once no file uses them", meta.ErrConflict, name)
 }

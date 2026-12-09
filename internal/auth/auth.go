@@ -80,7 +80,8 @@ const (
 type Principal struct {
 	UserID   int64
 	Username string
-	// PlatformAdmin administers the instance: organizations, blob stores, accounts. It opens no repository.
+	// PlatformAdmin administers the instance: organizations and accounts. It opens no repository, and a token
+	// never carries it.
 	PlatformAdmin bool
 	// Via is empty for an anonymous caller.
 	Via Credential
@@ -180,13 +181,9 @@ func (s *Service) createToken(
 	if _, err := rand.Read(secret); err != nil {
 		return "", fmt.Errorf("token secret: %w", err)
 	}
-	var org *int64
-	if orgID != 0 {
-		org = &orgID
-	}
 	token := TokenPrefix + base64.RawURLEncoding.EncodeToString(secret)
-	_, err := s.pool.Exec(ctx, `INSERT INTO tokens (user_id, organization_id, name, kind, token_hash, expires_at) VALUES ($1, $2, $3, $4, $5, $6)`,
-		userID, org, name, kind, hashToken(token), expiresAt)
+	_, err := s.pool.Exec(ctx, `INSERT INTO tokens (user_id, organization_id, name, kind, token_hash, expires_at)
+		VALUES ($1, nullif($2::bigint, 0), $3, $4, $5, $6)`, userID, orgID, name, kind, hashToken(token), expiresAt)
 	if err != nil {
 		return "", fmt.Errorf("create token %s: %w", name, meta.Conflict(err))
 	}
@@ -304,7 +301,7 @@ func (s *Service) Permission(
 }
 
 // UpdateUser sets whether a user is an administrator and, when password is given, replaces it and ends their
-// web sessions. The last administrator cannot lose the role.
+// web sessions. The last platform administrator cannot lose the role.
 func (s *Service) UpdateUser(
 	ctx context.Context,
 	userID int64,
@@ -342,7 +339,7 @@ func (s *Service) UpdateUser(
 	})
 }
 
-// DeleteUser removes a user with their tokens and permissions; the last administrator cannot be deleted.
+// DeleteUser removes a user with their tokens and permissions; the last platform administrator cannot be deleted.
 func (s *Service) DeleteUser(
 	ctx context.Context,
 	userID int64,
@@ -378,7 +375,7 @@ func keepAnAdministrator(
 		return fmt.Errorf("lock the administrators: %w", err)
 	}
 	if len(admins) == 1 && admins[0] == userID {
-		return fmt.Errorf("%w: this user is the last administrator: make another one first", meta.ErrConflict)
+		return fmt.Errorf("%w: this user is the last platform administrator: make another one first", meta.ErrConflict)
 	}
 	return nil
 }
@@ -488,7 +485,9 @@ func (s *Service) byToken(
 ) (Principal, error) {
 	var p Principal
 	var kind TokenKind
-	err := s.pool.QueryRow(ctx, `SELECT u.id, u.username, u.platform_admin, t.kind, coalesce(t.organization_id, 0) FROM tokens t JOIN users u ON u.id = t.user_id
+	// A token limited to an organization never carries the platform administrator's right.
+	err := s.pool.QueryRow(ctx, `SELECT u.id, u.username, u.platform_admin AND t.organization_id IS NULL, t.kind, coalesce(t.organization_id, 0)
+		FROM tokens t JOIN users u ON u.id = t.user_id
 		WHERE t.token_hash = $1 AND (t.expires_at IS NULL OR t.expires_at > now())`, hashToken(token)).
 		Scan(&p.UserID, &p.Username, &p.PlatformAdmin, &kind, &p.OrganizationID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -566,12 +565,10 @@ func (s *Service) remember(
 // organization, or of one above it, writes; otherwise a permission or anonymous read decides. A token uses the
 // user's rights only within its organization and those below it, and never reads less than anonymous. Being a
 // platform administrator opens nothing. It is the single statement of the access rule, read by Authorize and Readable.
-const accessQuery = `WITH RECURSIVE administered AS (
-			SELECT organization_id AS id FROM memberships WHERE user_id = $1 AND role = 'admin'
-			UNION SELECT o.id FROM organizations o JOIN administered a ON o.parent_id = a.id
+const accessQuery = `WITH administered AS (
+			SELECT below.id FROM memberships m, organizations_below(m.organization_id) below WHERE m.user_id = $1 AND m.role = 'admin'
 		), reach AS (
-			SELECT id FROM organizations WHERE id = $2
-			UNION SELECT o.id FROM organizations o JOIN reach r ON o.parent_id = r.id
+			SELECT id FROM organizations_below($2)
 		)
 	SELECT r.id,
 		CASE WHEN r.within AND r.organization_id IN (SELECT id FROM administered) THEN 'write'

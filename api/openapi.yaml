@@ -174,6 +174,59 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /organizations/{org}/blob-stores/{name}/sharing:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationSlug"
+      - $ref: "#/components/parameters/BlobStoreName"
+    get:
+      operationId: getBlobStoreSharing
+      summary: Read which organizations below its owner a blob store serves.
+      tags: [blob-stores]
+      security:
+        - basic: []
+        - bearer: []
+      responses:
+        "200":
+          description: The sharing, with the repositories still storing in it without leave.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlobStoreSharingState"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: setBlobStoreSharing
+      summary: Set which organizations below its owner a blob store serves.
+      description: A withdrawn share is accepted; the repositories that still store in the blob store without leave keep working and are named in still_used_by. Organizations are named for a selected sharing only, at least one, each below the owner; anything else is refused with 400.
+      tags: [blob-stores]
+      security:
+        - basic: []
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BlobStoreSharing"
+      responses:
+        "200":
+          description: The sharing, with the repositories still storing in it without leave.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlobStoreSharingState"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/TooLarge"
   /organizations/{org}/repositories:
     parameters:
       - $ref: "#/components/parameters/OrganizationSlug"
@@ -554,6 +607,7 @@ paths:
     put:
       operationId: setMember
       summary: Make a user a member of the organization, or change their role.
+      description: Allowed to an administrator of the organization or of one above it, and to the platform administrator by password or web session, never through a token. Anyone else is told the organization does not exist.
       tags: [organizations]
       security:
         - basic: []
@@ -578,6 +632,7 @@ paths:
     delete:
       operationId: removeMember
       summary: Take a member out of the organization, with their permissions on its repositories and the tokens they issued for it.
+      description: Allowed to the same callers as setMember; anyone else is told the organization does not exist.
       tags: [organizations]
       security:
         - basic: []
@@ -661,7 +716,7 @@ paths:
     put:
       operationId: updateUser
       summary: Change whether a user is an administrator, and optionally their password.
-      description: A new password ends the user's web sessions. The last administrator cannot lose the role.
+      description: A new password ends the user's web sessions. The last platform administrator cannot lose the role.
       tags: [users]
       requestBody:
         required: true
@@ -691,7 +746,7 @@ paths:
     delete:
       operationId: deleteUser
       summary: Delete a user, with their tokens and permissions.
-      description: The last administrator cannot be deleted.
+      description: The last platform administrator cannot be deleted.
       tags: [users]
       responses:
         "204":
@@ -949,6 +1004,39 @@ components:
           $ref: "#/components/schemas/BlobStoreOwner"
         usage:
           $ref: "#/components/schemas/BlobStoreUsage"
+    BlobStoreSharing:
+      type: object
+      additionalProperties: false
+      required: [sharing]
+      description: Which organizations below its owner a blob store serves.
+      properties:
+        sharing:
+          type: string
+          enum: [none, all, selected]
+          description: none serves the owner alone, all every organization below it, selected the organizations listed and those below them.
+        organizations:
+          type: array
+          maxItems: 1000
+          description: For a selected sharing, the slugs of the organizations below the owner it serves; empty otherwise.
+          items:
+            $ref: "#/components/schemas/Name"
+    BlobStoreSharingState:
+      type: object
+      additionalProperties: false
+      required: [sharing, organizations, still_used_by]
+      properties:
+        sharing:
+          type: string
+          enum: [none, all, selected]
+        organizations:
+          type: array
+          items:
+            $ref: "#/components/schemas/Name"
+        still_used_by:
+          type: array
+          description: The repositories, as organization/repository, that store in the blob store though their organization may no longer use it.
+          items:
+            type: string
     BlobStoreUsage:
       type: object
       readOnly: true
@@ -1297,6 +1385,8 @@ components:
           $ref: "#/components/schemas/Name"
         name:
           type: string
+          minLength: 1
+          maxLength: 200
         parent:
           $ref: "#/components/schemas/Name"
           description: The slug of the organization above it; absent for a root.
@@ -1310,6 +1400,7 @@ components:
         name:
           type: string
           minLength: 1
+          maxLength: 200
         parent:
           $ref: "#/components/schemas/Name"
           description: The slug of the organization to create it under; a root when absent.

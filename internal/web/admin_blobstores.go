@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/alvenia-am/alvenia/internal/admin"
@@ -28,15 +29,13 @@ type s3View struct {
 type blobStoreRow struct {
 	Name string
 	Type string
-	// Owner is the slug of the organization above that provides it; empty for one of the organization's own,
-	// whose location, usage and users only are shown.
+	// Owner is the slug of the organization above that provides the store, of which only the name and type show;
+	// empty for one of the organization's own, which also shows its location and usage.
 	Owner string
 	// Path is the directory of a file store; S3 is nil for one.
 	Path  string
 	S3    *s3View
 	Usage meta.Usage
-	// Users are the repositories storing their files in it.
-	Users []string
 }
 
 // Location says where the blobs live, for reading.
@@ -47,13 +46,12 @@ func (b blobStoreRow) Location() string {
 	return strings.TrimSuffix(b.S3.Endpoint+"/"+b.S3.Bucket+"/"+b.S3.Prefix, "/")
 }
 
-// newBlobStoreRow describes s, what it holds and the repositories using it.
+// newBlobStoreRow describes s and what it holds.
 func newBlobStoreRow(
 	s meta.BlobStore,
 	usage meta.Usage,
-	users []string,
 ) (blobStoreRow, error) {
-	row := blobStoreRow{Name: s.Name, Type: s.Type, Usage: usage, Users: users}
+	row := blobStoreRow{Name: s.Name, Type: s.Type, Usage: usage}
 	var err error
 	if s.Type == "s3" {
 		row.S3 = &s3View{}
@@ -68,8 +66,8 @@ func newBlobStoreRow(
 	return row, err
 }
 
-// loadBlobStores describes the blob stores the organization's repositories may use: its own with what they hold
-// and the repositories using them, and by name and owner only those an organization above provides.
+// loadBlobStores describes the blob stores the organization's repositories may use: its own with where they live
+// and what they hold, and by name and owner only those an organization above shares with it.
 func (a *Admin) loadBlobStores(
 	r *http.Request,
 ) (any, error) {
@@ -88,17 +86,13 @@ func (a *Admin) loadBlobStores(
 	if err != nil {
 		return nil, err
 	}
-	users, err := a.ui.db.RepositoriesByStore(ctx, own)
-	if err != nil {
-		return nil, err
-	}
 	rows := make([]blobStoreRow, 0, len(stores))
 	for _, s := range stores {
 		if s.OrganizationID != o.ID {
 			rows = append(rows, blobStoreRow{Name: s.Name, Type: s.Type, Owner: s.Organization})
 			continue
 		}
-		row, err := newBlobStoreRow(s, usage[s.ID], users[s.ID])
+		row, err := newBlobStoreRow(s, usage[s.ID])
 		if err != nil {
 			return nil, err
 		}
@@ -194,7 +188,57 @@ func (a *Admin) loadBlobStore(
 	if err != nil {
 		return nil, err
 	}
-	return newBlobStoreRow(s, usage[s.ID], users)
+	row, err := newBlobStoreRow(s, usage[s.ID])
+	if err != nil {
+		return nil, err
+	}
+	data := blobStoreData{blobStoreRow: row, Users: users}
+	if data.Sharing, err = a.rules.BlobStoreSharingOf(ctx, org(r), s.Name); err != nil {
+		return nil, err
+	}
+	if data.Below, err = a.ui.db.OrganizationsBelow(ctx, org(r).ID); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// blobStoreData is the page of one blob store: its row, whom it serves below its organization, and the
+// organizations it may be shared with.
+type blobStoreData struct {
+	blobStoreRow
+	// Users are the repositories storing their files in it, of the organization or of one below.
+	Users   []meta.Repository
+	Sharing admin.BlobStoreSharing
+	Below   []meta.Organization
+}
+
+// SharedWith reports whether the selected sharing names the organization slug.
+func (d blobStoreData) SharedWith(
+	slug string,
+) bool {
+	return slices.Contains(d.Sharing.Organizations, slug)
+}
+
+func (a *Admin) shareBlobStore(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	name := r.PathValue("name")
+	if err := r.ParseForm(); err != nil {
+		a.ui.fail(w, r, err)
+		return
+	}
+	sharing := meta.Sharing(r.PostFormValue("sharing"))
+	var orgs []string
+	if sharing == meta.SharingSelected {
+		orgs = r.PostForm["organizations"]
+	}
+	result, err := a.rules.ShareBlobStore(r.Context(), org(r), name, sharing, orgs)
+	done := "saved"
+	if err == nil && len(result.Stranded) > 0 {
+		done = "stranded"
+	}
+	a.answer(w, r, err, blobStoresOf(r)+"/"+name+"?done="+done, "admin-blob-store", a.loadBlobStore)
 }
 
 func (a *Admin) blobStore(
