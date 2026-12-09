@@ -3,8 +3,8 @@ SPDX-License-Identifier: EUPL-1.2
 */ -}}
 {{define "title"}}Blob stores - Administration - Alvenia{{end}}
 {{define "admin-title"}}Blob stores{{end}}
-{{define "admin-subtitle"}}Where the repositories store their files: a directory or an S3 bucket.{{end}}
-{{define "admin-actions"}}<a class="btn btn-primary" href="/platform/create/blob-store">{{template "icon" "plus"}} Create blob store</a>{{end}}
+{{define "admin-subtitle"}}Where the repositories store their files: this organization's blob stores, which also serve those below it, and those an organization above provides.{{end}}
+{{define "admin-actions"}}<a class="btn btn-primary" href="/admin/{{$.Org.Slug}}/create/blob-store">{{template "icon" "plus"}} Create blob store</a>{{end}}
 {{define "admin-body"}}
 <div class="card">
 	{{if .Data}}
@@ -16,12 +16,19 @@ SPDX-License-Identifier: EUPL-1.2
 			<tbody>
 				{{range .Data}}
 				<tr>
-					<td><a class="fw-bold" href="/platform/blob-stores/{{.Name}}">{{.Name}}</a></td>
+					{{if .Owner}}
+					<td><span class="fw-bold">{{.Name}}</span></td>
+					<td>{{template "store-type" .Type}}</td>
+					<td colspan="3" class="text-secondary">Provided by <code>{{.Owner}}</code></td>
+					<td></td>
+					{{else}}
+					<td><a class="fw-bold" href="/admin/{{$.Org.Slug}}/blob-stores/{{.Name}}">{{.Name}}</a></td>
 					<td>{{template "store-type" .Type}}</td>
 					<td><code>{{.Location}}</code></td>
 					<td class="text-end">{{.Usage.Count}}</td>
 					<td class="text-end">{{size .Usage.Bytes}}</td>
-					<td><a class="btn btn-ghost-secondary btn-icon btn-sm" href="/platform/blob-stores/{{.Name}}" aria-label="Open {{.Name}}">{{template "icon" "chevron-right"}}</a></td>
+					<td><a class="btn btn-ghost-secondary btn-icon btn-sm" href="/admin/{{$.Org.Slug}}/blob-stores/{{.Name}}" aria-label="Open {{.Name}}">{{template "icon" "chevron-right"}}</a></td>
+					{{end}}
 				</tr>
 				{{end}}
 			</tbody>
@@ -32,7 +39,7 @@ SPDX-License-Identifier: EUPL-1.2
 		<div class="empty-icon">{{template "icon" "database"}}</div>
 		<p class="empty-title">No blob store yet</p>
 		<p class="empty-subtitle text-secondary">A repository needs one to store its files.</p>
-		<div class="empty-action"><a class="btn btn-primary" href="/platform/create/blob-store">{{template "icon" "plus"}} Create blob store</a></div>
+		<div class="empty-action"><a class="btn btn-primary" href="/admin/{{$.Org.Slug}}/create/blob-store">{{template "icon" "plus"}} Create blob store</a></div>
 	</div>
 	{{end}}
 </div>

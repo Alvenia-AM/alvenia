@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alvenia-am/alvenia/internal/admin"
 	"github.com/alvenia-am/alvenia/internal/core/coretest"
 	"github.com/alvenia-am/alvenia/internal/meta"
 	"github.com/alvenia-am/alvenia/internal/meta/metatest"
@@ -40,7 +41,7 @@ func TestTheLiveUpdatesStopWithTheirContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
-	srv, err := server.New(ctx, pool, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir())
+	srv, err := server.New(ctx, pool, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), admin.Storage{Root: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}

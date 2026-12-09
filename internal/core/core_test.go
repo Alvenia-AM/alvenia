@@ -129,11 +129,11 @@ func newFixture(
 		t.Fatal(err)
 	}
 	db := meta.New(pool)
-	bs, err := db.CreateBlobStore(ctx, meta.BlobStore{Name: "default", Type: "file", Config: []byte(`{"path": "` + t.TempDir() + `"}`)})
+	org, err := db.OrganizationBySlug(ctx, meta.DefaultOrganization)
 	if err != nil {
 		t.Fatal(err)
 	}
-	org, err := db.OrganizationBySlug(ctx, meta.DefaultOrganization)
+	bs, err := db.CreateBlobStore(ctx, meta.BlobStore{OrganizationID: org.ID, Name: "default", Type: "file", Config: []byte(`{"path": "` + t.TempDir() + `"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}

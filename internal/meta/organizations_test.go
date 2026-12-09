@@ -56,27 +56,53 @@ func TestARepositoryNameIsUniqueInItsOrganizationOnly(t *testing.T) {
 	}
 }
 
-func TestABlobStoreGrantedAboveServesBelowButNotBeside(t *testing.T) {
-	db, bs, _ := newDB(t)
+func TestABlobStoreServesItsOrganizationAndBelowTheNearestFirst(t *testing.T) {
+	db, _, _ := newDB(t)
 	ctx := context.Background()
 	parent, child, sibling := tree(t, db)
-	if err := db.GrantBlobStore(ctx, bs.ID, parent.ID); err != nil {
-		t.Fatal(err)
-	}
-	for org, want := range map[Organization]int{parent: 1, child: 1, sibling: 0} {
-		stores, err := db.UsableBlobStores(ctx, org.ID)
-		if err != nil || len(stores) != want {
-			t.Errorf("stores usable by %s = %v, %v; want %d", org.Slug, stores, err, want)
+	store := func(o Organization, name string) BlobStore {
+		t.Helper()
+		s, err := db.CreateBlobStore(ctx, BlobStore{OrganizationID: o.ID, Name: name, Type: "file", Config: []byte(`{"path": "/` + o.Slug + `/` + name + `"}`)})
+		if err != nil {
+			t.Fatal(err)
 		}
+		return s
 	}
-	if err := db.RevokeBlobStore(ctx, bs.ID, parent.ID); err != nil {
-		t.Fatal(err)
+	shared, parentDisk := store(parent, "shared"), store(parent, "disk")
+	childDisk := store(child, "disk")
+	if _, err := db.CreateBlobStore(ctx, BlobStore{OrganizationID: parent.ID, Name: "disk", Type: "file", Config: []byte(`{}`)}); !errors.Is(err, ErrConflict) {
+		t.Errorf("a second disk in the ministry = %v, want a conflict", err)
 	}
-	if stores, _ := db.UsableBlobStores(ctx, child.ID); len(stores) != 0 {
-		t.Errorf("stores usable by treasury once revoked = %v", stores)
+	usable := func(o Organization) []int64 {
+		t.Helper()
+		stores, err := db.UsableBlobStores(ctx, o.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []int64
+		for _, s := range stores {
+			ids = append(ids, s.ID)
+		}
+		return ids
 	}
-	if err := db.RevokeBlobStore(ctx, bs.ID, parent.ID); !errors.Is(err, ErrNotFound) {
-		t.Errorf("revoking again = %v, want not found", err)
+	// By name: the treasury's own disk hides the ministry's, and the ministry's shared serves it.
+	if got := usable(child); !slices.Equal(got, []int64{childDisk.ID, shared.ID}) {
+		t.Errorf("stores usable by the treasury = %v, want its disk %d then the shared %d", got, childDisk.ID, shared.ID)
+	}
+	if got := usable(parent); !slices.Equal(got, []int64{parentDisk.ID, shared.ID}) {
+		t.Errorf("stores usable by the ministry = %v, want its own, none of the treasury's", got)
+	}
+	if got := usable(sibling); len(got) != 0 {
+		t.Errorf("stores usable by acme = %v, want none", got)
+	}
+	if got, err := db.BlobStoreByName(ctx, child.ID, "shared"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the ministry's shared read as the treasury's own = %+v, %v; want not found", got, err)
+	}
+	if err := db.DeleteOrganization(ctx, sibling.ID); err != nil {
+		t.Errorf("deleting acme, which has no blob store = %v", err)
+	}
+	if err := db.DeleteOrganization(ctx, child.ID); !errors.Is(err, ErrConflict) {
+		t.Errorf("deleting the treasury with its blob store = %v, want a conflict", err)
 	}
 }
 
@@ -212,8 +238,8 @@ func TestTheMigrationMovesAnInstanceIntoTheDefaultOrganization(t *testing.T) {
 	if repo, err := db.RepositoryByName(ctx, org.ID, "files"); err != nil || repo.Organization != DefaultOrganization {
 		t.Errorf("files = %+v, %v; want it in default", repo, err)
 	}
-	if stores, err := db.UsableBlobStores(ctx, org.ID); err != nil || len(stores) != 1 {
-		t.Errorf("stores usable by default = %v, %v; want the existing one", stores, err)
+	if s, err := db.BlobStoreByName(ctx, org.ID, "default"); err != nil || s.Organization != DefaultOrganization {
+		t.Errorf("blob store default = %+v, %v; want it owned by default", s, err)
 	}
 	var scoped, sessions int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE organization_id = $1), count(*) FILTER (WHERE organization_id IS NULL AND kind = 'session') FROM tokens`,

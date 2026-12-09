@@ -44,7 +44,7 @@ SPDX-License-Identifier: EUPL-1.2
 	{{end}}
 </div>
 {{if not .BlobStores}}
-<div class="alert alert-warning mt-4" role="alert">Hosted and proxy repositories store their files in a blob store, and none is granted to this organization: ask the platform administrator for one.</div>
+<div class="alert alert-warning mt-4" role="alert">Hosted and proxy repositories store their files in a blob store: <a href="/admin/{{$.Org.Slug}}/create/blob-store">create one</a> first.</div>
 {{else}}{{with .Starter}}
 <form class="card mt-4" id="quick-start" method="post" action="/admin/{{$.Org.Slug}}/starter">
 	<input type="hidden" name="format" value="{{$.Data.Format}}">
@@ -61,7 +61,7 @@ SPDX-License-Identifier: EUPL-1.2
 
 {{else}}
 {{if and (ne .Type "group") (not .BlobStores)}}
-<div class="alert alert-warning" role="alert">A {{.Type}} repository stores its files in a blob store, and none is granted to this organization: ask the platform administrator for one.</div>
+<div class="alert alert-warning" role="alert">A {{.Type}} repository stores its files in a blob store: <a href="/admin/{{$.Org.Slug}}/create/blob-store">create one</a> first.</div>
 {{end}}
 <form class="card" method="post" action="/admin/{{$.Org.Slug}}/repositories">
 	<input type="hidden" name="format" value="{{.Format}}">

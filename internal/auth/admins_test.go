@@ -19,11 +19,11 @@ func TestPermissionsAreReadAndGoWithTheirUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := meta.New(pool)
-	bs, err := db.CreateBlobStore(ctx, meta.BlobStore{Name: "default", Type: "file", Config: []byte(`{"path": "/data"}`)})
+	org, err := db.OrganizationBySlug(ctx, meta.DefaultOrganization)
 	if err != nil {
 		t.Fatal(err)
 	}
-	org, err := db.OrganizationBySlug(ctx, meta.DefaultOrganization)
+	bs, err := db.CreateBlobStore(ctx, meta.BlobStore{OrganizationID: org.ID, Name: "default", Type: "file", Config: []byte(`{"path": "/data"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}

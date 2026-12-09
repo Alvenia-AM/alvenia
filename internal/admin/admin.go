@@ -94,22 +94,31 @@ func errMetadataMaxAge() error {
 
 // Admin applies the administration rules.
 type Admin struct {
-	db   *meta.DB
-	auth *auth.Service
-	svc  *core.Service
-	// blobRoot is the directory a file blob store must be created in.
-	blobRoot string
+	db      *meta.DB
+	auth    *auth.Service
+	svc     *core.Service
+	storage Storage
 }
 
-// New builds the rules over the metadata, the users and the served formats; a file blob store is created
-// only under blobRoot, and not at all when blobRoot is not an absolute path.
+// Storage is where the blob stores of the organizations may keep files on the server.
+type Storage struct {
+	// Root holds every directory written for a blob store, in one folder per organization; nothing is written
+	// when it is not an absolute path.
+	Root string
+	// FileStores allows blob stores of type file, for an installation on its own servers; an S3 store may spool
+	// under Root either way.
+	FileStores bool
+}
+
+// New builds the rules over the metadata, the users and the served formats, with what storage allows.
 func New(
 	db *meta.DB,
 	authn *auth.Service,
 	svc *core.Service,
-	blobRoot string,
+	storage Storage,
 ) *Admin {
-	return &Admin{db: db, auth: authn, svc: svc, blobRoot: filepath.Clean(blobRoot)}
+	storage.Root = filepath.Clean(storage.Root)
+	return &Admin{db: db, auth: authn, svc: svc, storage: storage}
 }
 
 // RepositorySpec describes a repository to create, by names rather than ids.

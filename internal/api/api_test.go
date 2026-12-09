@@ -112,17 +112,22 @@ func TestOnlyAdministratorsManage(t *testing.T) {
 func TestThePlatformAdministratorSeesNoOrganizationTheyAreNotIn(t *testing.T) {
 	env := newEnv(t)
 	call(t, env, http.MethodPost, "/api/v1beta/organizations", `{"slug": "acme", "name": "Acme"}`, http.StatusCreated)
-	call(t, env, http.MethodPut, "/api/v1beta/blob-stores/default/grants/acme", "", http.StatusNoContent)
 	if got := call(t, env, http.MethodGet, "/api/v1beta/organizations", "", http.StatusOK); !strings.Contains(got, `"slug":"acme"`) {
 		t.Errorf("the platform administrator lists %s, without acme", got)
 	}
 	call(t, env, http.MethodGet, "/api/v1beta/organizations/acme/repositories", "", http.StatusNotFound)
-	call(t, env, http.MethodPost, "/api/v1beta/organizations/acme/repositories", `{"name": "files", "format": "raw", "type": "hosted", "blob_store": "default"}`, http.StatusNotFound)
+	call(t, env, http.MethodGet, "/api/v1beta/organizations/acme/blob-stores", "", http.StatusNotFound)
+	call(t, env, http.MethodPost, "/api/v1beta/organizations/acme/blob-stores", `{"name": "default", "type": "file", "config": {"path": "default"}}`, http.StatusNotFound)
 
-	// The platform names the organization's administrator, who then manages it alone.
+	// The platform names the organization's administrator, who then manages it alone, its storage included.
 	call(t, env, http.MethodPost, "/api/v1beta/users", `{"username": "ann", "password": "ann-password-long"}`, http.StatusCreated)
 	call(t, env, http.MethodPut, "/api/v1beta/organizations/acme/members/ann", `{"role": "admin"}`, http.StatusNoContent)
 	env.User, env.Password = "ann", "ann-password-long"
+	call(t, env, http.MethodPost, "/api/v1beta/organizations/acme/repositories", `{"name": "files", "format": "raw", "type": "hosted", "blob_store": "default"}`, http.StatusBadRequest)
+	if got := call(t, env, http.MethodPost, "/api/v1beta/organizations/acme/blob-stores", `{"name": "default", "type": "file", "config": {"path": "default"}}`, http.StatusCreated); !strings.Contains(got, `"organization":"acme"`) {
+		t.Errorf("acme's blob store = %s, want it owned by acme", got)
+	}
+	call(t, env, http.MethodGet, "/api/v1beta/organizations/default/blob-stores/default", "", http.StatusNotFound)
 	call(t, env, http.MethodPost, "/api/v1beta/organizations/acme/repositories", `{"name": "files", "format": "raw", "type": "hosted", "blob_store": "default"}`, http.StatusCreated)
 	call(t, env, http.MethodGet, "/api/v1beta/organizations/default/repositories", "", http.StatusNotFound)
 	if got := call(t, env, http.MethodGet, "/api/v1beta/organizations/acme/repositories/files", "", http.StatusOK); !strings.Contains(got, `"url":"/repository/acme/files/"`) {
@@ -134,24 +139,41 @@ func TestThePlatformAdministratorSeesNoOrganizationTheyAreNotIn(t *testing.T) {
 	call(t, env, http.MethodGet, "/api/v1beta/organizations/acme/repositories/files", "", http.StatusNotFound)
 }
 
+func TestASubOrganizationUsesTheBlobStoresAboveWithoutReadingThem(t *testing.T) {
+	env := newEnv(t)
+	call(t, env, http.MethodPost, "/api/v1beta/organizations", `{"slug": "treasury", "name": "Treasury", "parent": "default"}`, http.StatusCreated)
+	call(t, env, http.MethodPost, "/api/v1beta/users", `{"username": "ann", "password": "ann-password-long"}`, http.StatusCreated)
+	call(t, env, http.MethodPut, "/api/v1beta/organizations/treasury/members/ann", `{"role": "admin"}`, http.StatusNoContent)
+
+	env.User, env.Password = "ann", "ann-password-long"
+	list := call(t, env, http.MethodGet, "/api/v1beta/organizations/treasury/blob-stores", "", http.StatusOK)
+	if list != `[{"name":"default","organization":"default","type":"file"}]`+"\n" {
+		t.Errorf("the treasury's blob stores = %s, want default's by name and owner only", list)
+	}
+	call(t, env, http.MethodGet, "/api/v1beta/organizations/treasury/blob-stores/default", "", http.StatusNotFound)
+	call(t, env, http.MethodGet, "/api/v1beta/organizations/default/blob-stores/default", "", http.StatusNotFound)
+	call(t, env, http.MethodPost, "/api/v1beta/organizations/treasury/repositories", `{"name": "files", "format": "raw", "type": "hosted", "blob_store": "default"}`, http.StatusCreated)
+}
+
 func TestBlobStoresHideTheirSecrets(t *testing.T) {
 	env := newEnv(t)
-	call(t, env, http.MethodPost, "/api/v1beta/blob-stores", `{"name": "s3", "type": "s3", "config": {"endpoint": "s3.example.org", "bucket": "b", "access_key": "id", "secret_key": "TOPSECRET"}}`, http.StatusCreated)
-	body := call(t, env, http.MethodGet, "/api/v1beta/blob-stores", "", http.StatusOK)
-	if strings.Contains(body, "TOPSECRET") || strings.Contains(body, "secret_key") {
-		t.Errorf("blob store list leaks the secret key: %s", body)
+	call(t, env, http.MethodPost, "/api/v1beta/organizations/default/blob-stores", `{"name": "s3", "type": "s3", "config": {"endpoint": "s3.example.org", "bucket": "b", "access_key": "id", "secret_key": "TOPSECRET"}}`, http.StatusCreated)
+	for _, path := range []string{"/api/v1beta/organizations/default/blob-stores", "/api/v1beta/organizations/default/blob-stores/s3"} {
+		if body := call(t, env, http.MethodGet, path, "", http.StatusOK); strings.Contains(body, "TOPSECRET") || strings.Contains(body, "secret_key") {
+			t.Errorf("%s leaks the secret key: %s", path, body)
+		}
 	}
-	if !strings.Contains(body, `"bucket":"b"`) {
-		t.Errorf("blob store list lost the non-secret configuration: %s", body)
+	if body := call(t, env, http.MethodGet, "/api/v1beta/organizations/default/blob-stores/s3", "", http.StatusOK); !strings.Contains(body, `"bucket":"b"`) {
+		t.Errorf("the blob store lost its non-secret configuration: %s", body)
 	}
-	call(t, env, http.MethodPost, "/api/v1beta/blob-stores", `{"name": "local", "type": "file", "config": {"path": "`+t.TempDir()+`"}}`, http.StatusCreated)
-	call(t, env, http.MethodPost, "/api/v1beta/blob-stores", `{"name": "s3", "type": "file", "config": {"path": "`+t.TempDir()+`"}}`, http.StatusConflict)
-	call(t, env, http.MethodPost, "/api/v1beta/blob-stores", `{"name": "bad", "type": "ftp", "config": {}}`, http.StatusBadRequest)
-	call(t, env, http.MethodPost, "/api/v1beta/blob-stores", `{"name": "bad", "type": "file", "config": {}, "typo": 1}`, http.StatusBadRequest)
-	call(t, env, http.MethodPost, "/api/v1beta/blob-stores", `{"name": "bad", "type": "file"}`, http.StatusBadRequest)
-	call(t, env, http.MethodPost, "/api/v1beta/blob-stores", `{"name": "bad", "type": "s3", "config": {"endpoint": "s3.example.org"}}`, http.StatusBadRequest)
-	call(t, env, http.MethodPost, "/api/v1beta/blob-stores", `{"name": "bad", "type": "file", "config": {"path": "/tmp/x", "bucket": "b"}}`, http.StatusBadRequest)
-	call(t, env, http.MethodPost, "/api/v1beta/blob-stores", `{"name": "bad", "type": "file", "config": null}`, http.StatusBadRequest)
+	call(t, env, http.MethodPost, "/api/v1beta/organizations/default/blob-stores", `{"name": "local", "type": "file", "config": {"path": "local"}}`, http.StatusCreated)
+	call(t, env, http.MethodPost, "/api/v1beta/organizations/default/blob-stores", `{"name": "s3", "type": "file", "config": {"path": "other"}}`, http.StatusConflict)
+	call(t, env, http.MethodPost, "/api/v1beta/organizations/default/blob-stores", `{"name": "bad", "type": "ftp", "config": {}}`, http.StatusBadRequest)
+	call(t, env, http.MethodPost, "/api/v1beta/organizations/default/blob-stores", `{"name": "bad", "type": "file", "config": {}, "typo": 1}`, http.StatusBadRequest)
+	call(t, env, http.MethodPost, "/api/v1beta/organizations/default/blob-stores", `{"name": "bad", "type": "file"}`, http.StatusBadRequest)
+	call(t, env, http.MethodPost, "/api/v1beta/organizations/default/blob-stores", `{"name": "bad", "type": "s3", "config": {"endpoint": "s3.example.org"}}`, http.StatusBadRequest)
+	call(t, env, http.MethodPost, "/api/v1beta/organizations/default/blob-stores", `{"name": "bad", "type": "file", "config": {"path": "/tmp/x", "bucket": "b"}}`, http.StatusBadRequest)
+	call(t, env, http.MethodPost, "/api/v1beta/organizations/default/blob-stores", `{"name": "bad", "type": "file", "config": null}`, http.StatusBadRequest)
 }
 
 func TestRepositoryCreationIsValidated(t *testing.T) {

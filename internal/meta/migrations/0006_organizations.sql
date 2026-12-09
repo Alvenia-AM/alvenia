@@ -34,14 +34,12 @@ ALTER TABLE repositories ALTER COLUMN organization_id SET NOT NULL;
 ALTER TABLE repositories DROP CONSTRAINT repositories_name_key;
 ALTER TABLE repositories ADD CONSTRAINT repositories_organization_id_name_key UNIQUE (organization_id, name);
 
--- The platform's blob stores are granted to organizations, which store their repositories in them.
-CREATE TABLE blob_store_grants (
-	blob_store_id bigint NOT NULL REFERENCES blob_stores (id) ON DELETE CASCADE,
-	organization_id bigint NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
-	PRIMARY KEY (blob_store_id, organization_id)
-);
-INSERT INTO blob_store_grants (blob_store_id, organization_id)
-	SELECT b.id, o.id FROM blob_stores b, organizations o WHERE o.slug = 'default';
+-- A blob store belongs to an organization, which stores its repositories in it, as may those below it.
+ALTER TABLE blob_stores ADD COLUMN organization_id bigint REFERENCES organizations (id);
+UPDATE blob_stores SET organization_id = (SELECT id FROM organizations WHERE slug = 'default') WHERE organization_id IS NULL;
+ALTER TABLE blob_stores ALTER COLUMN organization_id SET NOT NULL;
+ALTER TABLE blob_stores DROP CONSTRAINT blob_stores_name_key;
+ALTER TABLE blob_stores ADD CONSTRAINT blob_stores_organization_id_name_key UNIQUE (organization_id, name);
 
 -- A token a user issues reaches one organization (and its descendants); a web session reaches the user's.
 ALTER TABLE tokens ADD COLUMN organization_id bigint REFERENCES organizations (id) ON DELETE CASCADE;

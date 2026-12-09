@@ -17,15 +17,33 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for BlobStoreSummaryType.
+const (
+	BlobStoreSummaryTypeFile BlobStoreSummaryType = "file"
+	BlobStoreSummaryTypeS3   BlobStoreSummaryType = "s3"
+)
+
+// Valid indicates whether the value is a known member of the BlobStoreSummaryType enum.
+func (e BlobStoreSummaryType) Valid() bool {
+	switch e {
+	case BlobStoreSummaryTypeFile:
+		return true
+	case BlobStoreSummaryTypeS3:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for FileBlobStoreType.
 const (
-	File FileBlobStoreType = "file"
+	FileBlobStoreTypeFile FileBlobStoreType = "file"
 )
 
 // Valid indicates whether the value is a known member of the FileBlobStoreType enum.
 func (e FileBlobStoreType) Valid() bool {
 	switch e {
-	case File:
+	case FileBlobStoreTypeFile:
 		return true
 	default:
 		return false
@@ -223,13 +241,13 @@ func (e Role) Valid() bool {
 
 // Defines values for S3BlobStoreType.
 const (
-	S3 S3BlobStoreType = "s3"
+	S3BlobStoreTypeS3 S3BlobStoreType = "s3"
 )
 
 // Valid indicates whether the value is a known member of the S3BlobStoreType enum.
 func (e S3BlobStoreType) Valid() bool {
 	switch e {
-	case S3:
+	case S3BlobStoreTypeS3:
 		return true
 	default:
 		return false
@@ -243,6 +261,25 @@ type AnonymousRead = bool
 type BlobStore struct {
 	union json.RawMessage
 }
+
+// BlobStoreOwner The slug of the organization that owns the blob store, the one a repository may use it from or below.
+type BlobStoreOwner = string
+
+// BlobStoreSummary A blob store an organization's repositories may use; what it holds is told for the organization's own only.
+type BlobStoreSummary struct {
+	// Name A repository, user, blob store or token name, safe in a URL path segment.
+	Name Name `json:"name"`
+
+	// Organization The slug of the organization that owns the blob store, the one a repository may use it from or below.
+	Organization *BlobStoreOwner      `json:"organization,omitempty"`
+	Type         BlobStoreSummaryType `json:"type"`
+
+	// Usage What the blob store holds, a blob shared by several assets counted once.
+	Usage *BlobStoreUsage `json:"usage,omitempty"`
+}
+
+// BlobStoreSummaryType defines model for BlobStoreSummary.Type.
+type BlobStoreSummaryType string
 
 // BlobStoreUsage What the blob store holds, a blob shared by several assets counted once.
 type BlobStoreUsage struct {
@@ -260,8 +297,11 @@ type FileBlobStore struct {
 	Config FileBlobStoreConfig `json:"config"`
 
 	// Name A repository, user, blob store or token name, safe in a URL path segment.
-	Name Name              `json:"name"`
-	Type FileBlobStoreType `json:"type"`
+	Name Name `json:"name"`
+
+	// Organization The slug of the organization that owns the blob store, the one a repository may use it from or below.
+	Organization *BlobStoreOwner   `json:"organization,omitempty"`
+	Type         FileBlobStoreType `json:"type"`
 
 	// Usage What the blob store holds, a blob shared by several assets counted once.
 	Usage *BlobStoreUsage `json:"usage,omitempty"`
@@ -520,8 +560,11 @@ type S3BlobStore struct {
 	Config S3BlobStoreConfig `json:"config"`
 
 	// Name A repository, user, blob store or token name, safe in a URL path segment.
-	Name Name            `json:"name"`
-	Type S3BlobStoreType `json:"type"`
+	Name Name `json:"name"`
+
+	// Organization The slug of the organization that owns the blob store, the one a repository may use it from or below.
+	Organization *BlobStoreOwner `json:"organization,omitempty"`
+	Type         S3BlobStoreType `json:"type"`
 
 	// Usage What the blob store holds, a blob shared by several assets counted once.
 	Usage *BlobStoreUsage `json:"usage,omitempty"`
@@ -669,17 +712,17 @@ type TooLarge = Problem
 // Unauthenticated An error, as RFC 9457 describes it.
 type Unauthenticated = Problem
 
-// CreateBlobStoreJSONRequestBody defines body for CreateBlobStore for application/json ContentType.
-type CreateBlobStoreJSONRequestBody = BlobStore
-
-// UpdateBlobStoreJSONRequestBody defines body for UpdateBlobStore for application/json ContentType.
-type UpdateBlobStoreJSONRequestBody = S3BlobStoreSettings
-
 // CreateTokenJSONRequestBody defines body for CreateToken for application/json ContentType.
 type CreateTokenJSONRequestBody = TokenCreate
 
 // CreateOrganizationJSONRequestBody defines body for CreateOrganization for application/json ContentType.
 type CreateOrganizationJSONRequestBody = OrganizationCreate
+
+// CreateBlobStoreJSONRequestBody defines body for CreateBlobStore for application/json ContentType.
+type CreateBlobStoreJSONRequestBody = BlobStore
+
+// UpdateBlobStoreJSONRequestBody defines body for UpdateBlobStore for application/json ContentType.
+type UpdateBlobStoreJSONRequestBody = S3BlobStoreSettings
 
 // SetMemberJSONRequestBody defines body for SetMember for application/json ContentType.
 type SetMemberJSONRequestBody = MemberRole
@@ -1151,65 +1194,6 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 // The interface specification for the client above.
 type ClientInterface interface {
 
-	// ListBlobStores List the blob stores.
-	//
-	// Corresponds with GET /blob-stores (the `ListBlobStores` operationId).
-	ListBlobStores(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CreateBlobStoreWithBody Create a blob store.
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /blob-stores (the `CreateBlobStore` operationId).
-	CreateBlobStoreWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CreateBlobStore Create a blob store.
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /blob-stores (the `CreateBlobStore` operationId).
-	CreateBlobStore(ctx context.Context, body CreateBlobStoreJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// DeleteBlobStore Delete a blob store.
-	//
-	// Refused while a repository uses it or it still holds blobs.
-	//
-	// Corresponds with DELETE /blob-stores/{name} (the `DeleteBlobStore` operationId).
-	DeleteBlobStore(ctx context.Context, name BlobStoreName, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetBlobStore Read a blob store.
-	//
-	// Corresponds with GET /blob-stores/{name} (the `GetBlobStore` operationId).
-	GetBlobStore(ctx context.Context, name BlobStoreName, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// UpdateBlobStoreWithBody Change the settings of an S3 blob store.
-	//
-	// Only its credentials and access settings change; where its data lives (endpoint, bucket, prefix) never does, and a file store, whose only setting is its path, is refused with 400. Every setting is replaced, except the secret key, kept when left out since it is never served.
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with PUT /blob-stores/{name} (the `UpdateBlobStore` operationId).
-	UpdateBlobStoreWithBody(ctx context.Context, name BlobStoreName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// UpdateBlobStore Change the settings of an S3 blob store.
-	//
-	// Only its credentials and access settings change; where its data lives (endpoint, bucket, prefix) never does, and a file store, whose only setting is its path, is refused with 400. Every setting is replaced, except the secret key, kept when left out since it is never served.
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with PUT /blob-stores/{name} (the `UpdateBlobStore` operationId).
-	UpdateBlobStore(ctx context.Context, name BlobStoreName, body UpdateBlobStoreJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// RevokeBlobStore Withdraw a grant; the repositories already in the blob store keep it.
-	//
-	// Corresponds with DELETE /blob-stores/{name}/grants/{org} (the `RevokeBlobStore` operationId).
-	RevokeBlobStore(ctx context.Context, name BlobStoreName, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GrantBlobStore Let an organization, and those below it, put repositories in a blob store.
-	//
-	// Corresponds with PUT /blob-stores/{name}/grants/{org} (the `GrantBlobStore` operationId).
-	GrantBlobStore(ctx context.Context, name BlobStoreName, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// ListTokens List the unexpired tokens the caller issued, never their values.
 	//
 	// Corresponds with GET /me/tokens (the `ListTokens` operationId).
@@ -1270,7 +1254,7 @@ type ClientInterface interface {
 
 	// DeleteOrganization Delete an organization, with its memberships and the tokens issued for it.
 	//
-	// Refused while it has sub-organizations or repositories. A root organization is deleted by the platform administrator; one under a parent, by an administrator of that parent.
+	// Refused while it has sub-organizations, repositories or blob stores. A root organization is deleted by the platform administrator; one under a parent, by an administrator of that parent.
 	//
 	// Corresponds with DELETE /organizations/{org} (the `DeleteOrganization` operationId).
 	DeleteOrganization(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1280,12 +1264,60 @@ type ClientInterface interface {
 	// Corresponds with GET /organizations/{org} (the `GetOrganization` operationId).
 	GetOrganization(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListUsableBlobStores Name the blob stores the organization may put repositories in.
+	// ListBlobStores List the blob stores the organization's repositories may use.
 	//
-	// Those granted to it or to an organization above it; where they are and their credentials stay with the platform.
+	// Its own, and those of the organizations above it, each naming its owner; of two with one name, the nearest serves and the other is not listed. Where a blob store lives and how it is reached are read from the organization that owns it.
 	//
-	// Corresponds with GET /organizations/{org}/blob-stores (the `ListUsableBlobStores` operationId).
-	ListUsableBlobStores(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with GET /organizations/{org}/blob-stores (the `ListBlobStores` operationId).
+	ListBlobStores(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateBlobStoreWithBody Create a blob store of the organization.
+	//
+	// A file store is refused on an instance that keeps no files on its own disks; its path, like the spool directory of an S3 store, is kept inside the organization's folder of the blob root.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /organizations/{org}/blob-stores (the `CreateBlobStore` operationId).
+	CreateBlobStoreWithBody(ctx context.Context, org OrganizationSlug, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateBlobStore Create a blob store of the organization.
+	//
+	// A file store is refused on an instance that keeps no files on its own disks; its path, like the spool directory of an S3 store, is kept inside the organization's folder of the blob root.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /organizations/{org}/blob-stores (the `CreateBlobStore` operationId).
+	CreateBlobStore(ctx context.Context, org OrganizationSlug, body CreateBlobStoreJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteBlobStore Delete a blob store of the organization.
+	//
+	// Refused while a repository, of the organization or of one below, uses it, or while it still holds blobs.
+	//
+	// Corresponds with DELETE /organizations/{org}/blob-stores/{name} (the `DeleteBlobStore` operationId).
+	DeleteBlobStore(ctx context.Context, org OrganizationSlug, name BlobStoreName, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetBlobStore Read a blob store of the organization.
+	//
+	// Corresponds with GET /organizations/{org}/blob-stores/{name} (the `GetBlobStore` operationId).
+	GetBlobStore(ctx context.Context, org OrganizationSlug, name BlobStoreName, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateBlobStoreWithBody Change the settings of an S3 blob store of the organization.
+	//
+	// Only its credentials and access settings change; where its data lives (endpoint, bucket, prefix) never does, and a file store, whose only setting is its path, is refused with 400. Every setting is replaced, except the secret key, kept when left out since it is never served.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /organizations/{org}/blob-stores/{name} (the `UpdateBlobStore` operationId).
+	UpdateBlobStoreWithBody(ctx context.Context, org OrganizationSlug, name BlobStoreName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateBlobStore Change the settings of an S3 blob store of the organization.
+	//
+	// Only its credentials and access settings change; where its data lives (endpoint, bucket, prefix) never does, and a file store, whose only setting is its path, is refused with 400. Every setting is replaced, except the secret key, kept when left out since it is never served.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /organizations/{org}/blob-stores/{name} (the `UpdateBlobStore` operationId).
+	UpdateBlobStore(ctx context.Context, org OrganizationSlug, name BlobStoreName, body UpdateBlobStoreJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListMembers List the members of an organization.
 	//
@@ -1457,155 +1489,6 @@ type ClientInterface interface {
 	UpdateUser(ctx context.Context, username Username, body UpdateUserJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
-// ListBlobStores List the blob stores.
-//
-// Corresponds with GET /blob-stores (the `ListBlobStores` operationId).
-func (c *Client) ListBlobStores(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewListBlobStoresRequest(c.Server)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// CreateBlobStoreWithBody Create a blob store.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with POST /blob-stores (the `CreateBlobStore` operationId).
-func (c *Client) CreateBlobStoreWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCreateBlobStoreRequestWithBody(c.Server, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// CreateBlobStore Create a blob store.
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with POST /blob-stores (the `CreateBlobStore` operationId).
-func (c *Client) CreateBlobStore(ctx context.Context, body CreateBlobStoreJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCreateBlobStoreRequest(c.Server, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// DeleteBlobStore Delete a blob store.
-//
-// Refused while a repository uses it or it still holds blobs.
-//
-// Corresponds with DELETE /blob-stores/{name} (the `DeleteBlobStore` operationId).
-func (c *Client) DeleteBlobStore(ctx context.Context, name BlobStoreName, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewDeleteBlobStoreRequest(c.Server, name)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// GetBlobStore Read a blob store.
-//
-// Corresponds with GET /blob-stores/{name} (the `GetBlobStore` operationId).
-func (c *Client) GetBlobStore(ctx context.Context, name BlobStoreName, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetBlobStoreRequest(c.Server, name)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// UpdateBlobStoreWithBody Change the settings of an S3 blob store.
-//
-// Only its credentials and access settings change; where its data lives (endpoint, bucket, prefix) never does, and a file store, whose only setting is its path, is refused with 400. Every setting is replaced, except the secret key, kept when left out since it is never served.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with PUT /blob-stores/{name} (the `UpdateBlobStore` operationId).
-func (c *Client) UpdateBlobStoreWithBody(ctx context.Context, name BlobStoreName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewUpdateBlobStoreRequestWithBody(c.Server, name, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// UpdateBlobStore Change the settings of an S3 blob store.
-//
-// Only its credentials and access settings change; where its data lives (endpoint, bucket, prefix) never does, and a file store, whose only setting is its path, is refused with 400. Every setting is replaced, except the secret key, kept when left out since it is never served.
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with PUT /blob-stores/{name} (the `UpdateBlobStore` operationId).
-func (c *Client) UpdateBlobStore(ctx context.Context, name BlobStoreName, body UpdateBlobStoreJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewUpdateBlobStoreRequest(c.Server, name, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// RevokeBlobStore Withdraw a grant; the repositories already in the blob store keep it.
-//
-// Corresponds with DELETE /blob-stores/{name}/grants/{org} (the `RevokeBlobStore` operationId).
-func (c *Client) RevokeBlobStore(ctx context.Context, name BlobStoreName, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRevokeBlobStoreRequest(c.Server, name, org)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// GrantBlobStore Let an organization, and those below it, put repositories in a blob store.
-//
-// Corresponds with PUT /blob-stores/{name}/grants/{org} (the `GrantBlobStore` operationId).
-func (c *Client) GrantBlobStore(ctx context.Context, name BlobStoreName, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGrantBlobStoreRequest(c.Server, name, org)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
 // ListTokens List the unexpired tokens the caller issued, never their values.
 //
 // Corresponds with GET /me/tokens (the `ListTokens` operationId).
@@ -1746,7 +1629,7 @@ func (c *Client) CreateOrganization(ctx context.Context, body CreateOrganization
 
 // DeleteOrganization Delete an organization, with its memberships and the tokens issued for it.
 //
-// Refused while it has sub-organizations or repositories. A root organization is deleted by the platform administrator; one under a parent, by an administrator of that parent.
+// Refused while it has sub-organizations, repositories or blob stores. A root organization is deleted by the platform administrator; one under a parent, by an administrator of that parent.
 //
 // Corresponds with DELETE /organizations/{org} (the `DeleteOrganization` operationId).
 func (c *Client) DeleteOrganization(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -1776,13 +1659,121 @@ func (c *Client) GetOrganization(ctx context.Context, org OrganizationSlug, reqE
 	return c.Client.Do(req)
 }
 
-// ListUsableBlobStores Name the blob stores the organization may put repositories in.
+// ListBlobStores List the blob stores the organization's repositories may use.
 //
-// Those granted to it or to an organization above it; where they are and their credentials stay with the platform.
+// Its own, and those of the organizations above it, each naming its owner; of two with one name, the nearest serves and the other is not listed. Where a blob store lives and how it is reached are read from the organization that owns it.
 //
-// Corresponds with GET /organizations/{org}/blob-stores (the `ListUsableBlobStores` operationId).
-func (c *Client) ListUsableBlobStores(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewListUsableBlobStoresRequest(c.Server, org)
+// Corresponds with GET /organizations/{org}/blob-stores (the `ListBlobStores` operationId).
+func (c *Client) ListBlobStores(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListBlobStoresRequest(c.Server, org)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateBlobStoreWithBody Create a blob store of the organization.
+//
+// A file store is refused on an instance that keeps no files on its own disks; its path, like the spool directory of an S3 store, is kept inside the organization's folder of the blob root.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /organizations/{org}/blob-stores (the `CreateBlobStore` operationId).
+func (c *Client) CreateBlobStoreWithBody(ctx context.Context, org OrganizationSlug, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateBlobStoreRequestWithBody(c.Server, org, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateBlobStore Create a blob store of the organization.
+//
+// A file store is refused on an instance that keeps no files on its own disks; its path, like the spool directory of an S3 store, is kept inside the organization's folder of the blob root.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /organizations/{org}/blob-stores (the `CreateBlobStore` operationId).
+func (c *Client) CreateBlobStore(ctx context.Context, org OrganizationSlug, body CreateBlobStoreJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateBlobStoreRequest(c.Server, org, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteBlobStore Delete a blob store of the organization.
+//
+// Refused while a repository, of the organization or of one below, uses it, or while it still holds blobs.
+//
+// Corresponds with DELETE /organizations/{org}/blob-stores/{name} (the `DeleteBlobStore` operationId).
+func (c *Client) DeleteBlobStore(ctx context.Context, org OrganizationSlug, name BlobStoreName, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteBlobStoreRequest(c.Server, org, name)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetBlobStore Read a blob store of the organization.
+//
+// Corresponds with GET /organizations/{org}/blob-stores/{name} (the `GetBlobStore` operationId).
+func (c *Client) GetBlobStore(ctx context.Context, org OrganizationSlug, name BlobStoreName, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetBlobStoreRequest(c.Server, org, name)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateBlobStoreWithBody Change the settings of an S3 blob store of the organization.
+//
+// Only its credentials and access settings change; where its data lives (endpoint, bucket, prefix) never does, and a file store, whose only setting is its path, is refused with 400. Every setting is replaced, except the secret key, kept when left out since it is never served.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /organizations/{org}/blob-stores/{name} (the `UpdateBlobStore` operationId).
+func (c *Client) UpdateBlobStoreWithBody(ctx context.Context, org OrganizationSlug, name BlobStoreName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateBlobStoreRequestWithBody(c.Server, org, name, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateBlobStore Change the settings of an S3 blob store of the organization.
+//
+// Only its credentials and access settings change; where its data lives (endpoint, bucket, prefix) never does, and a file store, whose only setting is its path, is refused with 400. Every setting is replaced, except the secret key, kept when left out since it is never served.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /organizations/{org}/blob-stores/{name} (the `UpdateBlobStore` operationId).
+func (c *Client) UpdateBlobStore(ctx context.Context, org OrganizationSlug, name BlobStoreName, body UpdateBlobStoreJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateBlobStoreRequest(c.Server, org, name, body)
 	if err != nil {
 		return nil, err
 	}
@@ -2212,270 +2203,6 @@ func (c *Client) UpdateUser(ctx context.Context, username Username, body UpdateU
 	return c.Client.Do(req)
 }
 
-// NewListBlobStoresRequest constructs an http.Request for the ListBlobStores method
-func NewListBlobStoresRequest(server string) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/blob-stores"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewCreateBlobStoreRequest calls the generic CreateBlobStore builder with application/json body
-func NewCreateBlobStoreRequest(server string, body CreateBlobStoreJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewCreateBlobStoreRequestWithBody(server, "application/json", bodyReader)
-}
-
-// NewCreateBlobStoreRequestWithBody constructs an http.Request for the CreateBlobStore method, with any body, and a specified content type
-func NewCreateBlobStoreRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/blob-stores"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewDeleteBlobStoreRequest constructs an http.Request for the DeleteBlobStore method
-func NewDeleteBlobStoreRequest(server string, name BlobStoreName) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/blob-stores/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewGetBlobStoreRequest constructs an http.Request for the GetBlobStore method
-func NewGetBlobStoreRequest(server string, name BlobStoreName) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/blob-stores/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewUpdateBlobStoreRequest calls the generic UpdateBlobStore builder with application/json body
-func NewUpdateBlobStoreRequest(server string, name BlobStoreName, body UpdateBlobStoreJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewUpdateBlobStoreRequestWithBody(server, name, "application/json", bodyReader)
-}
-
-// NewUpdateBlobStoreRequestWithBody constructs an http.Request for the UpdateBlobStore method, with any body, and a specified content type
-func NewUpdateBlobStoreRequestWithBody(server string, name BlobStoreName, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/blob-stores/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewRevokeBlobStoreRequest constructs an http.Request for the RevokeBlobStore method
-func NewRevokeBlobStoreRequest(server string, name BlobStoreName, org OrganizationSlug) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam1 string
-
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/blob-stores/" + pathParam0 + "/grants/" + pathParam1
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewGrantBlobStoreRequest constructs an http.Request for the GrantBlobStore method
-func NewGrantBlobStoreRequest(server string, name BlobStoreName, org OrganizationSlug) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam1 string
-
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/blob-stores/" + pathParam0 + "/grants/" + pathParam1
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPut, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
 // NewListTokensRequest constructs an http.Request for the ListTokens method
 func NewListTokensRequest(server string) (*http.Request, error) {
 	var err error
@@ -2739,8 +2466,8 @@ func NewGetOrganizationRequest(server string, org OrganizationSlug) (*http.Reque
 	return req, nil
 }
 
-// NewListUsableBlobStoresRequest constructs an http.Request for the ListUsableBlobStores method
-func NewListUsableBlobStoresRequest(server string, org OrganizationSlug) (*http.Request, error) {
+// NewListBlobStoresRequest constructs an http.Request for the ListBlobStores method
+func NewListBlobStoresRequest(server string, org OrganizationSlug) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -2769,6 +2496,189 @@ func NewListUsableBlobStoresRequest(server string, org OrganizationSlug) (*http.
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewCreateBlobStoreRequest calls the generic CreateBlobStore builder with application/json body
+func NewCreateBlobStoreRequest(server string, org OrganizationSlug, body CreateBlobStoreJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateBlobStoreRequestWithBody(server, org, "application/json", bodyReader)
+}
+
+// NewCreateBlobStoreRequestWithBody constructs an http.Request for the CreateBlobStore method, with any body, and a specified content type
+func NewCreateBlobStoreRequestWithBody(server string, org OrganizationSlug, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/organizations/" + pathParam0 + "/blob-stores"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDeleteBlobStoreRequest constructs an http.Request for the DeleteBlobStore method
+func NewDeleteBlobStoreRequest(server string, org OrganizationSlug, name BlobStoreName) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/organizations/" + pathParam0 + "/blob-stores/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetBlobStoreRequest constructs an http.Request for the GetBlobStore method
+func NewGetBlobStoreRequest(server string, org OrganizationSlug, name BlobStoreName) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/organizations/" + pathParam0 + "/blob-stores/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateBlobStoreRequest calls the generic UpdateBlobStore builder with application/json body
+func NewUpdateBlobStoreRequest(server string, org OrganizationSlug, name BlobStoreName, body UpdateBlobStoreJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateBlobStoreRequestWithBody(server, org, name, "application/json", bodyReader)
+}
+
+// NewUpdateBlobStoreRequestWithBody constructs an http.Request for the UpdateBlobStore method, with any body, and a specified content type
+func NewUpdateBlobStoreRequestWithBody(server string, org OrganizationSlug, name BlobStoreName, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/organizations/" + pathParam0 + "/blob-stores/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -3597,75 +3507,6 @@ func WithBaseURL(baseURL string) ClientOption {
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
 
-	// ListBlobStoresWithResponse List the blob stores.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /blob-stores (the `ListBlobStores` operationId).
-	ListBlobStoresWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListBlobStoresResponse, error)
-
-	// CreateBlobStoreWithBodyWithResponse Create a blob store.
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /blob-stores (the `CreateBlobStore` operationId).
-	CreateBlobStoreWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateBlobStoreResponse, error)
-
-	// CreateBlobStoreWithResponse Create a blob store.
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /blob-stores (the `CreateBlobStore` operationId).
-	CreateBlobStoreWithResponse(ctx context.Context, body CreateBlobStoreJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateBlobStoreResponse, error)
-
-	// DeleteBlobStoreWithResponse Delete a blob store.
-	//
-	// Refused while a repository uses it or it still holds blobs.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with DELETE /blob-stores/{name} (the `DeleteBlobStore` operationId).
-	DeleteBlobStoreWithResponse(ctx context.Context, name BlobStoreName, reqEditors ...RequestEditorFn) (*DeleteBlobStoreResponse, error)
-
-	// GetBlobStoreWithResponse Read a blob store.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /blob-stores/{name} (the `GetBlobStore` operationId).
-	GetBlobStoreWithResponse(ctx context.Context, name BlobStoreName, reqEditors ...RequestEditorFn) (*GetBlobStoreResponse, error)
-
-	// UpdateBlobStoreWithBodyWithResponse Change the settings of an S3 blob store.
-	//
-	// Only its credentials and access settings change; where its data lives (endpoint, bucket, prefix) never does, and a file store, whose only setting is its path, is refused with 400. Every setting is replaced, except the secret key, kept when left out since it is never served.
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PUT /blob-stores/{name} (the `UpdateBlobStore` operationId).
-	UpdateBlobStoreWithBodyWithResponse(ctx context.Context, name BlobStoreName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateBlobStoreResponse, error)
-
-	// UpdateBlobStoreWithResponse Change the settings of an S3 blob store.
-	//
-	// Only its credentials and access settings change; where its data lives (endpoint, bucket, prefix) never does, and a file store, whose only setting is its path, is refused with 400. Every setting is replaced, except the secret key, kept when left out since it is never served.
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PUT /blob-stores/{name} (the `UpdateBlobStore` operationId).
-	UpdateBlobStoreWithResponse(ctx context.Context, name BlobStoreName, body UpdateBlobStoreJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateBlobStoreResponse, error)
-
-	// RevokeBlobStoreWithResponse Withdraw a grant; the repositories already in the blob store keep it.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with DELETE /blob-stores/{name}/grants/{org} (the `RevokeBlobStore` operationId).
-	RevokeBlobStoreWithResponse(ctx context.Context, name BlobStoreName, org OrganizationSlug, reqEditors ...RequestEditorFn) (*RevokeBlobStoreResponse, error)
-
-	// GrantBlobStoreWithResponse Let an organization, and those below it, put repositories in a blob store.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PUT /blob-stores/{name}/grants/{org} (the `GrantBlobStore` operationId).
-	GrantBlobStoreWithResponse(ctx context.Context, name BlobStoreName, org OrganizationSlug, reqEditors ...RequestEditorFn) (*GrantBlobStoreResponse, error)
-
 	// ListTokensWithResponse List the unexpired tokens the caller issued, never their values.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -3734,7 +3575,7 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteOrganizationWithResponse Delete an organization, with its memberships and the tokens issued for it.
 	//
-	// Refused while it has sub-organizations or repositories. A root organization is deleted by the platform administrator; one under a parent, by an administrator of that parent.
+	// Refused while it has sub-organizations, repositories or blob stores. A root organization is deleted by the platform administrator; one under a parent, by an administrator of that parent.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -3748,14 +3589,66 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /organizations/{org} (the `GetOrganization` operationId).
 	GetOrganizationWithResponse(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*GetOrganizationResponse, error)
 
-	// ListUsableBlobStoresWithResponse Name the blob stores the organization may put repositories in.
+	// ListBlobStoresWithResponse List the blob stores the organization's repositories may use.
 	//
-	// Those granted to it or to an organization above it; where they are and their credentials stay with the platform.
+	// Its own, and those of the organizations above it, each naming its owner; of two with one name, the nearest serves and the other is not listed. Where a blob store lives and how it is reached are read from the organization that owns it.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with GET /organizations/{org}/blob-stores (the `ListUsableBlobStores` operationId).
-	ListUsableBlobStoresWithResponse(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*ListUsableBlobStoresResponse, error)
+	// Corresponds with GET /organizations/{org}/blob-stores (the `ListBlobStores` operationId).
+	ListBlobStoresWithResponse(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*ListBlobStoresResponse, error)
+
+	// CreateBlobStoreWithBodyWithResponse Create a blob store of the organization.
+	//
+	// A file store is refused on an instance that keeps no files on its own disks; its path, like the spool directory of an S3 store, is kept inside the organization's folder of the blob root.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /organizations/{org}/blob-stores (the `CreateBlobStore` operationId).
+	CreateBlobStoreWithBodyWithResponse(ctx context.Context, org OrganizationSlug, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateBlobStoreResponse, error)
+
+	// CreateBlobStoreWithResponse Create a blob store of the organization.
+	//
+	// A file store is refused on an instance that keeps no files on its own disks; its path, like the spool directory of an S3 store, is kept inside the organization's folder of the blob root.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /organizations/{org}/blob-stores (the `CreateBlobStore` operationId).
+	CreateBlobStoreWithResponse(ctx context.Context, org OrganizationSlug, body CreateBlobStoreJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateBlobStoreResponse, error)
+
+	// DeleteBlobStoreWithResponse Delete a blob store of the organization.
+	//
+	// Refused while a repository, of the organization or of one below, uses it, or while it still holds blobs.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /organizations/{org}/blob-stores/{name} (the `DeleteBlobStore` operationId).
+	DeleteBlobStoreWithResponse(ctx context.Context, org OrganizationSlug, name BlobStoreName, reqEditors ...RequestEditorFn) (*DeleteBlobStoreResponse, error)
+
+	// GetBlobStoreWithResponse Read a blob store of the organization.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /organizations/{org}/blob-stores/{name} (the `GetBlobStore` operationId).
+	GetBlobStoreWithResponse(ctx context.Context, org OrganizationSlug, name BlobStoreName, reqEditors ...RequestEditorFn) (*GetBlobStoreResponse, error)
+
+	// UpdateBlobStoreWithBodyWithResponse Change the settings of an S3 blob store of the organization.
+	//
+	// Only its credentials and access settings change; where its data lives (endpoint, bucket, prefix) never does, and a file store, whose only setting is its path, is refused with 400. Every setting is replaced, except the secret key, kept when left out since it is never served.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /organizations/{org}/blob-stores/{name} (the `UpdateBlobStore` operationId).
+	UpdateBlobStoreWithBodyWithResponse(ctx context.Context, org OrganizationSlug, name BlobStoreName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateBlobStoreResponse, error)
+
+	// UpdateBlobStoreWithResponse Change the settings of an S3 blob store of the organization.
+	//
+	// Only its credentials and access settings change; where its data lives (endpoint, bucket, prefix) never does, and a file store, whose only setting is its path, is refused with 400. Every setting is replaced, except the secret key, kept when left out since it is never served.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /organizations/{org}/blob-stores/{name} (the `UpdateBlobStore` operationId).
+	UpdateBlobStoreWithResponse(ctx context.Context, org OrganizationSlug, name BlobStoreName, body UpdateBlobStoreJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateBlobStoreResponse, error)
 
 	// ListMembersWithResponse List the members of an organization.
 	//
@@ -3947,524 +3840,6 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /users/{username} (the `UpdateUser` operationId).
 	UpdateUserWithResponse(ctx context.Context, username Username, body UpdateUserJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateUserResponse, error)
-}
-
-// ListBlobStoresResponse401Headers the declared response headers of an HTTP 401 response for ListBlobStores
-type ListBlobStoresResponse401Headers struct {
-	WWWAuthenticate *string
-}
-
-type ListBlobStoresResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *[]BlobStore
-	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
-	ApplicationproblemJSON401 *Unauthenticated
-	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
-	ApplicationproblemJSON403 *Forbidden
-	// Headers401 the parsed response headers for an HTTP 401 response
-	Headers401 *ListBlobStoresResponse401Headers
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r ListBlobStoresResponse) GetJSON200() *[]BlobStore {
-	return r.JSON200
-}
-
-// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
-func (r ListBlobStoresResponse) GetApplicationproblemJSON401() *Unauthenticated {
-	return r.ApplicationproblemJSON401
-}
-
-// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
-func (r ListBlobStoresResponse) GetApplicationproblemJSON403() *Forbidden {
-	return r.ApplicationproblemJSON403
-}
-
-// GetBody returns the raw response body bytes
-func (r ListBlobStoresResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r ListBlobStoresResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r ListBlobStoresResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r ListBlobStoresResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-// CreateBlobStoreResponse401Headers the declared response headers of an HTTP 401 response for CreateBlobStore
-type CreateBlobStoreResponse401Headers struct {
-	WWWAuthenticate *string
-}
-
-type CreateBlobStoreResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON201 the response for an HTTP 201 `application/json` response
-	JSON201 *BlobStore
-	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
-	ApplicationproblemJSON400 *Invalid
-	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
-	ApplicationproblemJSON401 *Unauthenticated
-	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
-	ApplicationproblemJSON403 *Forbidden
-	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
-	ApplicationproblemJSON409 *Conflict
-	// ApplicationproblemJSON413 the response for an HTTP 413 `application/problem+json` response
-	ApplicationproblemJSON413 *TooLarge
-	// Headers401 the parsed response headers for an HTTP 401 response
-	Headers401 *CreateBlobStoreResponse401Headers
-}
-
-// GetJSON201 returns the response for an HTTP 201 `application/json` response
-func (r CreateBlobStoreResponse) GetJSON201() *BlobStore {
-	return r.JSON201
-}
-
-// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
-func (r CreateBlobStoreResponse) GetApplicationproblemJSON400() *Invalid {
-	return r.ApplicationproblemJSON400
-}
-
-// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
-func (r CreateBlobStoreResponse) GetApplicationproblemJSON401() *Unauthenticated {
-	return r.ApplicationproblemJSON401
-}
-
-// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
-func (r CreateBlobStoreResponse) GetApplicationproblemJSON403() *Forbidden {
-	return r.ApplicationproblemJSON403
-}
-
-// GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
-func (r CreateBlobStoreResponse) GetApplicationproblemJSON409() *Conflict {
-	return r.ApplicationproblemJSON409
-}
-
-// GetApplicationproblemJSON413 returns the response for an HTTP 413 `application/problem+json` response
-func (r CreateBlobStoreResponse) GetApplicationproblemJSON413() *TooLarge {
-	return r.ApplicationproblemJSON413
-}
-
-// GetBody returns the raw response body bytes
-func (r CreateBlobStoreResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r CreateBlobStoreResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r CreateBlobStoreResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r CreateBlobStoreResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-// DeleteBlobStoreResponse401Headers the declared response headers of an HTTP 401 response for DeleteBlobStore
-type DeleteBlobStoreResponse401Headers struct {
-	WWWAuthenticate *string
-}
-
-type DeleteBlobStoreResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
-	ApplicationproblemJSON400 *Invalid
-	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
-	ApplicationproblemJSON401 *Unauthenticated
-	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
-	ApplicationproblemJSON403 *Forbidden
-	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
-	ApplicationproblemJSON404 *NotFound
-	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
-	ApplicationproblemJSON409 *Conflict
-	// Headers401 the parsed response headers for an HTTP 401 response
-	Headers401 *DeleteBlobStoreResponse401Headers
-}
-
-// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
-func (r DeleteBlobStoreResponse) GetApplicationproblemJSON400() *Invalid {
-	return r.ApplicationproblemJSON400
-}
-
-// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
-func (r DeleteBlobStoreResponse) GetApplicationproblemJSON401() *Unauthenticated {
-	return r.ApplicationproblemJSON401
-}
-
-// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
-func (r DeleteBlobStoreResponse) GetApplicationproblemJSON403() *Forbidden {
-	return r.ApplicationproblemJSON403
-}
-
-// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
-func (r DeleteBlobStoreResponse) GetApplicationproblemJSON404() *NotFound {
-	return r.ApplicationproblemJSON404
-}
-
-// GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
-func (r DeleteBlobStoreResponse) GetApplicationproblemJSON409() *Conflict {
-	return r.ApplicationproblemJSON409
-}
-
-// GetBody returns the raw response body bytes
-func (r DeleteBlobStoreResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r DeleteBlobStoreResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r DeleteBlobStoreResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r DeleteBlobStoreResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-// GetBlobStoreResponse401Headers the declared response headers of an HTTP 401 response for GetBlobStore
-type GetBlobStoreResponse401Headers struct {
-	WWWAuthenticate *string
-}
-
-type GetBlobStoreResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *BlobStore
-	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
-	ApplicationproblemJSON400 *Invalid
-	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
-	ApplicationproblemJSON401 *Unauthenticated
-	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
-	ApplicationproblemJSON403 *Forbidden
-	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
-	ApplicationproblemJSON404 *NotFound
-	// Headers401 the parsed response headers for an HTTP 401 response
-	Headers401 *GetBlobStoreResponse401Headers
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r GetBlobStoreResponse) GetJSON200() *BlobStore {
-	return r.JSON200
-}
-
-// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
-func (r GetBlobStoreResponse) GetApplicationproblemJSON400() *Invalid {
-	return r.ApplicationproblemJSON400
-}
-
-// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
-func (r GetBlobStoreResponse) GetApplicationproblemJSON401() *Unauthenticated {
-	return r.ApplicationproblemJSON401
-}
-
-// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
-func (r GetBlobStoreResponse) GetApplicationproblemJSON403() *Forbidden {
-	return r.ApplicationproblemJSON403
-}
-
-// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
-func (r GetBlobStoreResponse) GetApplicationproblemJSON404() *NotFound {
-	return r.ApplicationproblemJSON404
-}
-
-// GetBody returns the raw response body bytes
-func (r GetBlobStoreResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r GetBlobStoreResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r GetBlobStoreResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r GetBlobStoreResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-// UpdateBlobStoreResponse401Headers the declared response headers of an HTTP 401 response for UpdateBlobStore
-type UpdateBlobStoreResponse401Headers struct {
-	WWWAuthenticate *string
-}
-
-type UpdateBlobStoreResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *BlobStore
-	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
-	ApplicationproblemJSON400 *Invalid
-	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
-	ApplicationproblemJSON401 *Unauthenticated
-	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
-	ApplicationproblemJSON403 *Forbidden
-	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
-	ApplicationproblemJSON404 *NotFound
-	// ApplicationproblemJSON413 the response for an HTTP 413 `application/problem+json` response
-	ApplicationproblemJSON413 *TooLarge
-	// Headers401 the parsed response headers for an HTTP 401 response
-	Headers401 *UpdateBlobStoreResponse401Headers
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r UpdateBlobStoreResponse) GetJSON200() *BlobStore {
-	return r.JSON200
-}
-
-// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
-func (r UpdateBlobStoreResponse) GetApplicationproblemJSON400() *Invalid {
-	return r.ApplicationproblemJSON400
-}
-
-// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
-func (r UpdateBlobStoreResponse) GetApplicationproblemJSON401() *Unauthenticated {
-	return r.ApplicationproblemJSON401
-}
-
-// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
-func (r UpdateBlobStoreResponse) GetApplicationproblemJSON403() *Forbidden {
-	return r.ApplicationproblemJSON403
-}
-
-// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
-func (r UpdateBlobStoreResponse) GetApplicationproblemJSON404() *NotFound {
-	return r.ApplicationproblemJSON404
-}
-
-// GetApplicationproblemJSON413 returns the response for an HTTP 413 `application/problem+json` response
-func (r UpdateBlobStoreResponse) GetApplicationproblemJSON413() *TooLarge {
-	return r.ApplicationproblemJSON413
-}
-
-// GetBody returns the raw response body bytes
-func (r UpdateBlobStoreResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r UpdateBlobStoreResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r UpdateBlobStoreResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r UpdateBlobStoreResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-// RevokeBlobStoreResponse401Headers the declared response headers of an HTTP 401 response for RevokeBlobStore
-type RevokeBlobStoreResponse401Headers struct {
-	WWWAuthenticate *string
-}
-
-type RevokeBlobStoreResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
-	ApplicationproblemJSON400 *Invalid
-	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
-	ApplicationproblemJSON401 *Unauthenticated
-	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
-	ApplicationproblemJSON403 *Forbidden
-	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
-	ApplicationproblemJSON404 *NotFound
-	// Headers401 the parsed response headers for an HTTP 401 response
-	Headers401 *RevokeBlobStoreResponse401Headers
-}
-
-// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
-func (r RevokeBlobStoreResponse) GetApplicationproblemJSON400() *Invalid {
-	return r.ApplicationproblemJSON400
-}
-
-// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
-func (r RevokeBlobStoreResponse) GetApplicationproblemJSON401() *Unauthenticated {
-	return r.ApplicationproblemJSON401
-}
-
-// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
-func (r RevokeBlobStoreResponse) GetApplicationproblemJSON403() *Forbidden {
-	return r.ApplicationproblemJSON403
-}
-
-// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
-func (r RevokeBlobStoreResponse) GetApplicationproblemJSON404() *NotFound {
-	return r.ApplicationproblemJSON404
-}
-
-// GetBody returns the raw response body bytes
-func (r RevokeBlobStoreResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r RevokeBlobStoreResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r RevokeBlobStoreResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r RevokeBlobStoreResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-// GrantBlobStoreResponse401Headers the declared response headers of an HTTP 401 response for GrantBlobStore
-type GrantBlobStoreResponse401Headers struct {
-	WWWAuthenticate *string
-}
-
-type GrantBlobStoreResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
-	ApplicationproblemJSON400 *Invalid
-	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
-	ApplicationproblemJSON401 *Unauthenticated
-	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
-	ApplicationproblemJSON403 *Forbidden
-	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
-	ApplicationproblemJSON404 *NotFound
-	// Headers401 the parsed response headers for an HTTP 401 response
-	Headers401 *GrantBlobStoreResponse401Headers
-}
-
-// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
-func (r GrantBlobStoreResponse) GetApplicationproblemJSON400() *Invalid {
-	return r.ApplicationproblemJSON400
-}
-
-// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
-func (r GrantBlobStoreResponse) GetApplicationproblemJSON401() *Unauthenticated {
-	return r.ApplicationproblemJSON401
-}
-
-// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
-func (r GrantBlobStoreResponse) GetApplicationproblemJSON403() *Forbidden {
-	return r.ApplicationproblemJSON403
-}
-
-// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
-func (r GrantBlobStoreResponse) GetApplicationproblemJSON404() *NotFound {
-	return r.ApplicationproblemJSON404
-}
-
-// GetBody returns the raw response body bytes
-func (r GrantBlobStoreResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r GrantBlobStoreResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r GrantBlobStoreResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r GrantBlobStoreResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
 }
 
 // ListTokensResponse401Headers the declared response headers of an HTTP 401 response for ListTokens
@@ -5005,53 +4380,46 @@ func (r GetOrganizationResponse) ContentType() string {
 	return ""
 }
 
-// ListUsableBlobStoresResponse401Headers the declared response headers of an HTTP 401 response for ListUsableBlobStores
-type ListUsableBlobStoresResponse401Headers struct {
+// ListBlobStoresResponse401Headers the declared response headers of an HTTP 401 response for ListBlobStores
+type ListBlobStoresResponse401Headers struct {
 	WWWAuthenticate *string
 }
 
-type ListUsableBlobStoresResponse struct {
+type ListBlobStoresResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *[]Name
-	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
-	ApplicationproblemJSON400 *Invalid
+	JSON200 *[]BlobStoreSummary
 	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
 	ApplicationproblemJSON401 *Unauthenticated
 	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
 	ApplicationproblemJSON404 *NotFound
 	// Headers401 the parsed response headers for an HTTP 401 response
-	Headers401 *ListUsableBlobStoresResponse401Headers
+	Headers401 *ListBlobStoresResponse401Headers
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r ListUsableBlobStoresResponse) GetJSON200() *[]Name {
+func (r ListBlobStoresResponse) GetJSON200() *[]BlobStoreSummary {
 	return r.JSON200
 }
 
-// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
-func (r ListUsableBlobStoresResponse) GetApplicationproblemJSON400() *Invalid {
-	return r.ApplicationproblemJSON400
-}
-
 // GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
-func (r ListUsableBlobStoresResponse) GetApplicationproblemJSON401() *Unauthenticated {
+func (r ListBlobStoresResponse) GetApplicationproblemJSON401() *Unauthenticated {
 	return r.ApplicationproblemJSON401
 }
 
 // GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
-func (r ListUsableBlobStoresResponse) GetApplicationproblemJSON404() *NotFound {
+func (r ListBlobStoresResponse) GetApplicationproblemJSON404() *NotFound {
 	return r.ApplicationproblemJSON404
 }
 
 // GetBody returns the raw response body bytes
-func (r ListUsableBlobStoresResponse) GetBody() []byte {
+func (r ListBlobStoresResponse) GetBody() []byte {
 	return r.Body
 }
 
 // Status returns HTTPResponse.Status
-func (r ListUsableBlobStoresResponse) Status() string {
+func (r ListBlobStoresResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
 	}
@@ -5059,7 +4427,7 @@ func (r ListUsableBlobStoresResponse) Status() string {
 }
 
 // StatusCode returns HTTPResponse.StatusCode
-func (r ListUsableBlobStoresResponse) StatusCode() int {
+func (r ListBlobStoresResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -5067,7 +4435,304 @@ func (r ListUsableBlobStoresResponse) StatusCode() int {
 }
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r ListUsableBlobStoresResponse) ContentType() string {
+func (r ListBlobStoresResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// CreateBlobStoreResponse401Headers the declared response headers of an HTTP 401 response for CreateBlobStore
+type CreateBlobStoreResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type CreateBlobStoreResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *BlobStore
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *Invalid
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthenticated
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
+	ApplicationproblemJSON409 *Conflict
+	// ApplicationproblemJSON413 the response for an HTTP 413 `application/problem+json` response
+	ApplicationproblemJSON413 *TooLarge
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *CreateBlobStoreResponse401Headers
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateBlobStoreResponse) GetJSON201() *BlobStore {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r CreateBlobStoreResponse) GetApplicationproblemJSON400() *Invalid {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r CreateBlobStoreResponse) GetApplicationproblemJSON401() *Unauthenticated {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r CreateBlobStoreResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
+func (r CreateBlobStoreResponse) GetApplicationproblemJSON409() *Conflict {
+	return r.ApplicationproblemJSON409
+}
+
+// GetApplicationproblemJSON413 returns the response for an HTTP 413 `application/problem+json` response
+func (r CreateBlobStoreResponse) GetApplicationproblemJSON413() *TooLarge {
+	return r.ApplicationproblemJSON413
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateBlobStoreResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateBlobStoreResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateBlobStoreResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateBlobStoreResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// DeleteBlobStoreResponse401Headers the declared response headers of an HTTP 401 response for DeleteBlobStore
+type DeleteBlobStoreResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type DeleteBlobStoreResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *Invalid
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthenticated
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
+	ApplicationproblemJSON409 *Conflict
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *DeleteBlobStoreResponse401Headers
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r DeleteBlobStoreResponse) GetApplicationproblemJSON400() *Invalid {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r DeleteBlobStoreResponse) GetApplicationproblemJSON401() *Unauthenticated {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r DeleteBlobStoreResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
+func (r DeleteBlobStoreResponse) GetApplicationproblemJSON409() *Conflict {
+	return r.ApplicationproblemJSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteBlobStoreResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteBlobStoreResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteBlobStoreResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteBlobStoreResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetBlobStoreResponse401Headers the declared response headers of an HTTP 401 response for GetBlobStore
+type GetBlobStoreResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type GetBlobStoreResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BlobStore
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *Invalid
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthenticated
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *GetBlobStoreResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetBlobStoreResponse) GetJSON200() *BlobStore {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r GetBlobStoreResponse) GetApplicationproblemJSON400() *Invalid {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r GetBlobStoreResponse) GetApplicationproblemJSON401() *Unauthenticated {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r GetBlobStoreResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetBlobStoreResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetBlobStoreResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetBlobStoreResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetBlobStoreResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// UpdateBlobStoreResponse401Headers the declared response headers of an HTTP 401 response for UpdateBlobStore
+type UpdateBlobStoreResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type UpdateBlobStoreResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BlobStore
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *Invalid
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthenticated
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSON413 the response for an HTTP 413 `application/problem+json` response
+	ApplicationproblemJSON413 *TooLarge
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *UpdateBlobStoreResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateBlobStoreResponse) GetJSON200() *BlobStore {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r UpdateBlobStoreResponse) GetApplicationproblemJSON400() *Invalid {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r UpdateBlobStoreResponse) GetApplicationproblemJSON401() *Unauthenticated {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r UpdateBlobStoreResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSON413 returns the response for an HTTP 413 `application/problem+json` response
+func (r UpdateBlobStoreResponse) GetApplicationproblemJSON413() *TooLarge {
+	return r.ApplicationproblemJSON413
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateBlobStoreResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateBlobStoreResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateBlobStoreResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateBlobStoreResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -6421,129 +6086,6 @@ func (r UpdateUserResponse) ContentType() string {
 	return ""
 }
 
-// ListBlobStoresWithResponse List the blob stores.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /blob-stores (the `ListBlobStores` operationId).
-func (c *ClientWithResponses) ListBlobStoresWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListBlobStoresResponse, error) {
-	rsp, err := c.ListBlobStores(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListBlobStoresResponse(rsp)
-}
-
-// CreateBlobStoreWithBodyWithResponse Create a blob store.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /blob-stores (the `CreateBlobStore` operationId).
-func (c *ClientWithResponses) CreateBlobStoreWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateBlobStoreResponse, error) {
-	rsp, err := c.CreateBlobStoreWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateBlobStoreResponse(rsp)
-}
-
-// CreateBlobStoreWithResponse Create a blob store.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /blob-stores (the `CreateBlobStore` operationId).
-func (c *ClientWithResponses) CreateBlobStoreWithResponse(ctx context.Context, body CreateBlobStoreJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateBlobStoreResponse, error) {
-	rsp, err := c.CreateBlobStore(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateBlobStoreResponse(rsp)
-}
-
-// DeleteBlobStoreWithResponse Delete a blob store.
-//
-// Refused while a repository uses it or it still holds blobs.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /blob-stores/{name} (the `DeleteBlobStore` operationId).
-func (c *ClientWithResponses) DeleteBlobStoreWithResponse(ctx context.Context, name BlobStoreName, reqEditors ...RequestEditorFn) (*DeleteBlobStoreResponse, error) {
-	rsp, err := c.DeleteBlobStore(ctx, name, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDeleteBlobStoreResponse(rsp)
-}
-
-// GetBlobStoreWithResponse Read a blob store.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /blob-stores/{name} (the `GetBlobStore` operationId).
-func (c *ClientWithResponses) GetBlobStoreWithResponse(ctx context.Context, name BlobStoreName, reqEditors ...RequestEditorFn) (*GetBlobStoreResponse, error) {
-	rsp, err := c.GetBlobStore(ctx, name, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetBlobStoreResponse(rsp)
-}
-
-// UpdateBlobStoreWithBodyWithResponse Change the settings of an S3 blob store.
-//
-// Only its credentials and access settings change; where its data lives (endpoint, bucket, prefix) never does, and a file store, whose only setting is its path, is refused with 400. Every setting is replaced, except the secret key, kept when left out since it is never served.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /blob-stores/{name} (the `UpdateBlobStore` operationId).
-func (c *ClientWithResponses) UpdateBlobStoreWithBodyWithResponse(ctx context.Context, name BlobStoreName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateBlobStoreResponse, error) {
-	rsp, err := c.UpdateBlobStoreWithBody(ctx, name, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseUpdateBlobStoreResponse(rsp)
-}
-
-// UpdateBlobStoreWithResponse Change the settings of an S3 blob store.
-//
-// Only its credentials and access settings change; where its data lives (endpoint, bucket, prefix) never does, and a file store, whose only setting is its path, is refused with 400. Every setting is replaced, except the secret key, kept when left out since it is never served.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /blob-stores/{name} (the `UpdateBlobStore` operationId).
-func (c *ClientWithResponses) UpdateBlobStoreWithResponse(ctx context.Context, name BlobStoreName, body UpdateBlobStoreJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateBlobStoreResponse, error) {
-	rsp, err := c.UpdateBlobStore(ctx, name, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseUpdateBlobStoreResponse(rsp)
-}
-
-// RevokeBlobStoreWithResponse Withdraw a grant; the repositories already in the blob store keep it.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /blob-stores/{name}/grants/{org} (the `RevokeBlobStore` operationId).
-func (c *ClientWithResponses) RevokeBlobStoreWithResponse(ctx context.Context, name BlobStoreName, org OrganizationSlug, reqEditors ...RequestEditorFn) (*RevokeBlobStoreResponse, error) {
-	rsp, err := c.RevokeBlobStore(ctx, name, org, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRevokeBlobStoreResponse(rsp)
-}
-
-// GrantBlobStoreWithResponse Let an organization, and those below it, put repositories in a blob store.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /blob-stores/{name}/grants/{org} (the `GrantBlobStore` operationId).
-func (c *ClientWithResponses) GrantBlobStoreWithResponse(ctx context.Context, name BlobStoreName, org OrganizationSlug, reqEditors ...RequestEditorFn) (*GrantBlobStoreResponse, error) {
-	rsp, err := c.GrantBlobStore(ctx, name, org, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGrantBlobStoreResponse(rsp)
-}
-
 // ListTokensWithResponse List the unexpired tokens the caller issued, never their values.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -6660,7 +6202,7 @@ func (c *ClientWithResponses) CreateOrganizationWithResponse(ctx context.Context
 
 // DeleteOrganizationWithResponse Delete an organization, with its memberships and the tokens issued for it.
 //
-// Refused while it has sub-organizations or repositories. A root organization is deleted by the platform administrator; one under a parent, by an administrator of that parent.
+// Refused while it has sub-organizations, repositories or blob stores. A root organization is deleted by the platform administrator; one under a parent, by an administrator of that parent.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -6686,19 +6228,107 @@ func (c *ClientWithResponses) GetOrganizationWithResponse(ctx context.Context, o
 	return ParseGetOrganizationResponse(rsp)
 }
 
-// ListUsableBlobStoresWithResponse Name the blob stores the organization may put repositories in.
+// ListBlobStoresWithResponse List the blob stores the organization's repositories may use.
 //
-// Those granted to it or to an organization above it; where they are and their credentials stay with the platform.
+// Its own, and those of the organizations above it, each naming its owner; of two with one name, the nearest serves and the other is not listed. Where a blob store lives and how it is reached are read from the organization that owns it.
 //
 // Returns a wrapper object for the known response body format(s).
 //
-// Corresponds with GET /organizations/{org}/blob-stores (the `ListUsableBlobStores` operationId).
-func (c *ClientWithResponses) ListUsableBlobStoresWithResponse(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*ListUsableBlobStoresResponse, error) {
-	rsp, err := c.ListUsableBlobStores(ctx, org, reqEditors...)
+// Corresponds with GET /organizations/{org}/blob-stores (the `ListBlobStores` operationId).
+func (c *ClientWithResponses) ListBlobStoresWithResponse(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*ListBlobStoresResponse, error) {
+	rsp, err := c.ListBlobStores(ctx, org, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseListUsableBlobStoresResponse(rsp)
+	return ParseListBlobStoresResponse(rsp)
+}
+
+// CreateBlobStoreWithBodyWithResponse Create a blob store of the organization.
+//
+// A file store is refused on an instance that keeps no files on its own disks; its path, like the spool directory of an S3 store, is kept inside the organization's folder of the blob root.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /organizations/{org}/blob-stores (the `CreateBlobStore` operationId).
+func (c *ClientWithResponses) CreateBlobStoreWithBodyWithResponse(ctx context.Context, org OrganizationSlug, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateBlobStoreResponse, error) {
+	rsp, err := c.CreateBlobStoreWithBody(ctx, org, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateBlobStoreResponse(rsp)
+}
+
+// CreateBlobStoreWithResponse Create a blob store of the organization.
+//
+// A file store is refused on an instance that keeps no files on its own disks; its path, like the spool directory of an S3 store, is kept inside the organization's folder of the blob root.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /organizations/{org}/blob-stores (the `CreateBlobStore` operationId).
+func (c *ClientWithResponses) CreateBlobStoreWithResponse(ctx context.Context, org OrganizationSlug, body CreateBlobStoreJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateBlobStoreResponse, error) {
+	rsp, err := c.CreateBlobStore(ctx, org, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateBlobStoreResponse(rsp)
+}
+
+// DeleteBlobStoreWithResponse Delete a blob store of the organization.
+//
+// Refused while a repository, of the organization or of one below, uses it, or while it still holds blobs.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /organizations/{org}/blob-stores/{name} (the `DeleteBlobStore` operationId).
+func (c *ClientWithResponses) DeleteBlobStoreWithResponse(ctx context.Context, org OrganizationSlug, name BlobStoreName, reqEditors ...RequestEditorFn) (*DeleteBlobStoreResponse, error) {
+	rsp, err := c.DeleteBlobStore(ctx, org, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteBlobStoreResponse(rsp)
+}
+
+// GetBlobStoreWithResponse Read a blob store of the organization.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /organizations/{org}/blob-stores/{name} (the `GetBlobStore` operationId).
+func (c *ClientWithResponses) GetBlobStoreWithResponse(ctx context.Context, org OrganizationSlug, name BlobStoreName, reqEditors ...RequestEditorFn) (*GetBlobStoreResponse, error) {
+	rsp, err := c.GetBlobStore(ctx, org, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetBlobStoreResponse(rsp)
+}
+
+// UpdateBlobStoreWithBodyWithResponse Change the settings of an S3 blob store of the organization.
+//
+// Only its credentials and access settings change; where its data lives (endpoint, bucket, prefix) never does, and a file store, whose only setting is its path, is refused with 400. Every setting is replaced, except the secret key, kept when left out since it is never served.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /organizations/{org}/blob-stores/{name} (the `UpdateBlobStore` operationId).
+func (c *ClientWithResponses) UpdateBlobStoreWithBodyWithResponse(ctx context.Context, org OrganizationSlug, name BlobStoreName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateBlobStoreResponse, error) {
+	rsp, err := c.UpdateBlobStoreWithBody(ctx, org, name, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateBlobStoreResponse(rsp)
+}
+
+// UpdateBlobStoreWithResponse Change the settings of an S3 blob store of the organization.
+//
+// Only its credentials and access settings change; where its data lives (endpoint, bucket, prefix) never does, and a file store, whose only setting is its path, is refused with 400. Every setting is replaced, except the secret key, kept when left out since it is never served.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /organizations/{org}/blob-stores/{name} (the `UpdateBlobStore` operationId).
+func (c *ClientWithResponses) UpdateBlobStoreWithResponse(ctx context.Context, org OrganizationSlug, name BlobStoreName, body UpdateBlobStoreJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateBlobStoreResponse, error) {
+	rsp, err := c.UpdateBlobStore(ctx, org, name, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateBlobStoreResponse(rsp)
 }
 
 // ListMembersWithResponse List the members of an organization.
@@ -7040,470 +6670,6 @@ func (c *ClientWithResponses) UpdateUserWithResponse(ctx context.Context, userna
 		return nil, err
 	}
 	return ParseUpdateUserResponse(rsp)
-}
-
-// ParseListBlobStoresResponse parses an HTTP response from a ListBlobStoresWithResponse call
-func ParseListBlobStoresResponse(rsp *http.Response) (*ListBlobStoresResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListBlobStoresResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest []BlobStore
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
-		var dest Unauthenticated
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON401 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
-		var dest Forbidden
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON403 = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 401:
-		var headers ListBlobStoresResponse401Headers
-		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.WWWAuthenticate = &value
-		}
-		response.Headers401 = &headers
-	}
-
-	return response, nil
-}
-
-// ParseCreateBlobStoreResponse parses an HTTP response from a CreateBlobStoreWithResponse call
-func ParseCreateBlobStoreResponse(rsp *http.Response) (*CreateBlobStoreResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CreateBlobStoreResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest BlobStore
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest Invalid
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON400 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
-		var dest Unauthenticated
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON401 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
-		var dest Forbidden
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON403 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
-		var dest Conflict
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON409 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
-		var dest TooLarge
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON413 = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 401:
-		var headers CreateBlobStoreResponse401Headers
-		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.WWWAuthenticate = &value
-		}
-		response.Headers401 = &headers
-	}
-
-	return response, nil
-}
-
-// ParseDeleteBlobStoreResponse parses an HTTP response from a DeleteBlobStoreWithResponse call
-func ParseDeleteBlobStoreResponse(rsp *http.Response) (*DeleteBlobStoreResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &DeleteBlobStoreResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest Invalid
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON400 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
-		var dest Unauthenticated
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON401 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
-		var dest Forbidden
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON403 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
-		var dest NotFound
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON404 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
-		var dest Conflict
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON409 = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 401:
-		var headers DeleteBlobStoreResponse401Headers
-		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.WWWAuthenticate = &value
-		}
-		response.Headers401 = &headers
-	}
-
-	return response, nil
-}
-
-// ParseGetBlobStoreResponse parses an HTTP response from a GetBlobStoreWithResponse call
-func ParseGetBlobStoreResponse(rsp *http.Response) (*GetBlobStoreResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetBlobStoreResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest BlobStore
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest Invalid
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON400 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
-		var dest Unauthenticated
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON401 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
-		var dest Forbidden
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON403 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
-		var dest NotFound
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON404 = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 401:
-		var headers GetBlobStoreResponse401Headers
-		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.WWWAuthenticate = &value
-		}
-		response.Headers401 = &headers
-	}
-
-	return response, nil
-}
-
-// ParseUpdateBlobStoreResponse parses an HTTP response from a UpdateBlobStoreWithResponse call
-func ParseUpdateBlobStoreResponse(rsp *http.Response) (*UpdateBlobStoreResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &UpdateBlobStoreResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest BlobStore
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest Invalid
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON400 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
-		var dest Unauthenticated
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON401 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
-		var dest Forbidden
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON403 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
-		var dest NotFound
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON404 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
-		var dest TooLarge
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON413 = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 401:
-		var headers UpdateBlobStoreResponse401Headers
-		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.WWWAuthenticate = &value
-		}
-		response.Headers401 = &headers
-	}
-
-	return response, nil
-}
-
-// ParseRevokeBlobStoreResponse parses an HTTP response from a RevokeBlobStoreWithResponse call
-func ParseRevokeBlobStoreResponse(rsp *http.Response) (*RevokeBlobStoreResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RevokeBlobStoreResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest Invalid
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON400 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
-		var dest Unauthenticated
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON401 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
-		var dest Forbidden
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON403 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
-		var dest NotFound
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON404 = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 401:
-		var headers RevokeBlobStoreResponse401Headers
-		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.WWWAuthenticate = &value
-		}
-		response.Headers401 = &headers
-	}
-
-	return response, nil
-}
-
-// ParseGrantBlobStoreResponse parses an HTTP response from a GrantBlobStoreWithResponse call
-func ParseGrantBlobStoreResponse(rsp *http.Response) (*GrantBlobStoreResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GrantBlobStoreResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest Invalid
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON400 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
-		var dest Unauthenticated
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON401 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
-		var dest Forbidden
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON403 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
-		var dest NotFound
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON404 = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 401:
-		var headers GrantBlobStoreResponse401Headers
-		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.WWWAuthenticate = &value
-		}
-		response.Headers401 = &headers
-	}
-
-	return response, nil
 }
 
 // ParseListTokensResponse parses an HTTP response from a ListTokensWithResponse call
@@ -7978,22 +7144,212 @@ func ParseGetOrganizationResponse(rsp *http.Response) (*GetOrganizationResponse,
 	return response, nil
 }
 
-// ParseListUsableBlobStoresResponse parses an HTTP response from a ListUsableBlobStoresWithResponse call
-func ParseListUsableBlobStoresResponse(rsp *http.Response) (*ListUsableBlobStoresResponse, error) {
+// ParseListBlobStoresResponse parses an HTTP response from a ListBlobStoresWithResponse call
+func ParseListBlobStoresResponse(rsp *http.Response) (*ListBlobStoresResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
 	defer func() { _ = rsp.Body.Close() }()
 	if err != nil {
 		return nil, err
 	}
 
-	response := &ListUsableBlobStoresResponse{
+	response := &ListBlobStoresResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest []Name
+		var dest []BlobStoreSummary
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListBlobStoresResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseCreateBlobStoreResponse parses an HTTP response from a CreateBlobStoreWithResponse call
+func ParseCreateBlobStoreResponse(rsp *http.Response) (*CreateBlobStoreResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateBlobStoreResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest BlobStore
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Invalid
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest TooLarge
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON413 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers CreateBlobStoreResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseDeleteBlobStoreResponse parses an HTTP response from a DeleteBlobStoreWithResponse call
+func ParseDeleteBlobStoreResponse(rsp *http.Response) (*DeleteBlobStoreResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteBlobStoreResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Invalid
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON409 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers DeleteBlobStoreResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseGetBlobStoreResponse parses an HTTP response from a GetBlobStoreWithResponse call
+func ParseGetBlobStoreResponse(rsp *http.Response) (*GetBlobStoreResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetBlobStoreResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BlobStore
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -8024,7 +7380,74 @@ func ParseListUsableBlobStoresResponse(rsp *http.Response) (*ListUsableBlobStore
 
 	switch {
 	case rsp.StatusCode == 401:
-		var headers ListUsableBlobStoresResponse401Headers
+		var headers GetBlobStoreResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseUpdateBlobStoreResponse parses an HTTP response from a UpdateBlobStoreWithResponse call
+func ParseUpdateBlobStoreResponse(rsp *http.Response) (*UpdateBlobStoreResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateBlobStoreResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BlobStore
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Invalid
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest TooLarge
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON413 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers UpdateBlobStoreResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {

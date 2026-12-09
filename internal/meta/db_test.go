@@ -26,11 +26,11 @@ func newDB(
 		t.Fatal(err)
 	}
 	db := New(pool)
-	bs, err := db.CreateBlobStore(ctx, BlobStore{Name: "default", Type: "file", Config: []byte(`{"path": "/data"}`)})
+	org, err := db.OrganizationBySlug(ctx, DefaultOrganization)
 	if err != nil {
 		t.Fatal(err)
 	}
-	org, err := db.OrganizationBySlug(ctx, DefaultOrganization)
+	bs, err := db.CreateBlobStore(ctx, BlobStore{OrganizationID: org.ID, Name: "default", Type: "file", Config: []byte(`{"path": "/data"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestCleanupQueries(t *testing.T) {
 func TestStatsCountASharedBlobOncePerBlobStore(t *testing.T) {
 	db, bs, org := newDB(t)
 	ctx := context.Background()
-	other, err := db.CreateBlobStore(ctx, BlobStore{Name: "other", Type: "file", Config: []byte(`{"path": "/other"}`)})
+	other, err := db.CreateBlobStore(ctx, BlobStore{OrganizationID: org, Name: "other", Type: "file", Config: []byte(`{"path": "/other"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}

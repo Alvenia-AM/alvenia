@@ -165,36 +165,6 @@ func (db *DB) Members(
 	return members, nil
 }
 
-// GrantBlobStore lets the organization, and those below it, store their repositories in the blob store.
-func (db *DB) GrantBlobStore(
-	ctx context.Context,
-	storeID int64,
-	orgID int64,
-) error {
-	_, err := db.pool.Exec(ctx, `INSERT INTO blob_store_grants (blob_store_id, organization_id) VALUES ($1, $2)
-		ON CONFLICT DO NOTHING`, storeID, orgID)
-	if err != nil {
-		return fmt.Errorf("grant blob store %d to organization %d: %w", storeID, orgID, Conflict(err))
-	}
-	return nil
-}
-
-// RevokeBlobStore withdraws a grant; the repositories already in the blob store keep it.
-func (db *DB) RevokeBlobStore(
-	ctx context.Context,
-	storeID int64,
-	orgID int64,
-) error {
-	tag, err := db.pool.Exec(ctx, `DELETE FROM blob_store_grants WHERE blob_store_id = $1 AND organization_id = $2`, storeID, orgID)
-	if err != nil {
-		return fmt.Errorf("revoke blob store %d from organization %d: %w", storeID, orgID, err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("grant of blob store %d to organization %d: %w", storeID, orgID, ErrNotFound)
-	}
-	return nil
-}
-
 // Administrators names the administrators of each organization, by organization ID; one of an organization above
 // is not listed.
 func (db *DB) Administrators(
@@ -218,50 +188,24 @@ func (db *DB) Administrators(
 	return admins, nil
 }
 
-// Grants names the blob stores granted to each organization, by organization ID; one granted above is not listed.
-func (db *DB) Grants(
-	ctx context.Context,
-) (map[int64][]string, error) {
-	rows, err := db.pool.Query(ctx, `SELECT g.organization_id, b.name FROM blob_store_grants g
-		JOIN blob_stores b ON b.id = g.blob_store_id ORDER BY 2`)
-	if err != nil {
-		return nil, fmt.Errorf("list blob store grants: %w", err)
-	}
-	grants := map[int64][]string{}
-	var orgID int64
-	var name string
-	_, err = pgx.ForEachRow(rows, []any{&orgID, &name}, func() error {
-		grants[orgID] = append(grants[orgID], name)
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list blob store grants: %w", err)
-	}
-	return grants, nil
-}
-
-// ancestors is the organization $1 and every organization above it.
+// ancestors is the organization $1 and every organization above it, each with its distance from $1.
 const ancestors = `WITH RECURSIVE up AS (
-		SELECT id, parent_id FROM organizations WHERE id = $1
-		UNION SELECT o.id, o.parent_id FROM organizations o JOIN up ON o.id = up.parent_id
+		SELECT id, parent_id, 0 AS depth FROM organizations WHERE id = $1
+		UNION SELECT o.id, o.parent_id, up.depth + 1 FROM organizations o JOIN up ON o.id = up.parent_id
 	)`
 
-// UsableBlobStores lists by name the blob stores granted to the organization or to one above it.
+// UsableBlobStores lists by name the blob stores the organization's repositories may use: its own and those of the
+// organizations above it. Of two with one name, the nearest serves and the other is not listed.
 func (db *DB) UsableBlobStores(
 	ctx context.Context,
 	orgID int64,
 ) ([]BlobStore, error) {
-	rows, err := db.pool.Query(ctx, ancestors+` SELECT DISTINCT b.id, b.name, b.type, b.config
-		FROM blob_stores b JOIN blob_store_grants g ON g.blob_store_id = b.id JOIN up ON up.id = g.organization_id
-		ORDER BY b.name`, orgID)
+	rows, err := db.pool.Query(ctx, ancestors+` SELECT DISTINCT ON (b.name) `+blobStoreColumns+`
+		FROM blob_stores b JOIN up ON up.id = b.organization_id ORDER BY b.name, up.depth`, orgID)
 	if err != nil {
 		return nil, fmt.Errorf("list blob stores of organization %d: %w", orgID, err)
 	}
-	stores, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (BlobStore, error) {
-		var s BlobStore
-		err := row.Scan(&s.ID, &s.Name, &s.Type, &s.Config)
-		return s, err
-	})
+	stores, err := pgx.CollectRows(rows, collectBlobStore)
 	if err != nil {
 		return nil, fmt.Errorf("list blob stores of organization %d: %w", orgID, err)
 	}

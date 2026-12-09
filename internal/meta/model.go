@@ -31,10 +31,14 @@ const (
 
 // BlobStore is a configured storage backend.
 type BlobStore struct {
-	ID     int64
-	Name   string
-	Type   string
-	Config json.RawMessage
+	ID int64
+	// OrganizationID owns the blob store, which serves its repositories and those of the organizations below it.
+	OrganizationID int64
+	// Organization is the slug of the owner, read with the blob store and never written.
+	Organization string
+	Name         string
+	Type         string
+	Config       json.RawMessage
 }
 
 // Organization isolates repositories and their members from those of other organizations; organizations form a tree.

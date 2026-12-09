@@ -43,20 +43,21 @@ func newBlobStore(
 ) (BlobStore, error) {
 	var out BlobStore
 	var err error
+	owner := s.Organization
 	switch s.Type {
-	case string(File):
+	case string(FileBlobStoreTypeFile):
 		var config FileBlobStoreConfig
 		if err := json.Unmarshal(s.Config, &config); err != nil {
 			return BlobStore{}, err
 		}
-		err = out.FromFileBlobStore(FileBlobStore{Name: s.Name, Type: File, Config: config, Usage: &usage})
-	case string(S3):
+		err = out.FromFileBlobStore(FileBlobStore{Name: s.Name, Type: FileBlobStoreTypeFile, Config: config, Organization: &owner, Usage: &usage})
+	case string(S3BlobStoreTypeS3):
 		var config S3BlobStoreConfig
 		if err := json.Unmarshal(s.Config, &config); err != nil {
 			return BlobStore{}, err
 		}
 		config.SecretKey = nil
-		err = out.FromS3BlobStore(S3BlobStore{Name: s.Name, Type: S3, Config: config, Usage: &usage})
+		err = out.FromS3BlobStore(S3BlobStore{Name: s.Name, Type: S3BlobStoreTypeS3, Config: config, Organization: &owner, Usage: &usage})
 	default:
 		return BlobStore{}, fmt.Errorf("blob store %s has the unknown type %q", s.Name, s.Type)
 	}
@@ -85,17 +86,37 @@ func blobStoreSpec(
 
 func (a *API) ListBlobStores(
 	ctx context.Context,
-	_ ListBlobStoresRequestObject,
+	req ListBlobStoresRequestObject,
 ) (ListBlobStoresResponseObject, error) {
-	stores, err := a.db.BlobStores(ctx)
+	o, err := a.administered(ctx, req.Org)
 	if err != nil {
 		return nil, err
 	}
-	views, err := a.blobStores(ctx, stores)
+	stores, err := a.admin.UsableBlobStores(ctx, o.ID)
 	if err != nil {
 		return nil, err
 	}
-	return ListBlobStores200JSONResponse(views), nil
+	var own []int64
+	for _, s := range stores {
+		if s.OrganizationID == o.ID {
+			own = append(own, s.ID)
+		}
+	}
+	usage, err := a.db.BlobStoreUsage(ctx, own)
+	if err != nil {
+		return nil, err
+	}
+	views := make(ListBlobStores200JSONResponse, 0, len(stores))
+	for _, s := range stores {
+		owner := s.Organization
+		v := BlobStoreSummary{Name: s.Name, Type: BlobStoreSummaryType(s.Type), Organization: &owner}
+		if s.OrganizationID == o.ID {
+			u := usage[s.ID]
+			v.Usage = &BlobStoreUsage{BlobCount: u.Count, Size: u.Bytes}
+		}
+		views = append(views, v)
+	}
+	return views, nil
 }
 
 // blobStore describes s with what it holds.
@@ -114,11 +135,15 @@ func (a *API) CreateBlobStore(
 	ctx context.Context,
 	req CreateBlobStoreRequestObject,
 ) (CreateBlobStoreResponseObject, error) {
+	o, err := a.administered(ctx, req.Org)
+	if err != nil {
+		return nil, err
+	}
 	spec, err := blobStoreSpec(*req.Body)
 	if err != nil {
 		return nil, err
 	}
-	s, err := a.admin.CreateBlobStore(ctx, spec)
+	s, err := a.admin.CreateBlobStore(ctx, o, spec)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +158,11 @@ func (a *API) GetBlobStore(
 	ctx context.Context,
 	req GetBlobStoreRequestObject,
 ) (GetBlobStoreResponseObject, error) {
-	s, err := a.db.BlobStoreByName(ctx, req.Name)
+	o, err := a.administered(ctx, req.Org)
+	if err != nil {
+		return nil, err
+	}
+	s, err := a.db.BlobStoreByName(ctx, o.ID, req.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -149,8 +178,12 @@ func (a *API) UpdateBlobStore(
 	ctx context.Context,
 	req UpdateBlobStoreRequestObject,
 ) (UpdateBlobStoreResponseObject, error) {
+	o, err := a.administered(ctx, req.Org)
+	if err != nil {
+		return nil, err
+	}
 	body := req.Body
-	s, err := a.admin.UpdateS3BlobStore(ctx, req.Name, admin.S3Settings{
+	s, err := a.admin.UpdateS3BlobStore(ctx, o, req.Name, admin.S3Settings{
 		Region:    body.Region,
 		AccessKey: body.AccessKey,
 		SecretKey: body.SecretKey,
@@ -171,7 +204,11 @@ func (a *API) DeleteBlobStore(
 	ctx context.Context,
 	req DeleteBlobStoreRequestObject,
 ) (DeleteBlobStoreResponseObject, error) {
-	if err := a.admin.DeleteBlobStore(ctx, req.Name); err != nil {
+	o, err := a.administered(ctx, req.Org)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.admin.DeleteBlobStore(ctx, o, req.Name); err != nil {
 		return nil, err
 	}
 	return DeleteBlobStore204Response{}, nil

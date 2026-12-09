@@ -57,7 +57,7 @@ func (a *Admin) DeleteOrganization(
 	}
 	err = a.db.DeleteOrganization(ctx, o.ID)
 	if errors.Is(err, meta.ErrConflict) {
-		return fmt.Errorf("%w: organization %s still has sub-organizations or repositories: delete them first", meta.ErrConflict, slug)
+		return fmt.Errorf("%w: organization %s still has sub-organizations, repositories or blob stores: delete them first", meta.ErrConflict, slug)
 	}
 	return err
 }
@@ -101,49 +101,8 @@ func (a *Admin) Members(
 	return a.db.Members(ctx, orgID)
 }
 
-// GrantBlobStore lets the organization called org, and those below it, use the platform's blob store store.
-func (a *Admin) GrantBlobStore(
-	ctx context.Context,
-	store string,
-	org string,
-) error {
-	s, o, err := a.grantSubjects(ctx, store, org)
-	if err != nil {
-		return err
-	}
-	return a.db.GrantBlobStore(ctx, s.ID, o.ID)
-}
-
-// RevokeBlobStore withdraws a grant; the repositories already in the blob store keep it.
-func (a *Admin) RevokeBlobStore(
-	ctx context.Context,
-	store string,
-	org string,
-) error {
-	s, o, err := a.grantSubjects(ctx, store, org)
-	if err != nil {
-		return err
-	}
-	return a.db.RevokeBlobStore(ctx, s.ID, o.ID)
-}
-
-func (a *Admin) grantSubjects(
-	ctx context.Context,
-	store string,
-	org string,
-) (meta.BlobStore, meta.Organization, error) {
-	s, err := a.db.BlobStoreByName(ctx, store)
-	if err != nil {
-		return meta.BlobStore{}, meta.Organization{}, err
-	}
-	o, err := a.db.OrganizationBySlug(ctx, org)
-	if err != nil {
-		return meta.BlobStore{}, meta.Organization{}, err
-	}
-	return s, o, nil
-}
-
-// UsableBlobStores lists the blob stores the organization orgID may put repositories in.
+// UsableBlobStores lists the blob stores the organization orgID may put repositories in: its own and, unless one of
+// its own has the name, those of the organizations above it.
 func (a *Admin) UsableBlobStores(
 	ctx context.Context,
 	orgID int64,

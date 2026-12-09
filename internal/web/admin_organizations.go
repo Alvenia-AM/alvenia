@@ -66,17 +66,13 @@ type organizationRow struct {
 	meta.Organization
 	// Parent is the slug of the organization above it; empty for a root.
 	Parent string
-	// Grants name the blob stores granted to it directly.
-	Grants []string
 	// Admins name its own administrators, whom the platform names.
 	Admins []string
 }
 
 type organizationsData struct {
 	Organizations []organizationRow
-	// Stores name the platform's blob stores, which a grant chooses from.
-	Stores []string
-	Form   url.Values
+	Form          url.Values
 }
 
 func (a *Admin) loadOrganizations(
@@ -87,15 +83,7 @@ func (a *Admin) loadOrganizations(
 	if err != nil {
 		return nil, err
 	}
-	grants, err := a.ui.db.Grants(ctx)
-	if err != nil {
-		return nil, err
-	}
 	admins, err := a.ui.db.Administrators(ctx)
-	if err != nil {
-		return nil, err
-	}
-	stores, err := a.ui.db.BlobStores(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -108,10 +96,7 @@ func (a *Admin) loadOrganizations(
 		slugs[o.ID] = o.Slug
 	}
 	for _, o := range orgs {
-		data.Organizations = append(data.Organizations, organizationRow{Organization: o, Parent: slugs[o.ParentID], Grants: grants[o.ID], Admins: admins[o.ID]})
-	}
-	for _, s := range stores {
-		data.Stores = append(data.Stores, s.Name)
+		data.Organizations = append(data.Organizations, organizationRow{Organization: o, Parent: slugs[o.ParentID], Admins: admins[o.ID]})
 	}
 	return data, nil
 }
@@ -174,20 +159,4 @@ func (a *Admin) platformMember(
 		return err
 	}
 	return change(o.ID)
-}
-
-func (a *Admin) grantBlobStore(
-	w http.ResponseWriter,
-	r *http.Request,
-) {
-	err := a.rules.GrantBlobStore(r.Context(), r.PostFormValue("store"), r.PathValue("org"))
-	a.answer(w, r, err, organizationsPage+"?done=saved", "admin-organizations", a.loadOrganizations)
-}
-
-func (a *Admin) revokeBlobStore(
-	w http.ResponseWriter,
-	r *http.Request,
-) {
-	err := a.rules.RevokeBlobStore(r.Context(), r.PathValue("store"), r.PathValue("org"))
-	a.answer(w, r, err, organizationsPage+"?done=saved", "admin-organizations", a.loadOrganizations)
 }

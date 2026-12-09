@@ -63,7 +63,11 @@ func newFixture(
 	}
 	dir := t.TempDir()
 	db := meta.New(pool)
-	bs, err := db.CreateBlobStore(ctx, meta.BlobStore{Name: "default", Type: "file", Config: []byte(`{"path": "` + dir + `"}`)})
+	org, err := db.OrganizationBySlug(ctx, meta.DefaultOrganization)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bs, err := db.CreateBlobStore(ctx, meta.BlobStore{OrganizationID: org.ID, Name: "default", Type: "file", Config: []byte(`{"path": "` + dir + `"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,10 +76,7 @@ func newFixture(
 		t.Fatal(err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	f := &fixture{pool: pool, db: db, auth: auth.New(pool), store: store, repos: map[string]meta.Repository{}}
-	if f.org, err = db.OrganizationBySlug(ctx, meta.DefaultOrganization); err != nil {
-		t.Fatal(err)
-	}
+	f := &fixture{pool: pool, db: db, auth: auth.New(pool), store: store, repos: map[string]meta.Repository{}, org: org}
 	f.svc = core.NewService(db, nil, http.DefaultClient, logger, plainFormat{})
 	f.worker = New(db, f.auth, logger)
 	for name, days := range map[string]int{"short": 30, "kept": 0} {

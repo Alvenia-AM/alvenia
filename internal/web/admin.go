@@ -39,12 +39,12 @@ type adminEntry struct {
 var orgMenu = []adminEntry{
 	{Key: "repositories", URL: "repositories", Icon: "server", Label: "Repositories"},
 	{Key: "members", URL: "members", Icon: "users", Label: "Members"},
+	{Key: "blob-stores", URL: "blob-stores", Icon: "database", Label: "Blob stores"},
 }
 
 // platformMenu is the menu of the platform's administration, under /platform/.
 var platformMenu = []adminEntry{
 	{Key: "organizations", URL: "organizations", Icon: "sitemap", Label: "Organizations"},
-	{Key: "blob-stores", URL: "blob-stores", Icon: "database", Label: "Blob stores"},
 	{Key: "users", URL: "users", Icon: "users", Label: "Users"},
 }
 
@@ -61,9 +61,9 @@ var adminSections = map[string]adminSection{
 	"admin-repository-new": {Key: "repositories"},
 	"admin-members":        {Key: "members"},
 	"admin-organizations":  {Platform: true, Key: "organizations"},
-	"admin-blob-stores":    {Platform: true, Key: "blob-stores"},
-	"admin-blob-store":     {Platform: true, Key: "blob-stores"},
-	"admin-blob-store-new": {Platform: true, Key: "blob-stores"},
+	"admin-blob-stores":    {Key: "blob-stores"},
+	"admin-blob-store":     {Key: "blob-stores"},
+	"admin-blob-store-new": {Key: "blob-stores"},
 	"admin-users":          {Platform: true, Key: "users"},
 	"admin-user":           {Platform: true, Key: "users"},
 	"admin-user-new":       {Platform: true, Key: "users"},
@@ -108,21 +108,19 @@ func (a *Admin) Mount(
 	mux.Handle("POST /admin/{org}/members", a.orgAdmins(a.setMember))
 	mux.Handle("POST /admin/{org}/members/{username}/delete", a.orgAdmins(a.removeMember))
 
+	mux.Handle("GET /admin/{org}/blob-stores", a.orgAdmins(a.blobStores))
+	mux.Handle("GET /admin/{org}/create/blob-store", a.orgAdmins(a.newBlobStore))
+	mux.Handle("POST /admin/{org}/blob-stores", a.orgAdmins(a.createBlobStore))
+	mux.Handle("GET /admin/{org}/blob-stores/{name}", a.orgAdmins(a.blobStore))
+	mux.Handle("POST /admin/{org}/blob-stores/{name}", a.orgAdmins(a.updateBlobStore))
+	mux.Handle("POST /admin/{org}/blob-stores/{name}/delete", a.orgAdmins(a.deleteBlobStore))
+
 	mux.Handle("GET /platform/{$}", a.platformAdmins(a.platformHome))
 	mux.Handle("GET /platform/organizations", a.platformAdmins(a.organizations))
 	mux.Handle("POST /platform/organizations", a.platformAdmins(a.createOrganization))
 	mux.Handle("POST /platform/organizations/{org}/delete", a.platformAdmins(a.deleteOrganization))
 	mux.Handle("POST /platform/organizations/{org}/administrators", a.platformAdmins(a.nameAdministrator))
 	mux.Handle("POST /platform/organizations/{org}/administrators/{username}/delete", a.platformAdmins(a.dismissAdministrator))
-	mux.Handle("POST /platform/organizations/{org}/grants", a.platformAdmins(a.grantBlobStore))
-	mux.Handle("POST /platform/organizations/{org}/grants/{store}/delete", a.platformAdmins(a.revokeBlobStore))
-
-	mux.Handle("GET /platform/blob-stores", a.platformAdmins(a.blobStores))
-	mux.Handle("GET /platform/create/blob-store", a.platformAdmins(a.newBlobStore))
-	mux.Handle("POST /platform/blob-stores", a.platformAdmins(a.createBlobStore))
-	mux.Handle("GET /platform/blob-stores/{name}", a.platformAdmins(a.blobStore))
-	mux.Handle("POST /platform/blob-stores/{name}", a.platformAdmins(a.updateBlobStore))
-	mux.Handle("POST /platform/blob-stores/{name}/delete", a.platformAdmins(a.deleteBlobStore))
 
 	mux.Handle("GET /platform/users", a.platformAdmins(a.users))
 	mux.Handle("GET /platform/create/user", a.platformAdmins(a.newUser))

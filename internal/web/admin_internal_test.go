@@ -51,7 +51,7 @@ func TestAPageBelongsToItsSection(t *testing.T) {
 		"admin-repository-new": {"admin", "repositories"},
 		"admin-members":        {"admin", "members"},
 		"admin-organizations":  {"platform", "organizations"},
-		"admin-blob-store":     {"platform", "blob-stores"},
+		"admin-blob-store":     {"admin", "blob-stores"},
 		"admin-users":          {"platform", "users"},
 		"browse":               {"repositories", ""},
 		"guide":                {"guide", ""},

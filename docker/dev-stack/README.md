@@ -20,7 +20,7 @@ Runs Alvenia as in production: `serve` and `worker` from the repository's `Docke
 2. Browsers resolve the dev domain `alvenia.localhost` to your machine on their own; for the command-line clients and Docker, add `127.0.0.1 alvenia.localhost` to your hosts file (`/etc/hosts`, or `C:\Windows\System32\drivers\etc\hosts` under WSL2).
 3. From this directory: `docker compose up -d --build`
 4. Create the administrator: `echo 'a-long-admin-password' | docker compose run -T --rm --no-deps alvenia create-admin admin`
-5. Create the file blob store at `/data/blobs`, the path of the blob volume: `curl -k -u admin -H 'Content-Type: application/json' -d '{"name":"default","type":"file","config":{"path":"/data/blobs"}}' https://alvenia.localhost:8447/api/v1beta/blob-stores`
+5. Create the file blob store of the organization `default`, in its folder of the blob volume (`/data/blobs/default/blobs`): `curl -k -u admin -H 'Content-Type: application/json' -d '{"name":"default","type":"file","config":{"path":"blobs"}}' https://alvenia.localhost:8447/api/v1beta/organizations/default/blob-stores`
 6. Open https://alvenia.localhost:8447 (accept the self-signed certificate), then create repositories from Administration or through the API (see the root [README](../../README.md)).
 
 ## Clients and the self-signed certificate

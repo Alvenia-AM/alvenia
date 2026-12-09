@@ -15,11 +15,11 @@ import (
 func TestABlobStoreIsFoundChangedAndDeletedOnceUnused(t *testing.T) {
 	db, bs, org := newDB(t)
 	ctx := context.Background()
-	got, err := db.BlobStoreByName(ctx, "default")
-	if err != nil || got.ID != bs.ID {
+	got, err := db.BlobStoreByName(ctx, org, "default")
+	if err != nil || got.ID != bs.ID || got.Organization != DefaultOrganization {
 		t.Fatalf("BlobStoreByName = %+v, %v", got, err)
 	}
-	if _, err := db.BlobStoreByName(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+	if _, err := db.BlobStoreByName(ctx, org, "nope"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown name = %v, want ErrNotFound", err)
 	}
 	if err := db.UpdateBlobStoreConfig(ctx, bs.ID, []byte(`{"path": "/elsewhere"}`)); err != nil {
@@ -98,7 +98,7 @@ func TestARepositoryUpdateChangesItsSettingsOnly(t *testing.T) {
 func TestUsageCountsAssetsByRepositoryAndBlobsOnceByStore(t *testing.T) {
 	db, bs, org := newDB(t)
 	ctx := context.Background()
-	other, err := db.CreateBlobStore(ctx, BlobStore{Name: "other", Type: "file", Config: []byte(`{"path": "/other"}`)})
+	other, err := db.CreateBlobStore(ctx, BlobStore{OrganizationID: org, Name: "other", Type: "file", Config: []byte(`{"path": "/other"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}

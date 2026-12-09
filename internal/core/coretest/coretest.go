@@ -9,10 +9,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/alvenia-am/alvenia/internal/admin"
 	"github.com/alvenia-am/alvenia/internal/auth"
 	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/meta"
@@ -33,6 +33,8 @@ type Env struct {
 	BlobStoreID int64
 	// Org is the default organization, where Repository creates what names none.
 	Org meta.Organization
+	// BlobRoot is the folder of Org under the blob root, where its file blob stores must be created.
+	BlobRoot string
 	// User and Password authenticate Do; an empty User sends anonymous requests.
 	User     string
 	Password string
@@ -50,15 +52,14 @@ func New(
 		t.Fatal(err)
 	}
 	db := meta.New(pool)
-	bs, err := db.CreateBlobStore(ctx, meta.BlobStore{Name: "default", Type: "file", Config: []byte(`{"path": "` + t.TempDir() + `"}`)})
-	if err != nil {
-		t.Fatal(err)
-	}
 	org, err := db.OrganizationBySlug(ctx, meta.DefaultOrganization)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.GrantBlobStore(ctx, bs.ID, org.ID); err != nil {
+	root := t.TempDir()
+	blobRoot := filepath.Join(root, org.Slug)
+	bs, err := db.CreateBlobStore(ctx, meta.BlobStore{OrganizationID: org.ID, Name: "default", Type: "file", Config: []byte(`{"path": "` + filepath.Join(blobRoot, "default") + `"}`)})
+	if err != nil {
 		t.Fatal(err)
 	}
 	authn := auth.New(pool)
@@ -69,8 +70,8 @@ func New(
 	if err := db.SetMembership(ctx, adminID, org.ID, meta.OrgAdmin); err != nil {
 		t.Fatal(err)
 	}
-	// The blob root holds every t.TempDir, where the tests create their file blob stores.
-	handler, err := server.New(t.Context(), pool, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), filepath.Clean(os.TempDir()), formats...)
+	storage := admin.Storage{Root: root, FileStores: true}
+	handler, err := server.New(t.Context(), pool, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), storage, formats...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +79,7 @@ func New(
 	t.Cleanup(handler.Wait)
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	return &Env{DB: db, Auth: authn, URL: srv.URL, BlobStoreID: bs.ID, Org: org, User: "admin", Password: AdminPassword}
+	return &Env{DB: db, Auth: authn, URL: srv.URL, BlobStoreID: bs.ID, Org: org, BlobRoot: blobRoot, User: "admin", Password: AdminPassword}
 }
 
 // Repository creates a repository, in the default organization unless r names one; a hosted or proxy one gets

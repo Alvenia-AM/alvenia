@@ -15,13 +15,13 @@ import (
 func TestABlobStoreIsReadChangedAndDeleted(t *testing.T) {
 	env := newEnv(t)
 	ctx := context.Background()
-	call(t, env, http.MethodPost, "/api/v1beta/blob-stores", `{"name": "s3", "type": "s3", "config": {"endpoint": "s3.example.org", "bucket": "b", "prefix": "p/", "region": "us", "access_key": "id", "secret_key": "TOPSECRET", "insecure": true}}`, http.StatusCreated)
-	if body := call(t, env, http.MethodGet, "/api/v1beta/blob-stores/s3", "", http.StatusOK); strings.Contains(body, "TOPSECRET") || !strings.Contains(body, `"bucket":"b"`) {
+	call(t, env, http.MethodPost, "/api/v1beta/organizations/default/blob-stores", `{"name": "s3", "type": "s3", "config": {"endpoint": "s3.example.org", "bucket": "b", "prefix": "p/", "region": "us", "access_key": "id", "secret_key": "TOPSECRET", "insecure": true}}`, http.StatusCreated)
+	if body := call(t, env, http.MethodGet, "/api/v1beta/organizations/default/blob-stores/s3", "", http.StatusOK); strings.Contains(body, "TOPSECRET") || !strings.Contains(body, `"bucket":"b"`) {
 		t.Errorf("read = %s, want the bucket and no secret", body)
 	}
 
 	// Every setting is replaced, except the secret, kept when left out; where the data lives never moves.
-	call(t, env, http.MethodPut, "/api/v1beta/blob-stores/s3", `{"region": "eu", "access_key": "id2"}`, http.StatusOK)
+	call(t, env, http.MethodPut, "/api/v1beta/organizations/default/blob-stores/s3", `{"region": "eu", "access_key": "id2"}`, http.StatusOK)
 	stored := storedConfig(t, env, "s3")
 	want := map[string]any{"endpoint": "s3.example.org", "bucket": "b", "prefix": "p/", "region": "eu", "access_key": "id2", "secret_key": "TOPSECRET"}
 	if len(stored) != len(want) {
@@ -32,33 +32,28 @@ func TestABlobStoreIsReadChangedAndDeleted(t *testing.T) {
 			t.Errorf("stored %s = %v, want %v", k, stored[k], v)
 		}
 	}
-	call(t, env, http.MethodPut, "/api/v1beta/blob-stores/s3", `{"secret_key": "NEWSECRET"}`, http.StatusOK)
+	call(t, env, http.MethodPut, "/api/v1beta/organizations/default/blob-stores/s3", `{"secret_key": "NEWSECRET"}`, http.StatusOK)
 	if got := storedConfig(t, env, "s3")["secret_key"]; got != "NEWSECRET" {
 		t.Errorf("secret after change = %v", got)
 	}
-	call(t, env, http.MethodPut, "/api/v1beta/blob-stores/s3", `{"bucket": "other"}`, http.StatusBadRequest)
-	call(t, env, http.MethodPut, "/api/v1beta/blob-stores/default", `{"region": "eu"}`, http.StatusBadRequest)
-	call(t, env, http.MethodPut, "/api/v1beta/blob-stores/nope", `{}`, http.StatusNotFound)
+	call(t, env, http.MethodPut, "/api/v1beta/organizations/default/blob-stores/s3", `{"bucket": "other"}`, http.StatusBadRequest)
+	call(t, env, http.MethodPut, "/api/v1beta/organizations/default/blob-stores/default", `{"region": "eu"}`, http.StatusBadRequest)
+	call(t, env, http.MethodPut, "/api/v1beta/organizations/default/blob-stores/nope", `{}`, http.StatusNotFound)
 
 	// A store in use, by a repository or by blobs a deleted repository left, stays.
 	call(t, env, http.MethodPost, "/api/v1beta/organizations/default/repositories", `{"name": "files", "format": "raw", "type": "hosted", "blob_store": "default"}`, http.StatusCreated)
-	call(t, env, http.MethodDelete, "/api/v1beta/blob-stores/default", "", http.StatusConflict)
-	call(t, env, http.MethodPost, "/api/v1beta/blob-stores", `{"name": "local", "type": "file", "config": {"path": "`+t.TempDir()+`"}}`, http.StatusCreated)
-	call(t, env, http.MethodPost, "/api/v1beta/organizations/default/repositories", `{"name": "tmp", "format": "raw", "type": "hosted", "blob_store": "local"}`, http.StatusBadRequest)
-	call(t, env, http.MethodPut, "/api/v1beta/blob-stores/local/grants/default", "", http.StatusNoContent)
+	call(t, env, http.MethodDelete, "/api/v1beta/organizations/default/blob-stores/default", "", http.StatusConflict)
+	call(t, env, http.MethodPost, "/api/v1beta/organizations/default/blob-stores", `{"name": "local", "type": "file", "config": {"path": "local"}}`, http.StatusCreated)
 	call(t, env, http.MethodPost, "/api/v1beta/organizations/default/repositories", `{"name": "tmp", "format": "raw", "type": "hosted", "blob_store": "local"}`, http.StatusCreated)
-	if got := call(t, env, http.MethodGet, "/api/v1beta/organizations/default/blob-stores", "", http.StatusOK); got != `["default","local"]`+"\n" {
-		t.Errorf("blob stores usable by default = %s", got)
-	}
 	if r := env.Do(t, http.MethodPut, "/repository/default/tmp/file", strings.NewReader("x"), nil); r.Status != http.StatusCreated {
 		t.Fatalf("upload = %d", r.Status)
 	}
 	call(t, env, http.MethodDelete, "/api/v1beta/organizations/default/repositories/tmp", "", http.StatusNoContent)
-	call(t, env, http.MethodDelete, "/api/v1beta/blob-stores/local", "", http.StatusConflict)
+	call(t, env, http.MethodDelete, "/api/v1beta/organizations/default/blob-stores/local", "", http.StatusConflict)
 
-	call(t, env, http.MethodDelete, "/api/v1beta/blob-stores/s3", "", http.StatusNoContent)
-	call(t, env, http.MethodGet, "/api/v1beta/blob-stores/s3", "", http.StatusNotFound)
-	if _, err := env.DB.BlobStoreByName(ctx, "s3"); err == nil {
+	call(t, env, http.MethodDelete, "/api/v1beta/organizations/default/blob-stores/s3", "", http.StatusNoContent)
+	call(t, env, http.MethodGet, "/api/v1beta/organizations/default/blob-stores/s3", "", http.StatusNotFound)
+	if _, err := env.DB.BlobStoreByName(ctx, env.Org.ID, "s3"); err == nil {
 		t.Error("the deleted store is still recorded")
 	}
 }
@@ -69,7 +64,7 @@ func storedConfig(
 	name string,
 ) map[string]any {
 	t.Helper()
-	s, err := env.DB.BlobStoreByName(context.Background(), name)
+	s, err := env.DB.BlobStoreByName(context.Background(), env.Org.ID, name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +174,7 @@ func TestAUserIsReadChangedAndDeleted(t *testing.T) {
 	// Managing is for administrators only: of the platform, or of the organization, which is otherwise not found.
 	call(t, env, http.MethodGet, "/api/v1beta/users/admin", "", http.StatusForbidden)
 	call(t, env, http.MethodPut, "/api/v1beta/users/dev", `{"admin": true}`, http.StatusForbidden)
-	call(t, env, http.MethodDelete, "/api/v1beta/blob-stores/default", "", http.StatusForbidden)
+	call(t, env, http.MethodDelete, "/api/v1beta/organizations/default/blob-stores/default", "", http.StatusNotFound)
 	call(t, env, http.MethodPut, "/api/v1beta/organizations/default/repositories/files", `{"type": "hosted"}`, http.StatusNotFound)
 	call(t, env, http.MethodGet, "/api/v1beta/organizations/default/repositories/files/permissions", "", http.StatusNotFound)
 
@@ -260,10 +255,10 @@ func TestRepositoriesAndBlobStoresTellWhatTheyHold(t *testing.T) {
 	if got := call(t, env, http.MethodGet, "/api/v1beta/organizations/default/repositories", "", http.StatusOK); !strings.Contains(got, `"asset_count":2`) {
 		t.Errorf("list = %s, want the usage of files", got)
 	}
-	if got := call(t, env, http.MethodGet, "/api/v1beta/blob-stores/default", "", http.StatusOK); !strings.Contains(got, `"usage":{"blob_count":1,"size":5}`) {
+	if got := call(t, env, http.MethodGet, "/api/v1beta/organizations/default/blob-stores/default", "", http.StatusOK); !strings.Contains(got, `"usage":{"blob_count":1,"size":5}`) {
 		t.Errorf("blob store = %s, want 1 blob of 5 bytes", got)
 	}
-	if got := call(t, env, http.MethodGet, "/api/v1beta/blob-stores", "", http.StatusOK); !strings.Contains(got, `"blob_count":1`) {
+	if got := call(t, env, http.MethodGet, "/api/v1beta/organizations/default/blob-stores", "", http.StatusOK); !strings.Contains(got, `"blob_count":1`) {
 		t.Errorf("blob store list = %s, want its usage", got)
 	}
 }

@@ -100,7 +100,8 @@ func TestSchemaRejectsInconsistentRepositories(t *testing.T) {
 	if _, err := Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO blob_stores (name, type, config) VALUES ('default', 'file', '{}')`); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO blob_stores (organization_id, name, type, config)
+		SELECT id, 'default', 'file', '{}' FROM organizations WHERE slug = 'default'`); err != nil {
 		t.Fatal(err)
 	}
 	// Every row names the default organization, so only the inconsistency under test can refuse it.

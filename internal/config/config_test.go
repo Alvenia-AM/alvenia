@@ -38,6 +38,18 @@ func TestLoadReadsAnAbsoluteBlobRoot(t *testing.T) {
 	}
 }
 
+func TestFileBlobStoresAreAllowedUnlessTheInstanceSaysNo(t *testing.T) {
+	for value, want := range map[string]bool{"": true, "true": true, "false": false, "0": false} {
+		cfg, err := Load(env(map[string]string{"ALVENIA_DATABASE_URL": "postgres://db/alvenia", "ALVENIA_FILE_BLOB_STORES": value}))
+		if err != nil || cfg.FileBlobStores != want {
+			t.Errorf("ALVENIA_FILE_BLOB_STORES=%q: %v, %v; want %v", value, cfg.FileBlobStores, err, want)
+		}
+	}
+	if _, err := Load(env(map[string]string{"ALVENIA_DATABASE_URL": "postgres://db/alvenia", "ALVENIA_FILE_BLOB_STORES": "maybe"})); err == nil {
+		t.Error("a value neither true nor false is accepted")
+	}
+}
+
 func TestLoadReadsTheEnvironment(t *testing.T) {
 	cfg, err := Load(env(map[string]string{"ALVENIA_LISTEN": "127.0.0.1:9000", "ALVENIA_DATABASE_URL": "postgres://db/alvenia"}))
 	if err != nil {

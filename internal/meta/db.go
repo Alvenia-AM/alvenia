@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,15 +42,47 @@ func New(
 	return &DB{pool: pool}
 }
 
-// CreateBlobStore registers a storage backend.
+// CreateBlobStore registers a storage backend of the organization s.OrganizationID.
 func (db *DB) CreateBlobStore(
 	ctx context.Context,
 	s BlobStore,
 ) (BlobStore, error) {
-	err := db.pool.QueryRow(ctx, `INSERT INTO blob_stores (name, type, config) VALUES ($1, $2, $3) RETURNING id`,
-		s.Name, s.Type, s.Config).Scan(&s.ID)
+	err := db.pool.QueryRow(ctx, `INSERT INTO blob_stores (organization_id, name, type, config) VALUES ($1, $2, $3, $4)
+		RETURNING id, (SELECT slug FROM organizations WHERE id = $1)`, s.OrganizationID, s.Name, s.Type, s.Config).Scan(&s.ID, &s.Organization)
 	if err != nil {
 		return BlobStore{}, fmt.Errorf("create blob store %s: %w", s.Name, Conflict(err))
+	}
+	return s, nil
+}
+
+// blobStoreColumns are read by collectBlobStore, the owner's slug with them.
+const blobStoreColumns = `b.id, b.organization_id, (SELECT slug FROM organizations WHERE id = b.organization_id), b.name, b.type, b.config`
+
+func collectBlobStore(
+	row pgx.CollectableRow,
+) (BlobStore, error) {
+	var s BlobStore
+	err := row.Scan(&s.ID, &s.OrganizationID, &s.Organization, &s.Name, &s.Type, &s.Config)
+	return s, err
+}
+
+// blobStore reads the one blob store the query selects, or ErrNotFound naming it what.
+func (db *DB) blobStore(
+	ctx context.Context,
+	what string,
+	where string,
+	args ...any,
+) (BlobStore, error) {
+	rows, err := db.pool.Query(ctx, `SELECT `+blobStoreColumns+` FROM blob_stores b WHERE `+where, args...)
+	if err != nil {
+		return BlobStore{}, fmt.Errorf("read blob store %s: %w", what, err)
+	}
+	s, err := pgx.CollectExactlyOneRow(rows, collectBlobStore)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return BlobStore{}, fmt.Errorf("blob store %s: %w", what, ErrNotFound)
+	}
+	if err != nil {
+		return BlobStore{}, fmt.Errorf("read blob store %s: %w", what, err)
 	}
 	return s, nil
 }
@@ -59,33 +92,17 @@ func (db *DB) BlobStore(
 	ctx context.Context,
 	id int64,
 ) (BlobStore, error) {
-	var s BlobStore
-	err := db.pool.QueryRow(ctx, `SELECT id, name, type, config FROM blob_stores WHERE id = $1`, id).
-		Scan(&s.ID, &s.Name, &s.Type, &s.Config)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return BlobStore{}, fmt.Errorf("blob store %d: %w", id, ErrNotFound)
-	}
-	if err != nil {
-		return BlobStore{}, fmt.Errorf("read blob store %d: %w", id, err)
-	}
-	return s, nil
+	return db.blobStore(ctx, strconv.FormatInt(id, 10), `b.id = $1`, id)
 }
 
-// BlobStoreByName returns a storage backend by name.
+// BlobStoreByName returns the storage backend the organization orgID owns under name; one of an organization above
+// is not found here.
 func (db *DB) BlobStoreByName(
 	ctx context.Context,
+	orgID int64,
 	name string,
 ) (BlobStore, error) {
-	var s BlobStore
-	err := db.pool.QueryRow(ctx, `SELECT id, name, type, config FROM blob_stores WHERE name = $1`, name).
-		Scan(&s.ID, &s.Name, &s.Type, &s.Config)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return BlobStore{}, fmt.Errorf("blob store %s: %w", name, ErrNotFound)
-	}
-	if err != nil {
-		return BlobStore{}, fmt.Errorf("read blob store %s: %w", name, err)
-	}
-	return s, nil
+	return db.blobStore(ctx, name, `b.organization_id = $1 AND b.name = $2`, orgID, name)
 }
 
 // UpdateBlobStoreConfig replaces the configuration of a storage backend.
@@ -119,19 +136,15 @@ func (db *DB) DeleteBlobStore(
 	return nil
 }
 
-// BlobStores lists the storage backends by name.
+// BlobStores lists every storage backend of the instance, by id, for the worker's passes.
 func (db *DB) BlobStores(
 	ctx context.Context,
 ) ([]BlobStore, error) {
-	rows, err := db.pool.Query(ctx, `SELECT id, name, type, config FROM blob_stores ORDER BY name`)
+	rows, err := db.pool.Query(ctx, `SELECT `+blobStoreColumns+` FROM blob_stores b ORDER BY b.id`)
 	if err != nil {
 		return nil, fmt.Errorf("list blob stores: %w", err)
 	}
-	stores, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (BlobStore, error) {
-		var s BlobStore
-		err := row.Scan(&s.ID, &s.Name, &s.Type, &s.Config)
-		return s, err
-	})
+	stores, err := pgx.CollectRows(rows, collectBlobStore)
 	if err != nil {
 		return nil, fmt.Errorf("list blob stores: %w", err)
 	}

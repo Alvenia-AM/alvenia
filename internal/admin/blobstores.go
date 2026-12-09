@@ -24,27 +24,32 @@ type S3Settings struct {
 }
 
 // CreateBlobStore checks the name, opens the store to validate its configuration (which creates the directory
-// of a file store), then records it.
+// of a file store), then records it as one of org.
 func (a *Admin) CreateBlobStore(
 	ctx context.Context,
+	org meta.Organization,
 	spec meta.BlobStore,
 ) (meta.BlobStore, error) {
 	if !ValidName(spec.Name) {
 		return meta.BlobStore{}, Invalid("name %q must match %s", spec.Name, NamePattern)
 	}
+	spec.OrganizationID = org.ID
 	// Each type opened on its own, so a configuration meant for S3 never reaches the file system.
 	var err error
 	switch spec.Type {
 	case "file":
+		if !a.storage.FileStores {
+			return meta.BlobStore{}, Invalid("this instance keeps no files on its own disks: use an S3 blob store")
+		}
 		// Only the configuration rebuilt inside the root is opened and stored, never the one received.
-		config, rootErr := a.underRoot(spec.Config)
+		config, rootErr := a.underRoot(org, spec.Config)
 		if rootErr != nil {
 			return meta.BlobStore{}, rootErr
 		}
 		_, err = blob.OpenFile(config)
 		spec.Config = config
 	case "s3":
-		config, rootErr := a.spoolUnderRoot(spec.Config)
+		config, rootErr := a.spoolUnderRoot(org, spec.Config)
 		if rootErr != nil {
 			return meta.BlobStore{}, rootErr
 		}
@@ -59,37 +64,48 @@ func (a *Admin) CreateBlobStore(
 	return a.db.CreateBlobStore(ctx, spec)
 }
 
-// BlobRoot is the directory file blob stores are created in.
-func (a *Admin) BlobRoot() string {
-	return a.blobRoot
+// FileStores reports whether blob stores of type file may be created.
+func (a *Admin) FileStores() bool {
+	return a.storage.FileStores
 }
 
-// inRoot keeps a directory Alvenia writes to inside the blob root, so an administrator cannot make it write
-// anywhere on the server; a relative path is taken from the root. It returns the cleaned absolute path.
+// BlobRoot is the directory the file blob stores of org are created in.
+func (a *Admin) BlobRoot(
+	org meta.Organization,
+) string {
+	return filepath.Join(a.storage.Root, org.Slug)
+}
+
+// inRoot keeps a directory Alvenia writes to inside the folder of org under the blob root, so an administrator
+// can make it write neither anywhere on the server nor in another organization's folder; a relative path is
+// taken from that folder. It returns the cleaned absolute path.
 func (a *Admin) inRoot(
+	org meta.Organization,
 	path string,
 ) (string, error) {
 	// Without an absolute root, every path would pass: none is accepted at all.
-	if !filepath.IsAbs(a.blobRoot) {
+	if !filepath.IsAbs(a.storage.Root) {
 		return "", Invalid("no blob root is set (ALVENIA_BLOB_ROOT): a directory to write to cannot be set")
 	}
+	root := a.BlobRoot(org)
 	p := filepath.Clean(path)
 	inside := p != ".." && !strings.HasPrefix(p, ".."+string(filepath.Separator))
 	if filepath.IsAbs(p) {
 		var rel string
-		rel, inside = strings.CutPrefix(p, a.blobRoot)
+		rel, inside = strings.CutPrefix(p, root)
 		inside = inside && (rel == "" || rel[0] == filepath.Separator)
 		p = rel
 	}
 	if !inside {
-		return "", Invalid("path %s must be in %s, the blob root (ALVENIA_BLOB_ROOT)", path, a.blobRoot)
+		return "", Invalid("path %s must be in %s, the folder of %s in the blob root", path, root, org.Slug)
 	}
-	// Cleaned from a leading slash, what is left of the path cannot climb above the root.
-	return filepath.Join(a.blobRoot, filepath.Clean("/"+p)), nil
+	// Cleaned from a leading slash, what is left of the path cannot climb above the folder.
+	return filepath.Join(root, filepath.Clean("/"+p)), nil
 }
 
-// underRoot rebuilds the configuration of a file blob store from its path alone, kept inside the blob root.
+// underRoot rebuilds the configuration of a file blob store from its path alone, kept inside the folder of org.
 func (a *Admin) underRoot(
+	org meta.Organization,
 	config []byte,
 ) ([]byte, error) {
 	var file blob.FileConfig
@@ -99,15 +115,16 @@ func (a *Admin) underRoot(
 	if file.Path == "" {
 		return nil, Invalid("file blob store configuration: path is required")
 	}
-	p, err := a.inRoot(file.Path)
+	p, err := a.inRoot(org, file.Path)
 	if err != nil {
 		return nil, err
 	}
 	return json.Marshal(blob.FileConfig{Path: p})
 }
 
-// spoolUnderRoot keeps the spool directory of an S3 configuration, when it has one, inside the blob root.
+// spoolUnderRoot keeps the spool directory of an S3 configuration, when it has one, inside the folder of org.
 func (a *Admin) spoolUnderRoot(
+	org meta.Organization,
 	config []byte,
 ) ([]byte, error) {
 	var settings map[string]any
@@ -121,7 +138,7 @@ func (a *Admin) spoolUnderRoot(
 		}
 	}
 	spool, _ := settings["spool_dir"].(string)
-	p, err := a.spoolDir(spool)
+	p, err := a.spoolDir(org, spool)
 	if err != nil || p == nil {
 		return config, err
 	}
@@ -129,29 +146,31 @@ func (a *Admin) spoolUnderRoot(
 	return json.Marshal(settings)
 }
 
-// spoolDir is where an S3 store spools its uploads: nil for an empty spool, which is the system temporary
-// directory, else the directory kept inside the blob root.
+// spoolDir is where an S3 store of org spools its uploads: nil for an empty spool, which is the system temporary
+// directory, else the directory kept inside the folder of org.
 func (a *Admin) spoolDir(
+	org meta.Organization,
 	spool string,
 ) (*string, error) {
 	if spool == "" {
 		return nil, nil
 	}
-	p, err := a.inRoot(spool)
+	p, err := a.inRoot(org, spool)
 	if err != nil {
 		return nil, err
 	}
 	return &p, nil
 }
 
-// UpdateS3BlobStore replaces the settings of the S3 store called name; the keys saying where its data lives
+// UpdateS3BlobStore replaces the settings of the S3 store org owns under name; the keys saying where its data lives
 // (endpoint, bucket, prefix) are never touched, and a file store, whose only setting is its path, is refused.
 func (a *Admin) UpdateS3BlobStore(
 	ctx context.Context,
+	org meta.Organization,
 	name string,
 	settings S3Settings,
 ) (meta.BlobStore, error) {
-	s, err := a.db.BlobStoreByName(ctx, name)
+	s, err := a.db.BlobStoreByName(ctx, org.ID, name)
 	if err != nil {
 		return meta.BlobStore{}, err
 	}
@@ -171,7 +190,7 @@ func (a *Admin) UpdateS3BlobStore(
 	replace(config, "insecure", settings.Insecure)
 	var spool *string
 	if settings.SpoolDir != nil {
-		if spool, err = a.spoolDir(*settings.SpoolDir); err != nil {
+		if spool, err = a.spoolDir(org, *settings.SpoolDir); err != nil {
 			return meta.BlobStore{}, err
 		}
 	}
@@ -204,13 +223,14 @@ func replace[T any](
 	config[key] = *v
 }
 
-// DeleteBlobStore removes the blob store called name; it is refused while a repository uses it, naming them,
-// or while it holds a blob.
+// DeleteBlobStore removes the blob store org owns under name; it is refused while a repository uses it, of org or
+// of one below, naming them, or while it holds a blob.
 func (a *Admin) DeleteBlobStore(
 	ctx context.Context,
+	org meta.Organization,
 	name string,
 ) error {
-	s, err := a.db.BlobStoreByName(ctx, name)
+	s, err := a.db.BlobStoreByName(ctx, org.ID, name)
 	if err != nil {
 		return err
 	}

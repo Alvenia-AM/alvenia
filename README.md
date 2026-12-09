@@ -14,7 +14,7 @@ Each format has three kinds of repositories: **hosted** (what you publish), **pr
 | docker | docker, podman        | `<host>/<org>/<name>/<image>:<tag>` (`/v2/`) |
 | pypi   | pip, twine            | `/repository/<org>/<name>/simple/`           |
 
-One instance serves several **organizations**, arranged in a tree (a ministry, its directorates, their services), each with its own repositories, members and administrators; an installation starts with one, `default`, administered by the account `create-admin` makes, and every repository address names its organization. The **platform administrator** creates the organizations, provides the blob stores and grants them, manages the accounts and names each organization's administrators, but reaches no repository of an organization they are not a member of. An **organization administrator** manages its repositories, members and permissions, and those of every organization below it. A member reaches the repositories a permission or anonymous read opens to them. A token is issued for one organization and reaches it and those below it only.
+One instance serves several **organizations**, arranged in a tree (a ministry, its directorates, their services), each with its own repositories, blob stores, members and administrators; an installation starts with one, `default`, administered by the account `create-admin` makes, and every repository address names its organization. The **platform administrator** creates the organizations, manages the accounts and names each organization's administrators, but reaches no repository nor blob store of an organization they are not a member of. An **organization administrator** manages its repositories, blob stores, members and permissions, and those of every organization below it. A blob store serves the repositories of its organization and of those below it; of two with one name, the nearest serves. A member reaches the repositories a permission or anonymous read opens to them. A token is issued for one organization and reaches it and those below it only.
 
 ## Running it
 
@@ -51,20 +51,17 @@ docker run -d -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia 
 | `ALVENIA_LISTEN`               | `:8081`       | address `serve` binds                                                    |
 | `ALVENIA_WORKER_INTERVAL`      | `1h`          | time between two cleanup passes of `worker`                              |
 | `ALVENIA_PROXY_ALLOW_NETWORKS` |               | internal networks proxies may reach, such as `10.0.0.0/8,192.168.1.0/24` |
-| `ALVENIA_BLOB_ROOT`            | `/data/blobs` | directory every file blob store is created in, the volume of the image   |
+| `ALVENIA_BLOB_ROOT`            | `/data/blobs` | holds a folder per organization for its file stores, the image's volume  |
+| `ALVENIA_FILE_BLOB_STORES`     | `true`        | allows file blob stores; `false` on a hosted offer storing all in S3     |
 
 Several `serve` instances can share the database and an S3 blob store. Docker uploads in progress are held by the instance that started them, so `/v2/` needs sticky sessions behind a load balancer. The home and folder pages refresh themselves through a WebSocket on `/ws`, fed by every instance through PostgreSQL notifications: a reverse proxy must pass the `Upgrade` and `Connection` headers there, as `docker/dev-stack/nginx/default.conf.template` does.
 
 ## Setting up repositories
 
-Everything is administered through the REST API under `/api/v1beta/`. As the platform administrator, create a blob store and grant it to the organization, which may then put repositories in it, as may every organization below it; then, as an administrator of the organization, create its repositories.
+Everything is administered through the REST API under `/api/v1beta/`. As an administrator of the organization, create a blob store, then repositories. A file blob store lives in the organization's folder of the blob root (`/data/blobs/default/` here), and a relative path starts there.
 
 ```sh
-curl -u admin -H 'Content-Type: application/json' -d '{"name":"default","type":"file","config":{"path":"/data/blobs"}}' http://localhost:8081/api/v1beta/blob-stores
-```
-
-```sh
-curl -u admin -X PUT http://localhost:8081/api/v1beta/blob-stores/default/grants/default
+curl -u admin -H 'Content-Type: application/json' -d '{"name":"default","type":"file","config":{"path":"blobs"}}' http://localhost:8081/api/v1beta/organizations/default/blob-stores
 ```
 
 ```sh
@@ -91,13 +88,13 @@ curl -u admin -X PUT -H 'Content-Type: application/json' -d '{"role":"admin"}' h
 
 An S3 blob store takes `{"endpoint", "region", "bucket", "prefix", "access_key", "secret_key", "insecure"}`; its secret key is never returned. A repository also takes `anonymous_read` (anyone may download), `metadata_max_age_seconds` (how long a proxy trusts a cached index, 86400 by default) and `cleanup_unused_days` (the worker deletes assets unused for that long).
 
-Blob stores, repositories, users and permissions are also read, changed and deleted through the API, and each user lists and revokes their own tokens under `/api/v1beta/me/tokens`. What says where data lives never changes: the path of a file blob store, the endpoint, bucket and prefix of an S3 one, and the blob store of a repository; only an S3 store's credentials and access settings do. A repository's name, format and type stay too. A deleted repository leaves the groups it belongs to. A blob store still used by a repository or holding blobs cannot be deleted, an organization is deleted only once it has no sub-organization nor repository left, and the last platform administrator can neither be deleted nor lose the role.
+Blob stores, repositories, users and permissions are also read, changed and deleted through the API, and each user lists and revokes their own tokens under `/api/v1beta/me/tokens`. What says where data lives never changes: the path of a file blob store, the endpoint, bucket and prefix of an S3 one, and the blob store of a repository; only an S3 store's credentials and access settings do. A repository's name, format and type stay too. A deleted repository leaves the groups it belongs to. A blob store still used by a repository or holding blobs cannot be deleted, an organization is deleted only once it has no sub-organization, repository nor blob store left, and the last platform administrator can neither be deleted nor lose the role.
 
 A proxy never connects to a loopback, private or link-local address, even when its remote redirects there, so a compromised remote cannot make Alvenia read the internal network. A remote, or an HTTP proxy, hosted on that network is allowed with `ALVENIA_PROXY_ALLOW_NETWORKS`.
 
 The API is described by its OpenAPI 3.1 contract, [`api/openapi.yaml`](api/openapi.yaml), from which the server is generated: a running Alvenia serves it at `/api/v1beta/openapi.json` and renders it at `/api/v1beta/docs`, and each release carries it. Errors are problem details ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)), served as `application/problem+json`. Go programs can use the client generated from the same contract, `github.com/alvenia-am/alvenia/api/client`.
 
-Clients authenticate with HTTP Basic, the password or a token (`alv_...`) as password, or with `Authorization: Bearer <token>`. The web interface at `/` lists the repositories you may read, browses them, searches files by path and shows each repository's client setup; `/guide` explains how Alvenia works, `/tokens` lets each user issue and revoke their tokens, `/admin/<org>/` gives an organization's administrators its repositories and members, and `/platform/` gives the platform administrator the organizations, blob stores and accounts. Each section has a filterable list, a step-by-step creation and a page to change or delete one, applying the same rules as the API; a hosted, proxy and group trio per ecosystem is set up in one click.
+Clients authenticate with HTTP Basic, the password or a token (`alv_...`) as password, or with `Authorization: Bearer <token>`. The web interface at `/` lists the repositories you may read, browses them, searches files by path and shows each repository's client setup; `/guide` explains how Alvenia works, `/tokens` lets each user issue and revoke their tokens, `/admin/<org>/` gives an organization's administrators its repositories, members and blob stores, and `/platform/` gives the platform administrator the organizations and accounts. Each section has a filterable list, a step-by-step creation and a page to change or delete one, applying the same rules as the API; a hosted, proxy and group trio per ecosystem is set up in one click.
 
 ## Configuring the clients
 

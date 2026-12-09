@@ -7,7 +7,7 @@ info:
   description: |
     The contract of the Alvenia REST API: the server is generated from it, and so is the Go client. This is a beta, served under `/api/v1beta`: it may still change in incompatible ways, each one listed in the changelog, until it becomes the stable `/api/v1`.
 
-    Every operation but `getOpenAPI` needs credentials, either a user's password (HTTP Basic) or one of their tokens (Bearer). The `admin` role in an operation's security requirement means the caller must be an administrator of the platform: organizations, blob stores and accounts. The operations under `/organizations/{org}/` need an administrator of that organization or of one above it; the platform administrator is not one unless also a member, but names the members and administrators of every organization, by password only. An organization the caller does not administer answers 404, as if it did not exist.
+    Every operation but `getOpenAPI` needs credentials, either a user's password (HTTP Basic) or one of their tokens (Bearer). The `admin` role in an operation's security requirement means the caller must be an administrator of the platform: organizations and accounts. The operations under `/organizations/{org}/`, its repositories, members and blob stores, need an administrator of that organization or of one above it; the platform administrator is not one unless also a member, but names the members and administrators of every organization, by password only. An organization the caller does not administer answers 404, as if it did not exist.
 
     Errors are problem details (RFC 9457), served as `application/problem+json`.
   license:
@@ -20,9 +20,9 @@ security:
   - bearer: [admin]
 tags:
   - name: blob-stores
-    description: Where the bytes of artifacts are stored.
+    description: Where the bytes of an organization's artifacts are stored.
   - name: organizations
-    description: Organizations, arranged in a tree, their members and the blob stores granted to them.
+    description: Organizations, arranged in a tree, and their members.
   - name: repositories
     description: Hosted, proxy and group repositories of an organization, their members and permissions.
   - name: users
@@ -45,11 +45,17 @@ paths:
                 type: object
         "401":
           $ref: "#/components/responses/Unauthenticated"
-  /blob-stores:
+  /organizations/{org}/blob-stores:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationSlug"
     get:
       operationId: listBlobStores
-      summary: List the blob stores.
+      summary: List the blob stores the organization's repositories may use.
+      description: Its own, and those of the organizations above it, each naming its owner; of two with one name, the nearest serves and the other is not listed. Where a blob store lives and how it is reached are read from the organization that owns it.
       tags: [blob-stores]
+      security:
+        - basic: []
+        - bearer: []
       responses:
         "200":
           description: The blob stores, by name.
@@ -58,15 +64,19 @@ paths:
               schema:
                 type: array
                 items:
-                  $ref: "#/components/schemas/BlobStore"
+                  $ref: "#/components/schemas/BlobStoreSummary"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     post:
       operationId: createBlobStore
-      summary: Create a blob store.
+      summary: Create a blob store of the organization.
+      description: A file store is refused on an instance that keeps no files on its own disks; its path, like the spool directory of an S3 store, is kept inside the organization's folder of the blob root.
       tags: [blob-stores]
+      security:
+        - basic: []
+        - bearer: []
       requestBody:
         required: true
         content:
@@ -84,19 +94,23 @@ paths:
           $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
         "413":
           $ref: "#/components/responses/TooLarge"
-  /blob-stores/{name}:
+  /organizations/{org}/blob-stores/{name}:
     parameters:
+      - $ref: "#/components/parameters/OrganizationSlug"
       - $ref: "#/components/parameters/BlobStoreName"
     get:
       operationId: getBlobStore
-      summary: Read a blob store.
+      summary: Read a blob store of the organization.
       tags: [blob-stores]
+      security:
+        - basic: []
+        - bearer: []
       responses:
         "200":
           description: The blob store, its secrets left out.
@@ -108,15 +122,16 @@ paths:
           $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
     put:
       operationId: updateBlobStore
-      summary: Change the settings of an S3 blob store.
+      summary: Change the settings of an S3 blob store of the organization.
       description: Only its credentials and access settings change; where its data lives (endpoint, bucket, prefix) never does, and a file store, whose only setting is its path, is refused with 400. Every setting is replaced, except the secret key, kept when left out since it is never served.
       tags: [blob-stores]
+      security:
+        - basic: []
+        - bearer: []
       requestBody:
         required: true
         content:
@@ -134,17 +149,18 @@ paths:
           $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "413":
           $ref: "#/components/responses/TooLarge"
     delete:
       operationId: deleteBlobStore
-      summary: Delete a blob store.
-      description: Refused while a repository uses it or it still holds blobs.
+      summary: Delete a blob store of the organization.
+      description: Refused while a repository, of the organization or of one below, uses it, or while it still holds blobs.
       tags: [blob-stores]
+      security:
+        - basic: []
+        - bearer: []
       responses:
         "204":
           description: Deleted.
@@ -152,8 +168,6 @@ paths:
           $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -502,7 +516,7 @@ paths:
     delete:
       operationId: deleteOrganization
       summary: Delete an organization, with its memberships and the tokens issued for it.
-      description: Refused while it has sub-organizations or repositories. A root organization is deleted by the platform administrator; one under a parent, by an administrator of that parent.
+      description: Refused while it has sub-organizations, repositories or blob stores. A root organization is deleted by the platform administrator; one under a parent, by an administrator of that parent.
       tags: [organizations]
       security:
         - basic: []
@@ -585,66 +599,6 @@ paths:
           $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "404":
-          $ref: "#/components/responses/NotFound"
-  /organizations/{org}/blob-stores:
-    parameters:
-      - $ref: "#/components/parameters/OrganizationSlug"
-    get:
-      operationId: listUsableBlobStores
-      summary: Name the blob stores the organization may put repositories in.
-      description: Those granted to it or to an organization above it; where they are and their credentials stay with the platform.
-      tags: [organizations]
-      security:
-        - basic: []
-        - bearer: []
-      responses:
-        "200":
-          description: The names, sorted.
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/Name"
-        "400":
-          $ref: "#/components/responses/Invalid"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "404":
-          $ref: "#/components/responses/NotFound"
-  /blob-stores/{name}/grants/{org}:
-    parameters:
-      - $ref: "#/components/parameters/BlobStoreName"
-      - $ref: "#/components/parameters/OrganizationSlug"
-    put:
-      operationId: grantBlobStore
-      summary: Let an organization, and those below it, put repositories in a blob store.
-      tags: [blob-stores]
-      responses:
-        "204":
-          description: Granted.
-        "400":
-          $ref: "#/components/responses/Invalid"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-    delete:
-      operationId: revokeBlobStore
-      summary: Withdraw a grant; the repositories already in the blob store keep it.
-      tags: [blob-stores]
-      responses:
-        "204":
-          description: Revoked.
-        "400":
-          $ref: "#/components/responses/Invalid"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
   /users:
@@ -957,6 +911,8 @@ components:
           enum: [file]
         config:
           $ref: "#/components/schemas/FileBlobStoreConfig"
+        organization:
+          $ref: "#/components/schemas/BlobStoreOwner"
         usage:
           $ref: "#/components/schemas/BlobStoreUsage"
     FileBlobStoreConfig:
@@ -980,6 +936,27 @@ components:
           enum: [s3]
         config:
           $ref: "#/components/schemas/S3BlobStoreConfig"
+        organization:
+          $ref: "#/components/schemas/BlobStoreOwner"
+        usage:
+          $ref: "#/components/schemas/BlobStoreUsage"
+    BlobStoreOwner:
+      type: string
+      readOnly: true
+      description: The slug of the organization that owns the blob store, the one a repository may use it from or below.
+    BlobStoreSummary:
+      type: object
+      additionalProperties: false
+      required: [name, type, organization]
+      description: A blob store an organization's repositories may use; what it holds is told for the organization's own only.
+      properties:
+        name:
+          $ref: "#/components/schemas/Name"
+        type:
+          type: string
+          enum: [file, s3]
+        organization:
+          $ref: "#/components/schemas/BlobStoreOwner"
         usage:
           $ref: "#/components/schemas/BlobStoreUsage"
     BlobStoreUsage:

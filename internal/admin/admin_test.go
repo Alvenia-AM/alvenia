@@ -9,8 +9,6 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -24,8 +22,8 @@ import (
 	"github.com/alvenia-am/alvenia/internal/meta/metatest"
 )
 
-// newAdmin serves the raw and maven2 formats, with a file blob store "default" granted to the default
-// organization, whose ID it returns, and a hosted raw repository "files" there.
+// newAdmin serves the raw and maven2 formats under a blob root of its own allowing file stores, with a file blob
+// store "default" of the default organization, whose ID it returns, and a hosted raw repository "files" there.
 func newAdmin(
 	t *testing.T,
 ) (*Admin, int64) {
@@ -37,22 +35,31 @@ func newAdmin(
 	db := meta.New(pool)
 	authn := auth.New(pool)
 	svc := core.NewService(db, authn, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), raw.Format{}, maven.Format{})
-	bs, err := db.CreateBlobStore(ctx, meta.BlobStore{Name: "default", Type: "file", Config: []byte(`{"path": "` + t.TempDir() + `"}`)})
+	a := New(db, authn, svc, Storage{Root: t.TempDir(), FileStores: true})
+	org, err := a.Organization(ctx, meta.DefaultOrganization)
 	if err != nil {
 		t.Fatal(err)
 	}
-	org, err := db.OrganizationBySlug(ctx, meta.DefaultOrganization)
-	if err != nil {
+	if _, err := a.CreateBlobStore(ctx, org, meta.BlobStore{Name: "default", Type: "file", Config: []byte(`{"path": "default"}`)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.GrantBlobStore(ctx, bs.ID, org.ID); err != nil {
-		t.Fatal(err)
-	}
-	a := New(db, authn, svc, filepath.Clean(os.TempDir()))
 	if _, err := a.CreateRepository(ctx, RepositorySpec{OrganizationID: org.ID, Name: "files", Format: "raw", Type: "hosted", BlobStore: "default"}); err != nil {
 		t.Fatal(err)
 	}
 	return a, org.ID
+}
+
+// defaultOrg is the organization newAdmin set up.
+func defaultOrg(
+	t *testing.T,
+	a *Admin,
+) meta.Organization {
+	t.Helper()
+	o, err := a.Organization(context.Background(), meta.DefaultOrganization)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o
 }
 
 func TestRepositorySpecsAreValidated(t *testing.T) {
