@@ -72,9 +72,9 @@ func newEnv(
 
 func TestAChunkedUploadIsCheckedThenStored(t *testing.T) {
 	env := newEnv(t)
-	start := env.Do(t, http.MethodPost, "/v2/images/acme/base/blobs/uploads/", nil, nil)
+	start := env.Do(t, http.MethodPost, "/v2/default/images/acme/base/blobs/uploads/", nil, nil)
 	location := start.Header.Get("Location")
-	if start.Status != http.StatusAccepted || !strings.HasPrefix(location, "/v2/images/acme/base/blobs/uploads/") {
+	if start.Status != http.StatusAccepted || !strings.HasPrefix(location, "/v2/default/images/acme/base/blobs/uploads/") {
 		t.Fatalf("POST = %d, Location %q", start.Status, location)
 	}
 	patch := env.Do(t, http.MethodPatch, location, strings.NewReader("hello "), nil)
@@ -84,13 +84,13 @@ func TestAChunkedUploadIsCheckedThenStored(t *testing.T) {
 	if r := env.Do(t, http.MethodPut, location+"?digest="+digestOf("wrong"), strings.NewReader("world"), nil); r.Status != http.StatusBadRequest || !strings.Contains(r.Body, "DIGEST_INVALID") {
 		t.Errorf("PUT with a wrong digest = %d %s", r.Status, r.Body)
 	}
-	if r := env.Do(t, http.MethodHead, "/v2/images/acme/base/blobs/"+digestOf("hello world"), nil, nil); r.Status != http.StatusNotFound {
+	if r := env.Do(t, http.MethodHead, "/v2/default/images/acme/base/blobs/"+digestOf("hello world"), nil, nil); r.Status != http.StatusNotFound {
 		t.Errorf("a rejected upload was stored: HEAD = %d", r.Status)
 	}
 
-	location = env.Do(t, http.MethodPost, "/v2/images/acme/base/blobs/uploads/", nil, nil).Header.Get("Location")
+	location = env.Do(t, http.MethodPost, "/v2/default/images/acme/base/blobs/uploads/", nil, nil).Header.Get("Location")
 	env.Do(t, http.MethodPatch, location, strings.NewReader("hello "), nil)
-	if r := env.Do(t, http.MethodPut, "/v2/images/acme/other/blobs/uploads/"+location[strings.LastIndex(location, "/")+1:]+"?digest="+digestOf("hello world"), nil, nil); r.Status != http.StatusNotFound {
+	if r := env.Do(t, http.MethodPut, "/v2/default/images/acme/other/blobs/uploads/"+location[strings.LastIndex(location, "/")+1:]+"?digest="+digestOf("hello world"), nil, nil); r.Status != http.StatusNotFound {
 		t.Errorf("finishing another image's upload = %d, want 404", r.Status)
 	}
 	done := env.Do(t, http.MethodPut, location+"?digest="+digestOf("hello world"), strings.NewReader("world"), nil)
@@ -108,11 +108,14 @@ func TestAChunkedUploadIsCheckedThenStored(t *testing.T) {
 
 func TestAMonolithicUpload(t *testing.T) {
 	env := newEnv(t)
-	r := env.Do(t, http.MethodPost, "/v2/images/acme/base/blobs/uploads/?digest="+digestOf("layer"), strings.NewReader("layer"), nil)
+	r := env.Do(t, http.MethodPost, "/v2/default/images/acme/base/blobs/uploads/?digest="+digestOf("layer"), strings.NewReader("layer"), nil)
 	if r.Status != http.StatusCreated {
 		t.Fatalf("POST with digest = %d %s", r.Status, r.Body)
 	}
-	if got := env.Do(t, http.MethodGet, "/v2/images/acme/base/blobs/"+digestOf("layer"), nil, nil).Body; got != "layer" {
+	if got := r.Header.Get("Location"); got != "/v2/default/images/acme/base/blobs/"+digestOf("layer") {
+		t.Errorf("Location = %q, want the blob under its organization and repository", got)
+	}
+	if got := env.Do(t, http.MethodGet, "/v2/default/images/acme/base/blobs/"+digestOf("layer"), nil, nil).Body; got != "layer" {
 		t.Errorf("blob = %q", got)
 	}
 }
@@ -121,29 +124,32 @@ func TestManifestsByTagAndDigest(t *testing.T) {
 	env := newEnv(t)
 	const manifest = `{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json"}`
 	ct := http.Header{"Content-Type": {"application/vnd.oci.image.manifest.v1+json"}}
-	put := env.Do(t, http.MethodPut, "/v2/images/acme/base/manifests/1.0", strings.NewReader(manifest), ct)
+	put := env.Do(t, http.MethodPut, "/v2/default/images/acme/base/manifests/1.0", strings.NewReader(manifest), ct)
 	if put.Status != http.StatusCreated || put.Header.Get("Docker-Content-Digest") != digestOf(manifest) {
 		t.Fatalf("PUT manifest = %d %s", put.Status, put.Body)
 	}
+	if got := put.Header.Get("Location"); got != "/v2/default/images/acme/base/manifests/"+digestOf(manifest) {
+		t.Errorf("Location = %q, want the manifest under its organization and repository", got)
+	}
 	for _, ref := range []string{"1.0", digestOf(manifest)} {
-		r := env.Do(t, http.MethodGet, "/v2/images/acme/base/manifests/"+ref, nil, nil)
+		r := env.Do(t, http.MethodGet, "/v2/default/images/acme/base/manifests/"+ref, nil, nil)
 		if r.Body != manifest || r.Header.Get("Content-Type") != ct.Get("Content-Type") || r.Header.Get("Docker-Content-Digest") != digestOf(manifest) {
 			t.Errorf("GET manifest %s = %q, %q, %q", ref, r.Body, r.Header.Get("Content-Type"), r.Header.Get("Docker-Content-Digest"))
 		}
 	}
-	if r := env.Do(t, http.MethodPut, "/v2/images/acme/base/manifests/"+digestOf("other"), strings.NewReader(manifest), ct); r.Status != http.StatusBadRequest {
+	if r := env.Do(t, http.MethodPut, "/v2/default/images/acme/base/manifests/"+digestOf("other"), strings.NewReader(manifest), ct); r.Status != http.StatusBadRequest {
 		t.Errorf("manifest under a digest it does not have = %d, want 400", r.Status)
 	}
-	if r := env.Do(t, http.MethodPut, "/v2/images/acme/base/manifests/.bad", strings.NewReader(manifest), ct); r.Status != http.StatusBadRequest {
+	if r := env.Do(t, http.MethodPut, "/v2/default/images/acme/base/manifests/.bad", strings.NewReader(manifest), ct); r.Status != http.StatusBadRequest {
 		t.Errorf("invalid tag = %d, want 400", r.Status)
 	}
-	if r := env.Do(t, http.MethodPut, "/v2/images/acme/base/manifests/2.0", strings.NewReader("not json"), ct); r.Status != http.StatusBadRequest {
+	if r := env.Do(t, http.MethodPut, "/v2/default/images/acme/base/manifests/2.0", strings.NewReader("not json"), ct); r.Status != http.StatusBadRequest {
 		t.Errorf("non-JSON manifest = %d, want 400", r.Status)
 	}
-	if r := env.Do(t, http.MethodGet, "/v2/images/acme/base/manifests/9.9", nil, nil); r.Status != http.StatusNotFound || !strings.Contains(r.Body, "MANIFEST_UNKNOWN") {
+	if r := env.Do(t, http.MethodGet, "/v2/default/images/acme/base/manifests/9.9", nil, nil); r.Status != http.StatusNotFound || !strings.Contains(r.Body, "MANIFEST_UNKNOWN") {
 		t.Errorf("unknown tag = %d %s", r.Status, r.Body)
 	}
-	tags := env.Do(t, http.MethodGet, "/v2/images/acme/base/tags/list", nil, nil)
+	tags := env.Do(t, http.MethodGet, "/v2/default/images/acme/base/tags/list", nil, nil)
 	if tags.Body != `{"name":"acme/base","tags":["1.0"]}`+"\n" {
 		t.Errorf("tags/list = %s", tags.Body)
 	}
@@ -156,11 +162,11 @@ func TestTheAPIRootServesOnlyDockerRepositories(t *testing.T) {
 	if root.Status != http.StatusOK || root.Header.Get("Docker-Distribution-API-Version") != "registry/2.0" {
 		t.Errorf("GET /v2/ = %d, version %q", root.Status, root.Header.Get("Docker-Distribution-API-Version"))
 	}
-	if r := env.Do(t, http.MethodGet, "/v2/files/x/manifests/1", nil, nil); r.Status != http.StatusNotFound {
+	if r := env.Do(t, http.MethodGet, "/v2/default/files/x/manifests/1", nil, nil); r.Status != http.StatusNotFound {
 		t.Errorf("a raw repository under /v2/ = %d, want 404", r.Status)
 	}
 	env.User = ""
-	if r := env.Do(t, http.MethodGet, "/v2/images/acme/base/tags/list", nil, nil); r.Status != http.StatusUnauthorized || r.Header.Get("WWW-Authenticate") == "" {
+	if r := env.Do(t, http.MethodGet, "/v2/default/images/acme/base/tags/list", nil, nil); r.Status != http.StatusUnauthorized || r.Header.Get("WWW-Authenticate") == "" {
 		t.Errorf("anonymous read of a private repository = %d, challenge %q", r.Status, r.Header.Get("WWW-Authenticate"))
 	}
 }
@@ -199,14 +205,14 @@ func TestAProxyAuthenticatesToItsRemote(t *testing.T) {
 	remote := registry(t, &tokens)
 	env := newEnv(t)
 	env.Repository(t, meta.Repository{Name: "upstream", Format: Name, Type: meta.Proxy, RemoteURL: remote.URL})
-	r := env.Do(t, http.MethodGet, "/v2/upstream/tools/base/manifests/1.0", nil, nil)
+	r := env.Do(t, http.MethodGet, "/v2/default/upstream/tools/base/manifests/1.0", nil, nil)
 	if r.Status != http.StatusOK || r.Body != `{"schemaVersion":2}` || r.Header.Get("Content-Type") != "application/vnd.oci.image.index.v1+json" {
 		t.Errorf("proxied manifest = %d %q %q", r.Status, r.Body, r.Header.Get("Content-Type"))
 	}
 	if tokens.Load() != 1 {
 		t.Errorf("token service asked %d times, want 1", tokens.Load())
 	}
-	if r := env.Do(t, http.MethodGet, "/v2/upstream/tools/base/manifests/2.0", nil, nil); r.Status != http.StatusNotFound {
+	if r := env.Do(t, http.MethodGet, "/v2/default/upstream/tools/base/manifests/2.0", nil, nil); r.Status != http.StatusNotFound {
 		t.Errorf("a tag the remote lacks = %d, want 404", r.Status)
 	}
 }

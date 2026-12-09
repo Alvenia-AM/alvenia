@@ -2,13 +2,13 @@
 SPDX-License-Identifier: EUPL-1.2
 */ -}}
 {{define "title"}}Create blob store - Administration - Alvenia{{end}}
-{{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="Breadcrumb"><li class="breadcrumb-item">Administration</li><li class="breadcrumb-item"><a href="/admin/blob-stores">Blob stores</a></li></ol>{{end}}
+{{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="Breadcrumb"><li class="breadcrumb-item">Platform</li><li class="breadcrumb-item"><a href="/platform/blob-stores">Blob stores</a></li></ol>{{end}}
 {{define "admin-title"}}Create blob store{{end}}
-{{define "admin-actions"}}<a class="btn btn-ghost-secondary" href="/admin/blob-stores">Cancel</a>{{end}}
+{{define "admin-actions"}}<a class="btn btn-ghost-secondary" href="/platform/blob-stores">Cancel</a>{{end}}
 {{define "admin-body"}}
 {{with .Data}}
 <ul class="steps steps-counter mb-4">
-	<li class="step-item{{if not .Type}} active{{end}}">{{if .Type}}<a href="/admin/create/blob-store">Type</a>{{else}}Type{{end}}</li>
+	<li class="step-item{{if not .Type}} active{{end}}">{{if .Type}}<a href="/platform/create/blob-store">Type</a>{{else}}Type{{end}}</li>
 	<li class="step-item{{if .Type}} active{{end}}">Settings</li>
 </ul>
 
@@ -16,7 +16,7 @@ SPDX-License-Identifier: EUPL-1.2
 <h3>Select the storage type</h3>
 <div class="row row-cards">
 	<div class="col-md-6">
-		<a class="card card-link card-link-pop h-100" href="/admin/create/blob-store?type=file">
+		<a class="card card-link card-link-pop h-100" href="/platform/create/blob-store?type=file">
 			<div class="card-body">
 				<span class="avatar bg-blue-lt mb-2">{{template "icon" "folder"}}</span>
 				<div class="fw-bold">File</div>
@@ -25,7 +25,7 @@ SPDX-License-Identifier: EUPL-1.2
 		</a>
 	</div>
 	<div class="col-md-6">
-		<a class="card card-link card-link-pop h-100" href="/admin/create/blob-store?type=s3">
+		<a class="card card-link card-link-pop h-100" href="/platform/create/blob-store?type=s3">
 			<div class="card-body">
 				<span class="avatar bg-orange-lt mb-2">{{template "icon" "cloud"}}</span>
 				<div class="fw-bold">S3</div>
@@ -36,7 +36,7 @@ SPDX-License-Identifier: EUPL-1.2
 </div>
 
 {{else}}
-<form class="card" method="post" action="/admin/blob-stores">
+<form class="card" method="post" action="/platform/blob-stores">
 	<input type="hidden" name="type" value="{{.Type}}">
 	<div class="card-header"><h3 class="card-title">{{template "store-type" .Type}}</h3></div>
 	<div class="card-body">
@@ -57,7 +57,7 @@ SPDX-License-Identifier: EUPL-1.2
 		</div>
 	</div>
 	<div class="card-footer d-flex">
-		<a class="btn btn-ghost-secondary" href="/admin/create/blob-store">{{template "icon" "arrow-left"}} Back</a>
+		<a class="btn btn-ghost-secondary" href="/platform/create/blob-store">{{template "icon" "arrow-left"}} Back</a>
 		<button type="submit" class="btn btn-primary ms-auto">{{template "icon" "plus"}} Create</button>
 	</div>
 </form>

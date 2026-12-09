@@ -41,7 +41,7 @@ SPDX-License-Identifier: EUPL-1.2
 							{{end}}
 							<div class="datagrid-item">
 								<div class="datagrid-title">Repository</div>
-								<div class="datagrid-content"><a href="/browse/{{.Repository.Name}}/">{{.Repository.Name}}</a> {{template "type-badge" .Repository.Type}}</div>
+								<div class="datagrid-content"><a href="/browse/{{.Repository.Organization}}/{{.Repository.Name}}/"><span class="text-secondary">{{.Repository.Organization}}/</span>{{.Repository.Name}}</a> {{template "type-badge" .Repository.Type}}</div>
 							</div>
 							<div class="datagrid-item">
 								<div class="datagrid-title">Size</div>

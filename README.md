@@ -6,13 +6,15 @@ European artifact repository manager: it stores, proxies and serves build artifa
 
 Each format has three kinds of repositories: **hosted** (what you publish), **proxy** (a cache of a public registry) and **group** (one URL resolving through several repositories, first match wins).
 
-| Format | Clients               | Repository URL                         |
-|--------|-----------------------|----------------------------------------|
-| raw    | curl, any HTTP client | `/repository/<name>/<path>`            |
-| maven2 | mvn, Gradle           | `/repository/<name>/`                  |
-| npm    | npm, pnpm, yarn       | `/repository/<name>/`                  |
-| docker | docker, podman        | `<host>/<name>/<image>:<tag>` (`/v2/`) |
-| pypi   | pip, twine            | `/repository/<name>/simple/`           |
+| Format | Clients               | Repository URL                               |
+|--------|-----------------------|----------------------------------------------|
+| raw    | curl, any HTTP client | `/repository/<org>/<name>/<path>`            |
+| maven2 | mvn, Gradle           | `/repository/<org>/<name>/`                  |
+| npm    | npm, pnpm, yarn       | `/repository/<org>/<name>/`                  |
+| docker | docker, podman        | `<host>/<org>/<name>/<image>:<tag>` (`/v2/`) |
+| pypi   | pip, twine            | `/repository/<org>/<name>/simple/`           |
+
+One instance serves several **organizations**, arranged in a tree (a ministry, its directorates, their services), each with its own repositories, members and administrators; an installation starts with one, `default`, administered by the account `create-admin` makes, and every repository address names its organization. The **platform administrator** creates the organizations, provides the blob stores and grants them, manages the accounts and names each organization's administrators, but reaches no repository of an organization they are not a member of. An **organization administrator** manages its repositories, members and permissions, and those of every organization below it. A member reaches the repositories a permission or anonymous read opens to them. A token is issued for one organization and reaches it and those below it only.
 
 ## Running it
 
@@ -37,7 +39,7 @@ docker run -d -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia 
 | Command        | Role                                                              |
 |----------------|-------------------------------------------------------------------|
 | `migrate`      | applies the database migrations, safe to run from every instance  |
-| `create-admin` | creates an administrator, the password read from stdin            |
+| `create-admin` | creates a platform administrator, the password read from stdin    |
 | `serve`        | serves the repositories, the API and the web interface            |
 | `worker`       | runs the cleanup passes                                           |
 | `healthcheck`  | exits 0 when the local `serve` answers, the image's health check  |
@@ -55,64 +57,78 @@ Several `serve` instances can share the database and an S3 blob store. Docker up
 
 ## Setting up repositories
 
-Everything is administered through the REST API under `/api/v1/`, as an administrator. Create a blob store first, then repositories.
+Everything is administered through the REST API under `/api/v1/`. As the platform administrator, create a blob store and grant it to the organization, which may then put repositories in it, as may every organization below it; then, as an administrator of the organization, create its repositories.
 
 ```sh
 curl -u admin -H 'Content-Type: application/json' -d '{"name":"default","type":"file","config":{"path":"/data/blobs"}}' http://localhost:8081/api/v1/blob-stores
 ```
 
 ```sh
-curl -u admin -H 'Content-Type: application/json' -d '{"name":"maven-releases","format":"maven2","type":"hosted","blob_store":"default"}' http://localhost:8081/api/v1/repositories
+curl -u admin -X PUT http://localhost:8081/api/v1/blob-stores/default/grants/default
 ```
 
 ```sh
-curl -u admin -H 'Content-Type: application/json' -d '{"name":"maven-central","format":"maven2","type":"proxy","blob_store":"default","remote_url":"https://repo1.maven.org/maven2/"}' http://localhost:8081/api/v1/repositories
+curl -u admin -H 'Content-Type: application/json' -d '{"name":"maven-releases","format":"maven2","type":"hosted","blob_store":"default"}' http://localhost:8081/api/v1/organizations/default/repositories
 ```
 
 ```sh
-curl -u admin -H 'Content-Type: application/json' -d '{"name":"maven-public","format":"maven2","type":"group","members":["maven-releases","maven-central"]}' http://localhost:8081/api/v1/repositories
+curl -u admin -H 'Content-Type: application/json' -d '{"name":"maven-central","format":"maven2","type":"proxy","blob_store":"default","remote_url":"https://repo1.maven.org/maven2/"}' http://localhost:8081/api/v1/organizations/default/repositories
+```
+
+```sh
+curl -u admin -H 'Content-Type: application/json' -d '{"name":"maven-public","format":"maven2","type":"group","members":["maven-releases","maven-central"]}' http://localhost:8081/api/v1/organizations/default/repositories
+```
+
+An organization is created under a parent by one of its administrators, or as a root by the platform administrator, who then names its first administrator:
+
+```sh
+curl -u admin -H 'Content-Type: application/json' -d '{"slug":"treasury","name":"Treasury","parent":"default"}' http://localhost:8081/api/v1/organizations
+```
+
+```sh
+curl -u admin -X PUT -H 'Content-Type: application/json' -d '{"role":"admin"}' http://localhost:8081/api/v1/organizations/treasury/members/ann
 ```
 
 An S3 blob store takes `{"endpoint", "region", "bucket", "prefix", "access_key", "secret_key", "insecure"}`; its secret key is never returned. A repository also takes `anonymous_read` (anyone may download), `metadata_max_age_seconds` (how long a proxy trusts a cached index, 86400 by default) and `cleanup_unused_days` (the worker deletes assets unused for that long).
 
-Blob stores, repositories, users and permissions are also read, changed and deleted through the API, and each user lists and revokes their own tokens under `/api/v1/me/tokens`. What says where data lives never changes: the path of a file blob store, the endpoint, bucket and prefix of an S3 one, and the blob store of a repository; only an S3 store's credentials and access settings do. A repository's name, format and type stay too. A deleted repository leaves the groups it belongs to. A blob store still used by a repository or holding blobs cannot be deleted, and the last administrator can neither be deleted nor lose the role.
+Blob stores, repositories, users and permissions are also read, changed and deleted through the API, and each user lists and revokes their own tokens under `/api/v1/me/tokens`. What says where data lives never changes: the path of a file blob store, the endpoint, bucket and prefix of an S3 one, and the blob store of a repository; only an S3 store's credentials and access settings do. A repository's name, format and type stay too. A deleted repository leaves the groups it belongs to. A blob store still used by a repository or holding blobs cannot be deleted, an organization is deleted only once it has no sub-organization nor repository left, and the last platform administrator can neither be deleted nor lose the role.
 
 A proxy never connects to a loopback, private or link-local address, even when its remote redirects there, so a compromised remote cannot make Alvenia read the internal network. A remote, or an HTTP proxy, hosted on that network is allowed with `ALVENIA_PROXY_ALLOW_NETWORKS`.
 
 The API is described by its OpenAPI 3.1 contract, [`api/openapi.yaml`](api/openapi.yaml), from which the server is generated: a running Alvenia serves it at `/api/v1/openapi.json` and renders it at `/api/v1/docs`, and each release carries it. Errors are problem details ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)), served as `application/problem+json`. Go programs can use the client generated from the same contract, `github.com/alvenia-am/alvenia/api/client`.
 
-Clients authenticate with HTTP Basic, the password or a token (`alv_...`) as password, or with `Authorization: Bearer <token>`. The web interface at `/` lists the repositories you may read, browses them, searches files by path and shows each repository's client setup; `/guide` explains how Alvenia works, `/tokens` lets each user issue and revoke their tokens, and `/admin/` gives administrators one section per kind of object (repositories, blob stores, users), each with a filterable list, a step-by-step creation and a page to change or delete one, applying the same rules as the API; a hosted, proxy and group trio per ecosystem is set up in one click.
+Clients authenticate with HTTP Basic, the password or a token (`alv_...`) as password, or with `Authorization: Bearer <token>`. The web interface at `/` lists the repositories you may read, browses them, searches files by path and shows each repository's client setup; `/guide` explains how Alvenia works, `/tokens` lets each user issue and revoke their tokens, `/admin/<org>/` gives an organization's administrators its repositories and members, and `/platform/` gives the platform administrator the organizations, blob stores and accounts. Each section has a filterable list, a step-by-step creation and a page to change or delete one, applying the same rules as the API; a hosted, proxy and group trio per ecosystem is set up in one click.
 
 ## Configuring the clients
 
 Maven, in `~/.m2/settings.xml`, with the group as mirror and the hosted repository in the project's `distributionManagement`:
 
 ```xml
-<mirrors><mirror><id>alvenia</id><mirrorOf>*</mirrorOf><url>https://repo.example.org/repository/maven-public/</url></mirror></mirrors>
+<mirrors><mirror><id>alvenia</id><mirrorOf>*</mirrorOf><url>https://repo.example.org/repository/default/maven-public/</url></mirror></mirrors>
 <servers><server><id>alvenia</id><username>me</username><password>alv_...</password></server></servers>
 ```
 
 npm, in `.npmrc`; the token line must name the exact repository path:
 
 ```ini
-registry=https://repo.example.org/repository/npm-all/
-//repo.example.org/repository/npm-all/:_authToken=alv_...
+registry=https://repo.example.org/repository/default/npm-all/
+//repo.example.org/repository/default/npm-all/:_authToken=alv_...
 ```
 
 Docker:
 
 ```sh
-docker login repo.example.org && docker pull repo.example.org/docker-all/library/alpine:3.20
+docker login repo.example.org && docker pull repo.example.org/default/docker-all/library/alpine:3.20
 ```
 
 pip and twine, which ask for the username and the token when the repository requires them:
 
 ```sh
-pip install --index-url https://repo.example.org/repository/pypi-all/simple/ requests
+pip install --index-url https://repo.example.org/repository/default/pypi-all/simple/ requests
 ```
 
 ```sh
-twine upload --repository-url https://repo.example.org/repository/pypi-hosted/ dist/*
+twine upload --repository-url https://repo.example.org/repository/default/pypi-hosted/ dist/*
 ```
 
 ## Developing

@@ -36,7 +36,7 @@ import (
 // Prefix is where the API is served.
 const Prefix = "/api/v1/"
 
-// adminRole is the role of the contract's security requirements that only administrators hold.
+// adminRole is the role of the contract's security requirements that only the platform administrator holds.
 const adminRole = "admin"
 
 // maxBody bounds a request body; the largest the API takes is a blob store configuration.
@@ -147,7 +147,8 @@ func authorize(
 	switch {
 	case p.UserID == 0:
 		return core.ErrUnauthenticated
-	case slices.Contains(in.Scopes, adminRole) && !p.Admin:
+	// A token reaches an organization, not the platform: platform operations need a password or a web session.
+	case slices.Contains(in.Scopes, adminRole) && (!p.PlatformAdmin || p.OrganizationID != 0):
 		return core.ErrForbidden
 	default:
 		return nil

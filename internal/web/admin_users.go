@@ -46,7 +46,7 @@ func (a *Admin) createUser(
 ) {
 	name := strings.TrimSpace(r.PostFormValue("username"))
 	err := a.rules.CreateUser(r.Context(), name, r.PostFormValue("password"), r.PostFormValue("admin") == "on")
-	a.answer(w, r, err, "/admin/users/"+name+"?done=created", "admin-user-new", loadNewUser)
+	a.answer(w, r, err, platformBase+"users/"+name+"?done=created", "admin-user-new", loadNewUser)
 }
 
 // loadUser reads the user named in the path.
@@ -73,7 +73,7 @@ func (a *Admin) updateUser(
 		password = &p
 	}
 	_, err := a.rules.UpdateUser(r.Context(), name, r.PostFormValue("admin") == "on", password)
-	a.answer(w, r, err, "/admin/users/"+name+"?done=saved", "admin-user", a.loadUser)
+	a.answer(w, r, err, platformBase+"users/"+name+"?done=saved", "admin-user", a.loadUser)
 }
 
 func (a *Admin) deleteUser(
@@ -81,5 +81,5 @@ func (a *Admin) deleteUser(
 	r *http.Request,
 ) {
 	err := a.rules.DeleteUser(r.Context(), r.PathValue("name"))
-	a.answer(w, r, err, "/admin/users?done=deleted", "admin-user", a.loadUser)
+	a.answer(w, r, err, platformBase+"users?done=deleted", "admin-user", a.loadUser)
 }

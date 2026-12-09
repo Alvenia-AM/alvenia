@@ -20,12 +20,12 @@ func TestEverySurfaceIsMounted(t *testing.T) {
 	env := coretest.New(t)
 	env.User = ""
 	for path, want := range map[string]int{
-		"/healthz":              http.StatusNoContent,
-		"/repository/unknown/x": http.StatusNotFound,
-		"/api/v1/repositories":  http.StatusUnauthorized,
-		"/":                     http.StatusOK,
-		"/static/htmx.min.js":   http.StatusOK,
-		"/static/alvenia.css":   http.StatusOK,
+		"/healthz":                      http.StatusNoContent,
+		"/repository/default/unknown/x": http.StatusNotFound,
+		"/api/v1/organizations":         http.StatusUnauthorized,
+		"/":                             http.StatusOK,
+		"/static/htmx.min.js":           http.StatusOK,
+		"/static/alvenia.css":           http.StatusOK,
 	} {
 		if got := env.Do(t, http.MethodGet, path, nil, nil).Status; got != want {
 			t.Errorf("GET %s = %d, want %d", path, got, want)

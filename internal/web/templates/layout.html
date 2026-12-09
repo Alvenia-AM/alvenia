@@ -53,9 +53,14 @@ SPDX-License-Identifier: EUPL-1.2
 						<li class="nav-item{{if eq $section "guide"}} active{{end}}">
 							<a class="nav-link" href="/guide"{{if eq $section "guide"}} aria-current="page"{{end}}><span class="nav-link-icon">{{template "icon" "book"}}</span><span class="nav-link-title">How it works</span></a>
 						</li>
-						{{if .User.Admin}}
+						{{if .Administered}}
 						<li class="nav-item{{if eq $section "admin"}} active{{end}}">
 							<a class="nav-link" href="/admin/"{{if eq $section "admin"}} aria-current="page"{{end}}><span class="nav-link-icon">{{template "icon" "settings"}}</span><span class="nav-link-title">Administration</span></a>
+						</li>
+						{{end}}
+						{{if .User.PlatformAdmin}}
+						<li class="nav-item{{if eq $section "platform"}} active{{end}}">
+							<a class="nav-link" href="/platform/"{{if eq $section "platform"}} aria-current="page"{{end}}><span class="nav-link-icon">{{template "icon" "database"}}</span><span class="nav-link-title">Platform</span></a>
 						</li>
 						{{end}}
 					</ul>

@@ -1,0 +1,64 @@
+{{/*
+SPDX-License-Identifier: EUPL-1.2
+*/ -}}
+{{define "title"}}Organizations - Platform - Alvenia{{end}}
+{{define "admin-title"}}Organizations{{end}}
+{{define "admin-subtitle"}}Each organization has its repositories, members and administrators; the blob stores granted to one serve everything below it.{{end}}
+{{define "admin-body"}}
+<div class="card mb-4">
+	<div class="table-responsive">
+		<table class="table card-table table-vcenter">
+			<thead>
+				<tr><th>Organization</th><th>Parent</th><th>Administrators</th><th>Blob stores</th><th class="w-1"><span class="visually-hidden">Delete</span></th></tr>
+			</thead>
+			<tbody>
+				{{range .Data.Organizations}}{{$org := .}}
+				<tr>
+					<td><span class="fw-bold">{{.Name}}</span> <code class="ms-1">{{.Slug}}</code></td>
+					<td>{{with .Parent}}<code>{{.}}</code>{{else}}<span class="text-secondary">root</span>{{end}}</td>
+					<td>
+						{{range .Admins}}
+						<form class="d-inline" method="post" action="/platform/organizations/{{$org.Slug}}/administrators/{{.}}/delete" data-confirm="Take {{.}} out of {{$org.Name}}? Their permissions and tokens in it go with it.">
+							<button type="submit" class="badge bg-red-lt border-0">{{.}} {{template "icon" "x"}}<span class="visually-hidden"> take {{.}} out</span></button>
+						</form>
+						{{end}}
+						<form class="d-inline-flex gap-1 ms-1" method="post" action="/platform/organizations/{{.Slug}}/administrators">
+							<input class="form-control form-control-sm w-auto" name="username" required autocomplete="off" placeholder="username" aria-label="Administrator to name for {{.Name}}">
+							<button type="submit" class="btn btn-sm">Name</button>
+						</form>
+					</td>
+					<td>
+						{{range .Grants}}
+						<form class="d-inline" method="post" action="/platform/organizations/{{$org.Slug}}/grants/{{.}}/delete" data-confirm="Stop granting {{.}} to {{$org.Name}}? Its repositories keep their files.">
+							<button type="submit" class="badge bg-blue-lt border-0">{{.}} {{template "icon" "x"}}<span class="visually-hidden"> stop granting {{.}}</span></button>
+						</form>
+						{{end}}
+						<form class="d-inline-flex gap-1 ms-1" method="post" action="/platform/organizations/{{.Slug}}/grants">
+							<select class="form-select form-select-sm w-auto" name="store" aria-label="Blob store to grant to {{.Name}}">{{range $.Data.Stores}}<option>{{.}}</option>{{end}}</select>
+							<button type="submit" class="btn btn-sm">Grant</button>
+						</form>
+					</td>
+					<td>
+						<form method="post" action="/platform/organizations/{{.Slug}}/delete" data-confirm="Delete the organization {{.Name}}? It must have no sub-organization and no repository left. This cannot be undone.">
+							<button type="submit" class="btn btn-ghost-danger btn-sm">{{template "icon" "trash"}} Delete<span class="visually-hidden"> {{.Name}}</span></button>
+						</form>
+					</td>
+				</tr>
+				{{end}}
+			</tbody>
+		</table>
+	</div>
+</div>
+
+<form class="card" method="post" action="/platform/organizations">
+	<div class="card-header"><h3 class="card-title">{{template "icon" "plus"}} Create organization</h3></div>
+	<div class="card-body">
+		<div class="row g-3">
+			<div class="col-md-4"><label class="form-label" for="org-name">Name</label><input class="form-control" id="org-name" name="name" required value="{{.Data.Form.Get "name"}}"></div>
+			<div class="col-md-4"><label class="form-label" for="org-slug">Identifier</label><input class="form-control" id="org-slug" name="slug" required autocomplete="off" value="{{.Data.Form.Get "slug"}}"><div class="form-hint">In every address: /repository/<em>identifier</em>/…; it cannot change.</div></div>
+			<div class="col-md-4"><label class="form-label" for="org-parent">Parent</label><select class="form-select" id="org-parent" name="parent"><option value="">none (root)</option>{{range .Data.Organizations}}<option value="{{.Slug}}"{{if eq ($.Data.Form.Get "parent") .Slug}} selected{{end}}>{{.Name}}</option>{{end}}</select></div>
+		</div>
+	</div>
+	<div class="card-footer text-end"><button type="submit" class="btn btn-primary">Create</button></div>
+</form>
+{{end}}

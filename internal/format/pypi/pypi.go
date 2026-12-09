@@ -96,7 +96,7 @@ func routeProject(
 		return
 	}
 	if project != normalize(project) {
-		http.Redirect(w, r, core.RoutePrefix+repo.Name+"/"+simplePrefix+normalize(project)+"/", http.StatusMovedPermanently)
+		http.Redirect(w, r, core.Address(repo.Organization, repo.Name)+simplePrefix+normalize(project)+"/", http.StatusMovedPermanently)
 		return
 	}
 	serveProject(w, r, repo, svc, project)

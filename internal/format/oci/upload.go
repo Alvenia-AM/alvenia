@@ -50,7 +50,7 @@ func uploadLocation(
 	image string,
 	id string,
 ) string {
-	return "/v2/" + repo.Name + "/" + image + "/blobs/uploads/" + id
+	return registryPath(repo, image+"/blobs/uploads/"+id)
 }
 
 // upload runs the chunked upload protocol: POST starts (or, with ?digest=, completes in one request),
@@ -206,7 +206,7 @@ func (f *Format) complete(
 		svc.WriteError(w, r, err)
 		return
 	}
-	w.Header().Set("Location", "/v2/"+repo.Name+"/"+blobPath(image, digest))
+	w.Header().Set("Location", registryPath(repo, blobPath(image, digest)))
 	w.Header().Set(digestHeader, digest)
 	w.WriteHeader(http.StatusCreated)
 }

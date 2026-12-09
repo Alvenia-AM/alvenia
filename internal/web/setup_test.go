@@ -26,13 +26,13 @@ func TestOnlyAHostedRepositoryOffersToPublish(t *testing.T) {
 
 func TestTheSetupAddressesTheRepositoryAtTheServerReached(t *testing.T) {
 	for format, want := range map[string][]string{
-		"maven2": {"<url>https://repo.example.org:8447/repository/libs/</url>"},
-		"npm":    {"registry=https://repo.example.org:8447/repository/libs/", "\n//repo.example.org:8447/repository/libs/:_authToken="},
-		"pypi":   {"index-url = https://repo.example.org:8447/repository/libs/simple/"},
-		"docker": {"docker login repo.example.org:8447\n", "docker pull repo.example.org:8447/libs/"},
-		"raw":    {"https://repo.example.org:8447/repository/libs/path/"},
+		"maven2": {"<url>https://repo.example.org:8447/repository/acme/libs/</url>"},
+		"npm":    {"registry=https://repo.example.org:8447/repository/acme/libs/", "\n//repo.example.org:8447/repository/acme/libs/:_authToken="},
+		"pypi":   {"index-url = https://repo.example.org:8447/repository/acme/libs/simple/"},
+		"docker": {"docker login repo.example.org:8447\n", "docker pull repo.example.org:8447/acme/libs/"},
+		"raw":    {"https://repo.example.org:8447/repository/acme/libs/path/"},
 	} {
-		s := clientSetup("https://repo.example.org:8447", meta.Repository{Name: "libs", Format: format, Type: meta.Hosted})
+		s := clientSetup("https://repo.example.org:8447", meta.Repository{Organization: "acme", Name: "libs", Format: format, Type: meta.Hosted})
 		var all strings.Builder
 		for _, sn := range append(s.Install, s.Publish...) {
 			all.WriteString(sn.Code + "\n")
@@ -53,12 +53,12 @@ func TestAVersionIsFetchedTheWayItsFormatNamesIt(t *testing.T) {
 		"maven2":        {meta.ComponentKey{Namespace: "org.example", Name: "lib", Version: "1.0"}, "<groupId>org.example</groupId>\n  <artifactId>lib</artifactId>\n  <version>1.0</version>"},
 		"npm":           {meta.ComponentKey{Namespace: "@acme", Name: "ui", Version: "2.1.0"}, "npm install @acme/ui@2.1.0"},
 		"pypi":          {meta.ComponentKey{Name: "acme-tool", Version: "0.3"}, "pip install acme-tool==0.3"},
-		"docker":        {meta.ComponentKey{Name: "library/alpine", Version: "3.20"}, "docker pull repo.example.org/r/library/alpine:3.20"},
-		"docker digest": {meta.ComponentKey{Name: "app", Version: "sha256:abc"}, "docker pull repo.example.org/r/app@sha256:abc"},
+		"docker":        {meta.ComponentKey{Name: "library/alpine", Version: "3.20"}, "docker pull repo.example.org/acme/r/library/alpine:3.20"},
+		"docker digest": {meta.ComponentKey{Name: "app", Version: "sha256:abc"}, "docker pull repo.example.org/acme/r/app@sha256:abc"},
 	} {
-		repo := meta.Repository{Name: "r", Format: strings.Fields(format)[0]}
-		got := versionSetup("https://repo.example.org", repo, &tc.c, "https://repo.example.org/repository/r/f")
-		if len(got) != 2 || !strings.Contains(got[0].Code, tc.want) || got[1].Code != "curl -u me -O https://repo.example.org/repository/r/f" {
+		repo := meta.Repository{Organization: "acme", Name: "r", Format: strings.Fields(format)[0]}
+		got := versionSetup("https://repo.example.org", repo, &tc.c, "https://repo.example.org/repository/acme/r/f")
+		if len(got) != 2 || !strings.Contains(got[0].Code, tc.want) || got[1].Code != "curl -u me -O https://repo.example.org/repository/acme/r/f" {
 			t.Errorf("%s: %+v, want %q then the file", format, got, tc.want)
 		}
 	}

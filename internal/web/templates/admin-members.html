@@ -1,0 +1,42 @@
+{{/*
+SPDX-License-Identifier: EUPL-1.2
+*/ -}}
+{{define "title"}}Members - {{.Org.Name}} - Alvenia{{end}}
+{{define "admin-title"}}Members{{end}}
+{{define "admin-subtitle"}}Who belongs to {{.Org.Name}}. An administrator manages it and everything below it; a member reaches the repositories it is granted.{{end}}
+{{define "admin-body"}}
+<div class="card">
+	{{if .Data.Members}}
+	<div class="table-responsive">
+		<table class="table card-table table-vcenter">
+			<thead>
+				<tr><th>Username</th><th>Role</th><th class="w-1"><span class="visually-hidden">Remove</span></th></tr>
+			</thead>
+			<tbody>
+				{{range .Data.Members}}
+				<tr>
+					<td><span class="avatar avatar-xs me-2">{{initial .Username}}</span><span class="fw-bold">{{.Username}}</span></td>
+					<td>{{if eq .Role "admin"}}<span class="badge bg-red-lt">administrator</span>{{else}}member{{end}}</td>
+					<td>
+						<form method="post" action="/admin/{{$.Org.Slug}}/members/{{.Username}}/delete" data-confirm="Remove {{.Username}} from {{$.Org.Name}}? Their permissions and tokens in it go with it.">
+							<button type="submit" class="btn btn-ghost-danger btn-sm">{{template "icon" "trash"}} Remove<span class="visually-hidden"> {{.Username}}</span></button>
+						</form>
+					</td>
+				</tr>
+				{{end}}
+			</tbody>
+		</table>
+	</div>
+	{{else}}
+	<div class="card-body text-secondary">No member yet.</div>
+	{{end}}
+	<form class="card-footer" method="post" action="/admin/{{$.Org.Slug}}/members">
+		<div class="row g-2 align-items-end">
+			<div class="col"><label class="form-label" for="member-username">Username</label><input class="form-control" id="member-username" name="username" required autocomplete="off" value="{{.Data.Form.Get "username"}}"></div>
+			<div class="col"><label class="form-label" for="member-role">Role</label><select class="form-select" id="member-role" name="role"><option value="member">member</option><option value="admin"{{if eq (.Data.Form.Get "role") "admin"}} selected{{end}}>administrator</option></select></div>
+			<div class="col-auto"><button type="submit" class="btn btn-primary">Save</button></div>
+		</div>
+		<div class="form-hint mt-2">An existing member gets the role chosen here.</div>
+	</form>
+</div>
+{{end}}

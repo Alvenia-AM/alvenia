@@ -48,6 +48,8 @@ type fixture struct {
 	store  blob.Store
 	worker *Worker
 	repos  map[string]meta.Repository
+	// org is the default organization, where the repositories are.
+	org meta.Organization
 }
 
 // newFixture has a repository "short" deleting assets unused for 30 days and "kept" without policy.
@@ -71,10 +73,13 @@ func newFixture(
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	f := &fixture{pool: pool, db: db, auth: auth.New(pool), store: store, repos: map[string]meta.Repository{}}
+	if f.org, err = db.OrganizationBySlug(ctx, meta.DefaultOrganization); err != nil {
+		t.Fatal(err)
+	}
 	f.svc = core.NewService(db, nil, http.DefaultClient, logger, plainFormat{})
 	f.worker = New(db, f.auth, logger)
 	for name, days := range map[string]int{"short": 30, "kept": 0} {
-		r, err := db.CreateRepository(ctx, meta.Repository{Name: name, Format: "plain", Type: meta.Hosted, BlobStoreID: bs.ID, CleanupUnusedDays: days})
+		r, err := db.CreateRepository(ctx, meta.Repository{OrganizationID: f.org.ID, Name: name, Format: "plain", Type: meta.Hosted, BlobStoreID: bs.ID, CleanupUnusedDays: days})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -215,7 +220,7 @@ func TestExpiredTokensArePurged(t *testing.T) {
 	}
 	past, future := time.Now().Add(-time.Minute), time.Now().Add(time.Hour)
 	for name, expires := range map[string]*time.Time{"old": &past, "live": &future, "forever": nil} {
-		if _, err := f.auth.CreateToken(ctx, id, name, expires); err != nil {
+		if _, err := f.auth.CreateToken(ctx, id, f.org.ID, name, expires); err != nil {
 			t.Fatal(err)
 		}
 	}

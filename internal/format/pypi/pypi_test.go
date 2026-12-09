@@ -78,7 +78,7 @@ func TestUploadingToAHostedRepository(t *testing.T) {
 	env.Repository(t, meta.Repository{Name: "py", Format: "pypi", Type: meta.Hosted})
 	upload := func(fields map[string]string, filename string, content string) coretest.Response {
 		body, header := form(t, fields, filename, content)
-		return env.Do(t, http.MethodPost, "/repository/py/", body, header)
+		return env.Do(t, http.MethodPost, "/repository/default/py/", body, header)
 	}
 	fields := map[string]string{":action": "file_upload", "name": "Acme_Tool", "version": "1.0.0", "sha256_digest": sha("wheel")}
 	if r := upload(fields, "acme_tool-1.0.0-py3-none-any.whl", "wheel"); r.Status != http.StatusOK {
@@ -94,17 +94,17 @@ func TestUploadingToAHostedRepository(t *testing.T) {
 		t.Errorf("a non-distribution file = %d, want 400", r.Status)
 	}
 
-	page := env.Do(t, http.MethodGet, "/repository/py/simple/acme-tool/", nil, nil)
+	page := env.Do(t, http.MethodGet, "/repository/default/py/simple/acme-tool/", nil, nil)
 	link := `href="../../packages/acme-tool/1.0.0/acme_tool-1.0.0-py3-none-any.whl#sha256=` + sha("wheel") + `"`
 	if page.Status != http.StatusOK || !strings.Contains(page.Body, link) || strings.Contains(page.Body, "1.0.1") {
 		t.Errorf("project page = %d %s", page.Status, page.Body)
 	}
-	if r := env.Do(t, http.MethodGet, "/repository/py/packages/acme-tool/1.0.0/acme_tool-1.0.0-py3-none-any.whl", nil, nil); r.Body != "wheel" {
+	if r := env.Do(t, http.MethodGet, "/repository/default/py/packages/acme-tool/1.0.0/acme_tool-1.0.0-py3-none-any.whl", nil, nil); r.Body != "wheel" {
 		t.Errorf("file = %q", r.Body)
 	}
 	for from, to := range map[string]string{
-		"/repository/py/simple/Acme_Tool/": "/repository/py/simple/acme-tool/",
-		"/repository/py/simple/acme-tool":  "/repository/py/simple/acme-tool/",
+		"/repository/default/py/simple/Acme_Tool/": "/repository/default/py/simple/acme-tool/",
+		"/repository/default/py/simple/acme-tool":  "/repository/default/py/simple/acme-tool/",
 	} {
 		if r := env.Do(t, http.MethodGet, from, nil, nil); r.Status != http.StatusMovedPermanently || r.Header.Get("Location") != to {
 			t.Errorf("GET %s = %d to %s, want a redirect to %s", from, r.Status, r.Header.Get("Location"), to)
@@ -131,18 +131,18 @@ func TestAProxyServesTheRemoteFilesThroughItself(t *testing.T) {
 	env := coretest.New(t, Format{})
 	env.Repository(t, meta.Repository{Name: "upstream", Format: "pypi", Type: meta.Proxy, RemoteURL: remote.URL + "/simple/"})
 
-	page := env.Do(t, http.MethodGet, "/repository/upstream/simple/six/", nil, nil).Body
+	page := env.Do(t, http.MethodGet, "/repository/default/upstream/simple/six/", nil, nil).Body
 	host := strings.TrimPrefix(remote.URL, "http://")
 	if !strings.Contains(page, `href="../../packages/`+host+`/files/six-1.16.0.tar.gz#sha256=`+sha("six")+`"`) {
 		t.Errorf("page links were not made local: %s", page)
 	}
-	if r := env.Do(t, http.MethodGet, "/repository/upstream/packages/"+host+"/files/six-1.16.0.tar.gz", nil, nil); r.Status != http.StatusOK || r.Body != "six" {
+	if r := env.Do(t, http.MethodGet, "/repository/default/upstream/packages/"+host+"/files/six-1.16.0.tar.gz", nil, nil); r.Status != http.StatusOK || r.Body != "six" {
 		t.Errorf("file through the proxy = %d %q", r.Status, r.Body)
 	}
-	if r := env.Do(t, http.MethodGet, "/repository/upstream/packages/evil.example/x.tar.gz", nil, nil); r.Status != http.StatusNotFound {
+	if r := env.Do(t, http.MethodGet, "/repository/default/upstream/packages/evil.example/x.tar.gz", nil, nil); r.Status != http.StatusNotFound {
 		t.Errorf("a file on a foreign host = %d, want 404 without fetching it", r.Status)
 	}
-	if r := env.Do(t, http.MethodGet, "/repository/upstream/simple/missing/", nil, nil); r.Status != http.StatusNotFound {
+	if r := env.Do(t, http.MethodGet, "/repository/default/upstream/simple/missing/", nil, nil); r.Status != http.StatusNotFound {
 		t.Errorf("unknown project = %d, want 404", r.Status)
 	}
 	if foreign != 1 {

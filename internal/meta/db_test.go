@@ -15,9 +15,10 @@ import (
 	"github.com/alvenia-am/alvenia/internal/meta/metatest"
 )
 
+// newDB migrates a test database and gives a blob store and the ID of the default organization.
 func newDB(
 	t *testing.T,
-) (*DB, BlobStore) {
+) (*DB, BlobStore, int64) {
 	t.Helper()
 	pool := metatest.Pool(t)
 	ctx := context.Background()
@@ -29,7 +30,11 @@ func newDB(
 	if err != nil {
 		t.Fatal(err)
 	}
-	return db, bs
+	org, err := db.OrganizationBySlug(ctx, DefaultOrganization)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db, bs, org.ID
 }
 
 func digest(
@@ -39,20 +44,20 @@ func digest(
 }
 
 func TestRepositoriesRoundTrip(t *testing.T) {
-	db, bs := newDB(t)
+	db, bs, org := newDB(t)
 	ctx := context.Background()
-	proxy, err := db.CreateRepository(ctx, Repository{Name: "central", Format: "maven", Type: Proxy, BlobStoreID: bs.ID, RemoteURL: "https://repo1.maven.org/maven2/", MetadataMaxAge: 30 * time.Minute})
+	proxy, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "central", Format: "maven", Type: Proxy, BlobStoreID: bs.ID, RemoteURL: "https://repo1.maven.org/maven2/", MetadataMaxAge: 30 * time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := db.RepositoryByName(ctx, "central")
+	got, err := db.RepositoryByName(ctx, org, "central")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got != proxy {
 		t.Errorf("RepositoryByName = %+v, want %+v", got, proxy)
 	}
-	if _, err := db.RepositoryByName(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+	if _, err := db.RepositoryByName(ctx, org, "nope"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown repository = %v, want ErrNotFound", err)
 	}
 	stored, err := db.BlobStore(ctx, bs.ID)
@@ -65,17 +70,17 @@ func TestRepositoriesRoundTrip(t *testing.T) {
 }
 
 func TestGroupMembersKeepTheirOrder(t *testing.T) {
-	db, bs := newDB(t)
+	db, bs, org := newDB(t)
 	ctx := context.Background()
 	var ids []int64
 	for _, name := range []string{"c", "a", "b"} {
-		r, err := db.CreateRepository(ctx, Repository{Name: name, Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
+		r, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: name, Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
 		if err != nil {
 			t.Fatal(err)
 		}
 		ids = append(ids, r.ID)
 	}
-	g, err := db.CreateRepository(ctx, Repository{Name: "g", Format: "raw", Type: Group})
+	g, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "g", Format: "raw", Type: Group})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,14 +100,14 @@ func TestGroupMembersKeepTheirOrder(t *testing.T) {
 			t.Errorf("members %v, want %v", got, order)
 		}
 	}
-	h, err := db.CreateRepository(ctx, Repository{Name: "h", Format: "raw", Type: Group})
+	h, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "h", Format: "raw", Type: Group})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetGroupMembers(ctx, h.ID, []int64{ids[1], ids[2]}); err != nil {
 		t.Fatal(err)
 	}
-	names, err := db.GroupMemberNames(ctx)
+	names, err := db.GroupMemberNames(ctx, org)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,9 +117,9 @@ func TestGroupMembersKeepTheirOrder(t *testing.T) {
 }
 
 func TestSaveAssetReplacesThePathAndRecordsTheBlob(t *testing.T) {
-	db, bs := newDB(t)
+	db, bs, org := newDB(t)
 	ctx := context.Background()
-	repo, err := db.CreateRepository(ctx, Repository{Name: "h", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
+	repo, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "h", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,9 +145,9 @@ func TestSaveAssetReplacesThePathAndRecordsTheBlob(t *testing.T) {
 }
 
 func TestDeletingTheLastAssetOfAComponentDeletesIt(t *testing.T) {
-	db, bs := newDB(t)
+	db, bs, org := newDB(t)
 	ctx := context.Background()
-	repo, err := db.CreateRepository(ctx, Repository{Name: "h", Format: "maven", Type: Hosted, BlobStoreID: bs.ID})
+	repo, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "h", Format: "maven", Type: Hosted, BlobStoreID: bs.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,20 +185,20 @@ func TestDeletingTheLastAssetOfAComponentDeletesIt(t *testing.T) {
 }
 
 func TestListingAndDeletingRepositories(t *testing.T) {
-	db, bs := newDB(t)
+	db, bs, org := newDB(t)
 	ctx := context.Background()
-	b, err := db.CreateRepository(ctx, Repository{Name: "b", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
+	b, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "b", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := db.CreateRepository(ctx, Repository{Name: "a", Format: "raw", Type: Group})
+	g, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "a", Format: "raw", Type: Group})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetGroupMembers(ctx, g.ID, []int64{b.ID}); err != nil {
 		t.Fatal(err)
 	}
-	repos, err := db.Repositories(ctx)
+	repos, err := db.Repositories(ctx, org)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +206,7 @@ func TestListingAndDeletingRepositories(t *testing.T) {
 		t.Errorf("Repositories = %+v, want a then b", repos)
 	}
 	// A deleted member leaves its groups; the others keep their place.
-	c, err := db.CreateRepository(ctx, Repository{Name: "c", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
+	c, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "c", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,10 +231,10 @@ func TestListingAndDeletingRepositories(t *testing.T) {
 	if err := db.DeleteRepository(ctx, g.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("deleting a missing repository = %v, want ErrNotFound", err)
 	}
-	if _, err := db.CreateRepository(ctx, Repository{Name: "d", Format: "raw", Type: Hosted, BlobStoreID: bs.ID}); err != nil {
+	if _, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "d", Format: "raw", Type: Hosted, BlobStoreID: bs.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.CreateRepository(ctx, Repository{Name: "d", Format: "raw", Type: Hosted, BlobStoreID: bs.ID}); !errors.Is(err, ErrConflict) {
+	if _, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "d", Format: "raw", Type: Hosted, BlobStoreID: bs.ID}); !errors.Is(err, ErrConflict) {
 		t.Errorf("duplicate name = %v, want ErrConflict", err)
 	}
 	stores, err := db.BlobStores(ctx)
@@ -239,9 +244,9 @@ func TestListingAndDeletingRepositories(t *testing.T) {
 }
 
 func TestChildrenListsOneLevelFoldersFirst(t *testing.T) {
-	db, bs := newDB(t)
+	db, bs, org := newDB(t)
 	ctx := context.Background()
-	repo, err := db.CreateRepository(ctx, Repository{Name: "h", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
+	repo, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "h", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,22 +263,22 @@ func TestChildrenListsOneLevelFoldersFirst(t *testing.T) {
 	if !slices.Equal(root, want) {
 		t.Errorf("root = %+v, want %+v", root, want)
 	}
-	org, err := db.Children(ctx, repo.ID, "org/")
+	folder, err := db.Children(ctx, repo.ID, "org/")
 	if err != nil {
 		t.Fatal(err)
 	}
 	want = []Entry{{Name: "a", Dir: true}, {Name: "b.txt", Size: 3}}
-	if !slices.Equal(org, want) {
-		t.Errorf("org/ = %+v, want %+v", org, want)
+	if !slices.Equal(folder, want) {
+		t.Errorf("org/ = %+v, want %+v", folder, want)
 	}
 }
 
 func TestSearchAssetsMatchesLiterallyAmongTheGivenRepositories(t *testing.T) {
-	db, bs := newDB(t)
+	db, bs, org := newDB(t)
 	ctx := context.Background()
 	var ids []int64
 	for _, name := range []string{"open", "closed"} {
-		repo, err := db.CreateRepository(ctx, Repository{Name: name, Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
+		repo, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: name, Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -288,7 +293,7 @@ func TestSearchAssetsMatchesLiterallyAmongTheGivenRepositories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(hits) != 1 || hits[0].Repository != "open" || hits[0].Path != "lib/Foo_1.0.jar" {
+	if len(hits) != 1 || hits[0].Repository != "default/open" || hits[0].Path != "lib/Foo_1.0.jar" {
 		t.Errorf("hits = %+v, want only open's Foo_1.0.jar: _ is literal and closed is not searched", hits)
 	}
 	if hits, _ := db.SearchAssets(ctx, "jar", ids, 3); len(hits) != 3 {
@@ -297,9 +302,9 @@ func TestSearchAssetsMatchesLiterallyAmongTheGivenRepositories(t *testing.T) {
 }
 
 func TestAssetsUnderAPrefixAtAnyDepth(t *testing.T) {
-	db, bs := newDB(t)
+	db, bs, org := newDB(t)
 	ctx := context.Background()
-	repo, err := db.CreateRepository(ctx, Repository{Name: "h", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
+	repo, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "h", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,9 +327,9 @@ func TestAssetsUnderAPrefixAtAnyDepth(t *testing.T) {
 }
 
 func TestCleanupQueries(t *testing.T) {
-	db, bs := newDB(t)
+	db, bs, org := newDB(t)
 	ctx := context.Background()
-	repo, err := db.CreateRepository(ctx, Repository{Name: "h", Format: "raw", Type: Hosted, BlobStoreID: bs.ID, CleanupUnusedDays: 7})
+	repo, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "h", Format: "raw", Type: Hosted, BlobStoreID: bs.ID, CleanupUnusedDays: 7})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +369,7 @@ func TestCleanupQueries(t *testing.T) {
 }
 
 func TestStatsCountASharedBlobOncePerBlobStore(t *testing.T) {
-	db, bs := newDB(t)
+	db, bs, org := newDB(t)
 	ctx := context.Background()
 	other, err := db.CreateBlobStore(ctx, BlobStore{Name: "other", Type: "file", Config: []byte(`{"path": "/other"}`)})
 	if err != nil {
@@ -377,6 +382,7 @@ func TestStatsCountASharedBlobOncePerBlobStore(t *testing.T) {
 		{Name: "c", Format: "raw", Type: Hosted, BlobStoreID: other.ID},
 		{Name: "hidden", Format: "raw", Type: Hosted, BlobStoreID: bs.ID},
 	} {
+		r.OrganizationID = org
 		repo, err := db.CreateRepository(ctx, r)
 		if err != nil {
 			t.Fatal(err)
@@ -409,9 +415,9 @@ func TestStatsCountASharedBlobOncePerBlobStore(t *testing.T) {
 }
 
 func TestAnAssetTellsItsComponentAndLastDownload(t *testing.T) {
-	db, bs := newDB(t)
+	db, bs, org := newDB(t)
 	ctx := context.Background()
-	repo, err := db.CreateRepository(ctx, Repository{Name: "h", Format: "maven2", Type: Hosted, BlobStoreID: bs.ID})
+	repo, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "h", Format: "maven2", Type: Hosted, BlobStoreID: bs.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,9 +445,9 @@ func TestAnAssetTellsItsComponentAndLastDownload(t *testing.T) {
 }
 
 func TestSavingAnAssetNotifiesTheChannelOfItsSchema(t *testing.T) {
-	db, bs := newDB(t)
+	db, bs, org := newDB(t)
 	ctx := context.Background()
-	repo, err := db.CreateRepository(ctx, Repository{Name: "h", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
+	repo, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "h", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -466,7 +472,7 @@ func TestSavingAnAssetNotifiesTheChannelOfItsSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"repository_id":` + strconv.FormatInt(repo.ID, 10) + `,"repository":"h","path":"org/lib.jar","size":7}`
+	want := `{"repository_id":` + strconv.FormatInt(repo.ID, 10) + `,"repository":"default/h","path":"org/lib.jar","size":7}`
 	if n.Payload != want {
 		t.Errorf("payload = %s, want %s", n.Payload, want)
 	}

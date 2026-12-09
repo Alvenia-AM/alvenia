@@ -4,7 +4,7 @@ SPDX-License-Identifier: EUPL-1.2
 {{define "title"}}Users - Administration - Alvenia{{end}}
 {{define "admin-title"}}Users{{end}}
 {{define "admin-subtitle"}}Who may sign in, publish and administer. Permissions are granted on each repository.{{end}}
-{{define "admin-actions"}}<a class="btn btn-primary" href="/admin/create/user">{{template "icon" "plus"}} Create user</a>{{end}}
+{{define "admin-actions"}}<a class="btn btn-primary" href="/platform/create/user">{{template "icon" "plus"}} Create user</a>{{end}}
 {{define "admin-body"}}
 <div class="card">
 	<div class="table-responsive">
@@ -15,9 +15,9 @@ SPDX-License-Identifier: EUPL-1.2
 			<tbody>
 				{{range .Data}}
 				<tr>
-					<td><span class="avatar avatar-xs me-2">{{initial .Username}}</span><a class="fw-bold" href="/admin/users/{{.Username}}">{{.Username}}</a></td>
-					<td>{{if .Admin}}<span class="badge bg-red-lt">administrator</span>{{else}}user{{end}}</td>
-					<td><a class="btn btn-ghost-secondary btn-icon btn-sm" href="/admin/users/{{.Username}}" aria-label="Open {{.Username}}">{{template "icon" "chevron-right"}}</a></td>
+					<td><span class="avatar avatar-xs me-2">{{initial .Username}}</span><a class="fw-bold" href="/platform/users/{{.Username}}">{{.Username}}</a></td>
+					<td>{{if .PlatformAdmin}}<span class="badge bg-red-lt">platform administrator</span>{{else}}user{{end}}</td>
+					<td><a class="btn btn-ghost-secondary btn-icon btn-sm" href="/platform/users/{{.Username}}" aria-label="Open {{.Username}}">{{template "icon" "chevron-right"}}</a></td>
 				</tr>
 				{{end}}
 			</tbody>

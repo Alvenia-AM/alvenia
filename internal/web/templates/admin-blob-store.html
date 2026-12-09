@@ -2,7 +2,7 @@
 SPDX-License-Identifier: EUPL-1.2
 */ -}}
 {{define "title"}}{{.Data.Name}} - Blob stores - Administration - Alvenia{{end}}
-{{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="Breadcrumb"><li class="breadcrumb-item">Administration</li><li class="breadcrumb-item"><a href="/admin/blob-stores">Blob stores</a></li></ol>{{end}}
+{{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="Breadcrumb"><li class="breadcrumb-item">Platform</li><li class="breadcrumb-item"><a href="/platform/blob-stores">Blob stores</a></li></ol>{{end}}
 {{define "admin-title"}}{{.Data.Name}} {{template "store-type" .Data.Type}}{{end}}
 {{define "admin-body"}}
 {{with .Data}}
@@ -20,13 +20,13 @@ SPDX-License-Identifier: EUPL-1.2
 					<dt class="col-sm-4">Path</dt><dd class="col-sm-8"><code>{{.Path}}</code></dd>
 					{{end}}
 					<dt class="col-sm-4">Holds</dt><dd class="col-sm-8">{{count .Usage.Count "blob"}}, {{size .Usage.Bytes}}</dd>
-					<dt class="col-sm-4">Used by</dt><dd class="col-sm-8">{{range $i, $u := .Users}}{{if $i}}, {{end}}<a href="/admin/repositories/{{$u}}">{{$u}}</a>{{else}}<span class="text-secondary">no repository</span>{{end}}</dd>
+					<dt class="col-sm-4">Used by</dt><dd class="col-sm-8">{{range $i, $u := .Users}}{{if $i}}, {{end}}<code>{{$u}}</code>{{else}}<span class="text-secondary">no repository</span>{{end}}</dd>
 				</dl>
 			</div>
 		</div>
 
 		{{with .S3}}
-		<form class="card mb-4" method="post" action="/admin/blob-stores/{{$.Data.Name}}">
+		<form class="card mb-4" method="post" action="/platform/blob-stores/{{$.Data.Name}}">
 			<div class="card-header"><h3 class="card-title">Settings</h3></div>
 			<div class="card-body">
 				<div class="row g-3">
@@ -52,7 +52,7 @@ SPDX-License-Identifier: EUPL-1.2
 			<div class="card-header"><h3 class="card-title text-danger">Delete the blob store</h3></div>
 			<div class="card-body">
 				<p class="text-secondary">A blob store that repositories use, or that still holds blobs, is kept: the refusal says why. This cannot be undone.</p>
-				<form method="post" action="/admin/blob-stores/{{.Name}}/delete" data-confirm="Delete the blob store {{.Name}}? This cannot be undone.">
+				<form method="post" action="/platform/blob-stores/{{.Name}}/delete" data-confirm="Delete the blob store {{.Name}}? This cannot be undone.">
 					<button type="submit" class="btn btn-danger">{{template "icon" "trash"}} Delete {{.Name}}</button>
 				</form>
 			</div>

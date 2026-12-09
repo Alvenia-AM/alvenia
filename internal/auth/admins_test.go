@@ -23,7 +23,11 @@ func TestPermissionsAreReadAndGoWithTheirUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo, err := db.CreateRepository(ctx, meta.Repository{Name: "files", Format: "raw", Type: meta.Hosted, BlobStoreID: bs.ID})
+	org, err := db.OrganizationBySlug(ctx, meta.DefaultOrganization)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := db.CreateRepository(ctx, meta.Repository{OrganizationID: org.ID, Name: "files", Format: "raw", Type: meta.Hosted, BlobStoreID: bs.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +95,7 @@ func TestRemovingTheLastTwoAdministratorsAtOnceLeavesOne(t *testing.T) {
 	if err := keepAnAdministrator(ctx, first, a); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := first.Exec(ctx, `UPDATE users SET admin = false WHERE id = $1`, a); err != nil {
+	if _, err := first.Exec(ctx, `UPDATE users SET platform_admin = false WHERE id = $1`, a); err != nil {
 		t.Fatal(err)
 	}
 

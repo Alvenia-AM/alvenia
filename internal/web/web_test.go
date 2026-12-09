@@ -28,11 +28,15 @@ func newEnv(
 	} {
 		members = append(members, env.Repository(t, r))
 		for _, path := range []string{"org/lib/lib-1.0.jar", "readme.txt"} {
-			env.Do(t, http.MethodPut, "/repository/"+r.Name+"/"+path, strings.NewReader(r.Name+" content"), nil)
+			env.Do(t, http.MethodPut, "/repository/default/"+r.Name+"/"+path, strings.NewReader(r.Name+" content"), nil)
 		}
 	}
 	env.Group(t, "all", "raw", members...)
-	if _, err := env.Auth.CreateUser(context.Background(), "dev", "dev-password", false); err != nil {
+	dev, err := env.Auth.CreateUser(context.Background(), "dev", "dev-password", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.DB.SetMembership(context.Background(), dev, env.Org.ID, meta.OrgMember); err != nil {
 		t.Fatal(err)
 	}
 	return env
@@ -42,13 +46,13 @@ func TestTheRepositoryListShowsWhatTheCallerMayRead(t *testing.T) {
 	env := newEnv(t)
 	page := env.Do(t, http.MethodGet, "/", nil, nil).Body
 	for _, name := range []string{"private", "public", "all"} {
-		if !strings.Contains(page, `href="/browse/`+name+`/"`) {
+		if !strings.Contains(page, `href="/browse/default/`+name+`/"`) {
 			t.Errorf("the admin does not see %s", name)
 		}
 	}
 	env.User = ""
 	page = env.Do(t, http.MethodGet, "/", nil, nil).Body
-	if !strings.Contains(page, `href="/browse/public/"`) || strings.Contains(page, "private") {
+	if !strings.Contains(page, `href="/browse/default/public/"`) || strings.Contains(page, "private") {
 		t.Errorf("anonymous list is wrong: %s", page)
 	}
 	if !strings.Contains(page, `href="/login"`) {
@@ -58,22 +62,22 @@ func TestTheRepositoryListShowsWhatTheCallerMayRead(t *testing.T) {
 
 func TestBrowsingFolders(t *testing.T) {
 	env := newEnv(t)
-	root := env.Do(t, http.MethodGet, "/browse/private/", nil, nil)
-	if root.Status != http.StatusOK || !strings.Contains(root.Body, `href="/browse/private/org/"`) || !strings.Contains(root.Body, `href="/repository/private/readme.txt"`) {
+	root := env.Do(t, http.MethodGet, "/browse/default/private/", nil, nil)
+	if root.Status != http.StatusOK || !strings.Contains(root.Body, `href="/browse/default/private/org/"`) || !strings.Contains(root.Body, `href="/repository/default/private/readme.txt"`) {
 		t.Errorf("root = %d %s", root.Status, root.Body)
 	}
-	lib := env.Do(t, http.MethodGet, "/browse/private/org/lib/", nil, nil)
-	if !strings.Contains(lib.Body, `href="/repository/private/org/lib/lib-1.0.jar"`) || !strings.Contains(lib.Body, "15\u00a0B") {
+	lib := env.Do(t, http.MethodGet, "/browse/default/private/org/lib/", nil, nil)
+	if !strings.Contains(lib.Body, `href="/repository/default/private/org/lib/lib-1.0.jar"`) || !strings.Contains(lib.Body, "15\u00a0B") {
 		t.Errorf("org/lib/ = %s", lib.Body)
 	}
-	if r := env.Do(t, http.MethodGet, "/browse/private/org", nil, nil); r.Status != http.StatusFound || r.Header.Get("Location") != "/browse/private/org/" {
+	if r := env.Do(t, http.MethodGet, "/browse/default/private/org", nil, nil); r.Status != http.StatusFound || r.Header.Get("Location") != "/browse/default/private/org/" {
 		t.Errorf("folder without slash = %d %s", r.Status, r.Header.Get("Location"))
 	}
-	group := env.Do(t, http.MethodGet, "/browse/all/", nil, nil).Body
-	if strings.Index(group, "/browse/private/") > strings.Index(group, "/browse/public/") {
+	group := env.Do(t, http.MethodGet, "/browse/default/all/", nil, nil).Body
+	if strings.Index(group, "/browse/default/private/") > strings.Index(group, "/browse/default/public/") {
 		t.Errorf("group members not listed in resolution order: %s", group)
 	}
-	if r := env.Do(t, http.MethodGet, "/browse/nope/", nil, nil); r.Status != http.StatusNotFound {
+	if r := env.Do(t, http.MethodGet, "/browse/default/nope/", nil, nil); r.Status != http.StatusNotFound {
 		t.Errorf("unknown repository = %d, want 404", r.Status)
 	}
 }
@@ -81,12 +85,12 @@ func TestBrowsingFolders(t *testing.T) {
 func TestBrowsingAPrivateRepository(t *testing.T) {
 	env := newEnv(t)
 	env.User = ""
-	r := env.Do(t, http.MethodGet, "/browse/private/org/", nil, nil)
-	if r.Status != http.StatusSeeOther || r.Header.Get("Location") != "/login?next="+url.QueryEscape("/browse/private/org/") {
+	r := env.Do(t, http.MethodGet, "/browse/default/private/org/", nil, nil)
+	if r.Status != http.StatusSeeOther || r.Header.Get("Location") != "/login?next="+url.QueryEscape("/browse/default/private/org/") {
 		t.Errorf("anonymous = %d %s, want a redirect to the login page", r.Status, r.Header.Get("Location"))
 	}
 	env.User, env.Password = "dev", "dev-password"
-	if r := env.Do(t, http.MethodGet, "/browse/private/", nil, nil); r.Status != http.StatusForbidden {
+	if r := env.Do(t, http.MethodGet, "/browse/default/private/", nil, nil); r.Status != http.StatusForbidden {
 		t.Errorf("dev without permission = %d, want 403", r.Status)
 	}
 }
@@ -95,7 +99,7 @@ func TestSearchFindsOnlyReadableAssets(t *testing.T) {
 	env := newEnv(t)
 	env.User = ""
 	page := env.Do(t, http.MethodGet, "/search?q=LIB-1", nil, nil).Body
-	if !strings.Contains(page, `href="/repository/public/org/lib/lib-1.0.jar"`) || strings.Contains(page, "/repository/private/") {
+	if !strings.Contains(page, `href="/repository/default/public/org/lib/lib-1.0.jar"`) || strings.Contains(page, "/repository/default/private/") {
 		t.Errorf("anonymous search = %s", page)
 	}
 	if page := env.Do(t, http.MethodGet, "/search?q=l", nil, nil).Body; strings.Contains(page, "No match") || strings.Contains(page, "lib-1.0.jar") {
@@ -190,21 +194,21 @@ func TestTheGuideExplainsTypesAndSetup(t *testing.T) {
 
 func TestAFilePageShowsItsDetailsAndHowToFetchIt(t *testing.T) {
 	env := newEnv(t)
-	page := env.Do(t, http.MethodGet, "/browse/private/org/lib/lib-1.0.jar", nil, nil)
+	page := env.Do(t, http.MethodGet, "/browse/default/private/org/lib/lib-1.0.jar", nil, nil)
 	asset, err := env.DB.Asset(t.Context(), mustRepo(t, env, "private").ID, "org/lib/lib-1.0.jar")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{string(asset.Digest), "curl -u me -O " + env.URL + "/repository/private/org/lib/lib-1.0.jar", "never"} {
+	for _, want := range []string{string(asset.Digest), "curl -u me -O " + env.URL + "/repository/default/private/org/lib/lib-1.0.jar", "never"} {
 		if !strings.Contains(page.Body, want) {
 			t.Errorf("the file page lacks %q", want)
 		}
 	}
-	env.Do(t, http.MethodGet, "/repository/private/org/lib/lib-1.0.jar", nil, nil)
-	if again := env.Do(t, http.MethodGet, "/browse/private/org/lib/lib-1.0.jar", nil, nil).Body; strings.Contains(again, ">never<") || !strings.Contains(again, "just now") {
+	env.Do(t, http.MethodGet, "/repository/default/private/org/lib/lib-1.0.jar", nil, nil)
+	if again := env.Do(t, http.MethodGet, "/browse/default/private/org/lib/lib-1.0.jar", nil, nil).Body; strings.Contains(again, ">never<") || !strings.Contains(again, "just now") {
 		t.Error("the file page does not show the download that just happened")
 	}
-	if r := env.Do(t, http.MethodGet, "/browse/private/org/lib", nil, nil); r.Status != http.StatusFound {
+	if r := env.Do(t, http.MethodGet, "/browse/default/private/org/lib", nil, nil); r.Status != http.StatusFound {
 		t.Errorf("a folder without slash = %d, want a temporary redirect, since a file may come at that path", r.Status)
 	}
 }
@@ -215,7 +219,7 @@ func mustRepo(
 	name string,
 ) meta.Repository {
 	t.Helper()
-	repo, err := env.DB.RepositoryByName(t.Context(), name)
+	repo, err := env.DB.RepositoryByName(t.Context(), env.Org.ID, name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,18 +256,24 @@ func TestAUserManagesTheirTokensFromThePage(t *testing.T) {
 		t.Errorf("anonymous = %d, want the login page", r.Status)
 	}
 	env.User, env.Password = "dev", "dev-password"
-	created := post(t, env, "/tokens", url.Values{"name": {"laptop"}, "expires_days": {"30"}})
+	if page := env.Do(t, http.MethodGet, "/tokens", nil, nil).Body; !strings.Contains(page, `<option value="default">Default</option>`) {
+		t.Error("the form does not offer the organization dev belongs to")
+	}
+	if r := post(t, env, "/tokens", url.Values{"name": {"laptop"}, "organization": {"acme"}}); r.Status != http.StatusBadRequest {
+		t.Errorf("a token for an organization dev is not in = %d, want 400", r.Status)
+	}
+	created := post(t, env, "/tokens", url.Values{"name": {"laptop"}, "organization": {"default"}, "expires_days": {"30"}})
 	if created.Status != http.StatusCreated || !strings.Contains(created.Body, auth.TokenPrefix) || created.Header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("create = %d, cache %q", created.Status, created.Header.Get("Cache-Control"))
 	}
 	listed := env.Do(t, http.MethodGet, "/tokens", nil, nil).Body
-	if !strings.Contains(listed, "laptop") || strings.Contains(listed, auth.TokenPrefix) {
-		t.Error("the list misses the token, or shows its value again")
+	if !strings.Contains(listed, "laptop") || strings.Contains(listed, auth.TokenPrefix) || !strings.Contains(listed, `<td class="text-secondary">default</td>`) {
+		t.Error("the list misses the token or its organization, or shows its value again")
 	}
-	if r := post(t, env, "/tokens", url.Values{"name": {"laptop"}}); r.Status != http.StatusConflict {
+	if r := post(t, env, "/tokens", url.Values{"name": {"laptop"}, "organization": {"default"}}); r.Status != http.StatusConflict {
 		t.Errorf("duplicate = %d, want 409", r.Status)
 	}
-	if r := post(t, env, "/tokens", url.Values{"name": {"x"}, "expires_days": {"soon"}}); r.Status != http.StatusBadRequest {
+	if r := post(t, env, "/tokens", url.Values{"name": {"x"}, "organization": {"default"}, "expires_days": {"soon"}}); r.Status != http.StatusBadRequest {
 		t.Errorf("non-numeric lifetime = %d, want 400", r.Status)
 	}
 	revoked := post(t, env, "/tokens/laptop/revoke", nil)
@@ -279,26 +289,26 @@ func TestFormsPostedFromAnotherSiteAreRefused(t *testing.T) {
 	env := newEnv(t)
 	env.User, env.Password = "dev", "dev-password"
 	crossSite := http.Header{"Content-Type": {"application/x-www-form-urlencoded"}, "Sec-Fetch-Site": {"cross-site"}}
-	for _, path := range []string{"/tokens", "/admin/users", "/logout"} {
+	for _, path := range []string{"/tokens", "/platform/users", "/admin/default/members", "/logout"} {
 		if r := env.Do(t, http.MethodPost, path, strings.NewReader("name=x"), crossSite); r.Status != http.StatusForbidden {
 			t.Errorf("cross-site POST %s = %d, want 403", path, r.Status)
 		}
 	}
 	sameSite := http.Header{"Content-Type": {"application/x-www-form-urlencoded"}, "Sec-Fetch-Site": {"same-origin"}}
-	if r := env.Do(t, http.MethodPost, "/tokens", strings.NewReader("name=mine"), sameSite); r.Status != http.StatusCreated {
+	if r := env.Do(t, http.MethodPost, "/tokens", strings.NewReader("name=mine&organization=default"), sameSite); r.Status != http.StatusCreated {
 		t.Errorf("same-origin POST /tokens = %d, want 201", r.Status)
 	}
 }
 
 func TestAFileNameWithURLCharactersKeepsWorkingLinks(t *testing.T) {
 	env := newEnv(t)
-	env.Do(t, http.MethodPut, "/repository/public/docs/a%23b.txt", strings.NewReader("x"), nil)
-	folder := env.Do(t, http.MethodGet, "/browse/public/docs/", nil, nil).Body
-	if !strings.Contains(folder, `href="/browse/public/docs/a%23b.txt"`) || !strings.Contains(folder, `href="/repository/public/docs/a%23b.txt"`) {
+	env.Do(t, http.MethodPut, "/repository/default/public/docs/a%23b.txt", strings.NewReader("x"), nil)
+	folder := env.Do(t, http.MethodGet, "/browse/default/public/docs/", nil, nil).Body
+	if !strings.Contains(folder, `href="/browse/default/public/docs/a%23b.txt"`) || !strings.Contains(folder, `href="/repository/default/public/docs/a%23b.txt"`) {
 		t.Fatalf("the links do not escape #: %s", folder)
 	}
-	page := env.Do(t, http.MethodGet, "/browse/public/docs/a%23b.txt", nil, nil)
-	if page.Status != http.StatusOK || !strings.Contains(page.Body, env.URL+"/repository/public/docs/a%23b.txt") {
+	page := env.Do(t, http.MethodGet, "/browse/default/public/docs/a%23b.txt", nil, nil)
+	if page.Status != http.StatusOK || !strings.Contains(page.Body, env.URL+"/repository/default/public/docs/a%23b.txt") {
 		t.Errorf("file page = %d, download URL missing", page.Status)
 	}
 }
@@ -307,7 +317,7 @@ func TestATokenLifetimeOutsideItsBoundsIsRefused(t *testing.T) {
 	env := newEnv(t)
 	env.User, env.Password = "dev", "dev-password"
 	for _, days := range []string{"0", "-3", "99999999999"} {
-		if r := post(t, env, "/tokens", url.Values{"name": {"t" + days}, "expires_days": {days}}); r.Status != http.StatusBadRequest {
+		if r := post(t, env, "/tokens", url.Values{"name": {"t" + days}, "organization": {"default"}, "expires_days": {days}}); r.Status != http.StatusBadRequest {
 			t.Errorf("lifetime %s = %d, want 400", days, r.Status)
 		}
 	}
@@ -316,12 +326,12 @@ func TestATokenLifetimeOutsideItsBoundsIsRefused(t *testing.T) {
 func TestARepositoryPageShowsItsOwnSetup(t *testing.T) {
 	env := newEnv(t)
 	host := strings.TrimPrefix(env.URL, "http://")
-	hosted := env.Do(t, http.MethodGet, "/browse/private/", nil, nil).Body
-	if !strings.Contains(hosted, "curl -u me --upload-file file.tar.gz "+env.URL+"/repository/private/") {
+	hosted := env.Do(t, http.MethodGet, "/browse/default/private/", nil, nil).Body
+	if !strings.Contains(hosted, "curl -u me --upload-file file.tar.gz "+env.URL+"/repository/default/private/") {
 		t.Errorf("the hosted page does not show how to publish to %s: %s", host, hosted)
 	}
-	group := env.Do(t, http.MethodGet, "/browse/all/", nil, nil).Body
-	if !strings.Contains(group, env.URL+"/repository/all/") || strings.Contains(group, "--upload-file") {
+	group := env.Do(t, http.MethodGet, "/browse/default/all/", nil, nil).Body
+	if !strings.Contains(group, env.URL+"/repository/default/all/") || strings.Contains(group, "--upload-file") {
 		t.Errorf("the group page offers to publish, or misses its URL: %s", group)
 	}
 }

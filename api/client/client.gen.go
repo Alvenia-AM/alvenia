@@ -203,6 +203,24 @@ func (e RepositoryType) Valid() bool {
 	}
 }
 
+// Defines values for Role.
+const (
+	RoleAdmin  Role = "admin"
+	RoleMember Role = "member"
+)
+
+// Valid indicates whether the value is a known member of the Role enum.
+func (e Role) Valid() bool {
+	switch e {
+	case RoleAdmin:
+		return true
+	case RoleMember:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for S3BlobStoreType.
 const (
 	S3 S3BlobStoreType = "s3"
@@ -326,11 +344,48 @@ type HostedRepositoryUpdate struct {
 // HostedRepositoryUpdateType defines model for HostedRepositoryUpdate.Type.
 type HostedRepositoryUpdateType string
 
+// Member defines model for Member.
+type Member struct {
+	// Role An admin administers the organization and every one below it; a member sees the repositories a permission opens.
+	Role Role `json:"role"`
+
+	// Username A repository, user, blob store or token name, safe in a URL path segment.
+	Username Name `json:"username"`
+}
+
+// MemberRole defines model for MemberRole.
+type MemberRole struct {
+	// Role An admin administers the organization and every one below it; a member sees the repositories a permission opens.
+	Role Role `json:"role"`
+}
+
 // MetadataMaxAgeSeconds How long a proxy trusts a cached index before asking its remote again, a year at most.
 type MetadataMaxAgeSeconds = int
 
 // Name A repository, user, blob store or token name, safe in a URL path segment.
 type Name = string
+
+// Organization defines model for Organization.
+type Organization struct {
+	Name string `json:"name"`
+
+	// Parent The slug of the organization above it; absent for a root.
+	Parent *Name `json:"parent,omitempty"`
+
+	// Slug A repository, user, blob store or token name, safe in a URL path segment.
+	Slug Name `json:"slug"`
+}
+
+// OrganizationCreate defines model for OrganizationCreate.
+type OrganizationCreate struct {
+	Name string `json:"name"`
+
+	// Parent The slug of the organization to create it under; a root when absent.
+	Parent *Name `json:"parent,omitempty"`
+
+	// Slug A repository, user, blob store or token name, safe in a URL path segment.
+	Slug Name `json:"slug"`
+}
 
 // Permission defines model for Permission.
 type Permission string
@@ -457,6 +512,9 @@ type RepositoryUsage struct {
 	Size int64 `json:"size"`
 }
 
+// Role An admin administers the organization and every one below it; a member sees the repositories a permission opens.
+type Role string
+
 // S3BlobStore defines model for S3BlobStore.
 type S3BlobStore struct {
 	Config S3BlobStoreConfig `json:"config"`
@@ -525,6 +583,9 @@ type TokenCreate struct {
 
 	// Name A repository, user, blob store or token name, safe in a URL path segment.
 	Name Name `json:"name"`
+
+	// Organization The organization the token reaches, with those below it; one the caller sees.
+	Organization Name `json:"organization"`
 }
 
 // TokenInfo defines model for TokenInfo.
@@ -536,10 +597,14 @@ type TokenInfo struct {
 
 	// Name A repository, user, blob store or token name, safe in a URL path segment.
 	Name Name `json:"name"`
+
+	// Organization The organization the token reaches, with those below it.
+	Organization Name `json:"organization"`
 }
 
 // User defines model for User.
 type User struct {
+	// Admin Administrator of the platform, which opens no repository.
 	Admin bool `json:"admin"`
 
 	// Username A repository, user, blob store or token name, safe in a URL path segment.
@@ -573,6 +638,9 @@ type UserUpdate struct {
 
 // BlobStoreName A repository, user, blob store or token name, safe in a URL path segment.
 type BlobStoreName = Name
+
+// OrganizationSlug A repository, user, blob store or token name, safe in a URL path segment.
+type OrganizationSlug = Name
 
 // RepositoryName A repository, user, blob store or token name, safe in a URL path segment.
 type RepositoryName = Name
@@ -609,6 +677,12 @@ type UpdateBlobStoreJSONRequestBody = S3BlobStoreSettings
 
 // CreateTokenJSONRequestBody defines body for CreateToken for application/json ContentType.
 type CreateTokenJSONRequestBody = TokenCreate
+
+// CreateOrganizationJSONRequestBody defines body for CreateOrganization for application/json ContentType.
+type CreateOrganizationJSONRequestBody = OrganizationCreate
+
+// SetMemberJSONRequestBody defines body for SetMember for application/json ContentType.
+type SetMemberJSONRequestBody = MemberRole
 
 // CreateRepositoryJSONRequestBody defines body for CreateRepository for application/json ContentType.
 type CreateRepositoryJSONRequestBody = RepositoryCreate
@@ -1126,6 +1200,16 @@ type ClientInterface interface {
 	// Corresponds with PUT /blob-stores/{name} (the `UpdateBlobStore` operationId).
 	UpdateBlobStore(ctx context.Context, name BlobStoreName, body UpdateBlobStoreJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// RevokeBlobStore Withdraw a grant; the repositories already in the blob store keep it.
+	//
+	// Corresponds with DELETE /blob-stores/{name}/grants/{org} (the `RevokeBlobStore` operationId).
+	RevokeBlobStore(ctx context.Context, name BlobStoreName, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GrantBlobStore Let an organization, and those below it, put repositories in a blob store.
+	//
+	// Corresponds with PUT /blob-stores/{name}/grants/{org} (the `GrantBlobStore` operationId).
+	GrantBlobStore(ctx context.Context, name BlobStoreName, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListTokens List the unexpired tokens the caller issued, never their values.
 	//
 	// Corresponds with GET /me/tokens (the `ListTokens` operationId).
@@ -1159,36 +1243,104 @@ type ClientInterface interface {
 	// Corresponds with GET /openapi.json (the `GetOpenAPI` operationId).
 	GetOpenAPI(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListRepositories List the repositories.
+	// ListOrganizations List the organizations the caller sees.
 	//
-	// Corresponds with GET /repositories (the `ListRepositories` operationId).
-	ListRepositories(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Those the caller is a member of, and every one below an organization they administer; a token narrows them to what it reaches. The platform administrator sees every organization.
+	//
+	// Corresponds with GET /organizations (the `ListOrganizations` operationId).
+	ListOrganizations(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateRepositoryWithBody Create a repository.
+	// CreateOrganizationWithBody Create an organization.
+	//
+	// A root organization is created by the platform administrator; one under a parent, by an administrator of that parent.
 	//
 	// Takes any type of body and a specified content type.
 	//
-	// Corresponds with POST /repositories (the `CreateRepository` operationId).
-	CreateRepositoryWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with POST /organizations (the `CreateOrganization` operationId).
+	CreateOrganizationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateRepository Create a repository.
+	// CreateOrganization Create an organization.
+	//
+	// A root organization is created by the platform administrator; one under a parent, by an administrator of that parent.
 	//
 	// Takes a body of the `application/json` content type.
 	//
-	// Corresponds with POST /repositories (the `CreateRepository` operationId).
-	CreateRepository(ctx context.Context, body CreateRepositoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with POST /organizations (the `CreateOrganization` operationId).
+	CreateOrganization(ctx context.Context, body CreateOrganizationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteOrganization Delete an organization, with its memberships and the tokens issued for it.
+	//
+	// Refused while it has sub-organizations or repositories. A root organization is deleted by the platform administrator; one under a parent, by an administrator of that parent.
+	//
+	// Corresponds with DELETE /organizations/{org} (the `DeleteOrganization` operationId).
+	DeleteOrganization(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetOrganization Read an organization.
+	//
+	// Corresponds with GET /organizations/{org} (the `GetOrganization` operationId).
+	GetOrganization(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListUsableBlobStores Name the blob stores the organization may put repositories in.
+	//
+	// Those granted to it or to an organization above it; where they are and their credentials stay with the platform.
+	//
+	// Corresponds with GET /organizations/{org}/blob-stores (the `ListUsableBlobStores` operationId).
+	ListUsableBlobStores(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListMembers List the members of an organization.
+	//
+	// Corresponds with GET /organizations/{org}/members (the `ListMembers` operationId).
+	ListMembers(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RemoveMember Take a member out of the organization, with their permissions on its repositories and the tokens they issued for it.
+	//
+	// Corresponds with DELETE /organizations/{org}/members/{username} (the `RemoveMember` operationId).
+	RemoveMember(ctx context.Context, org OrganizationSlug, username Username, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetMemberWithBody Make a user a member of the organization, or change their role.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /organizations/{org}/members/{username} (the `SetMember` operationId).
+	SetMemberWithBody(ctx context.Context, org OrganizationSlug, username Username, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetMember Make a user a member of the organization, or change their role.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /organizations/{org}/members/{username} (the `SetMember` operationId).
+	SetMember(ctx context.Context, org OrganizationSlug, username Username, body SetMemberJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListRepositories List the repositories of an organization.
+	//
+	// Corresponds with GET /organizations/{org}/repositories (the `ListRepositories` operationId).
+	ListRepositories(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateRepositoryWithBody Create a repository in an organization.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /organizations/{org}/repositories (the `CreateRepository` operationId).
+	CreateRepositoryWithBody(ctx context.Context, org OrganizationSlug, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateRepository Create a repository in an organization.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /organizations/{org}/repositories (the `CreateRepository` operationId).
+	CreateRepository(ctx context.Context, org OrganizationSlug, body CreateRepositoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// DeleteRepository Delete a repository and what it holds.
 	//
 	// The repository also leaves the groups it belongs to; their other members keep their order.
 	//
-	// Corresponds with DELETE /repositories/{name} (the `DeleteRepository` operationId).
-	DeleteRepository(ctx context.Context, name RepositoryName, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with DELETE /organizations/{org}/repositories/{name} (the `DeleteRepository` operationId).
+	DeleteRepository(ctx context.Context, org OrganizationSlug, name RepositoryName, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetRepository Read a repository.
 	//
-	// Corresponds with GET /repositories/{name} (the `GetRepository` operationId).
-	GetRepository(ctx context.Context, name RepositoryName, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with GET /organizations/{org}/repositories/{name} (the `GetRepository` operationId).
+	GetRepository(ctx context.Context, org OrganizationSlug, name RepositoryName, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// UpdateRepositoryWithBody Change the settings of a repository.
 	//
@@ -1196,8 +1348,8 @@ type ClientInterface interface {
 	//
 	// Takes any type of body and a specified content type.
 	//
-	// Corresponds with PUT /repositories/{name} (the `UpdateRepository` operationId).
-	UpdateRepositoryWithBody(ctx context.Context, name RepositoryName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with PUT /organizations/{org}/repositories/{name} (the `UpdateRepository` operationId).
+	UpdateRepositoryWithBody(ctx context.Context, org OrganizationSlug, name RepositoryName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// UpdateRepository Change the settings of a repository.
 	//
@@ -1205,51 +1357,55 @@ type ClientInterface interface {
 	//
 	// Takes a body of the `application/json` content type.
 	//
-	// Corresponds with PUT /repositories/{name} (the `UpdateRepository` operationId).
-	UpdateRepository(ctx context.Context, name RepositoryName, body UpdateRepositoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with PUT /organizations/{org}/repositories/{name} (the `UpdateRepository` operationId).
+	UpdateRepository(ctx context.Context, org OrganizationSlug, name RepositoryName, body UpdateRepositoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SetGroupMembersWithBody Replace the members of a group, in the order they are tried.
 	//
+	// The members are repositories of the group's organization.
+	//
 	// Takes any type of body and a specified content type.
 	//
-	// Corresponds with PUT /repositories/{name}/members (the `SetGroupMembers` operationId).
-	SetGroupMembersWithBody(ctx context.Context, name RepositoryName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with PUT /organizations/{org}/repositories/{name}/members (the `SetGroupMembers` operationId).
+	SetGroupMembersWithBody(ctx context.Context, org OrganizationSlug, name RepositoryName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SetGroupMembers Replace the members of a group, in the order they are tried.
 	//
+	// The members are repositories of the group's organization.
+	//
 	// Takes a body of the `application/json` content type.
 	//
-	// Corresponds with PUT /repositories/{name}/members (the `SetGroupMembers` operationId).
-	SetGroupMembers(ctx context.Context, name RepositoryName, body SetGroupMembersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with PUT /organizations/{org}/repositories/{name}/members (the `SetGroupMembers` operationId).
+	SetGroupMembers(ctx context.Context, org OrganizationSlug, name RepositoryName, body SetGroupMembersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListPermissions List the users with a permission on a repository.
 	//
-	// Corresponds with GET /repositories/{name}/permissions (the `ListPermissions` operationId).
-	ListPermissions(ctx context.Context, name RepositoryName, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with GET /organizations/{org}/repositories/{name}/permissions (the `ListPermissions` operationId).
+	ListPermissions(ctx context.Context, org OrganizationSlug, name RepositoryName, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RevokePermission Take a user's permission on a repository away.
+	// RevokePermission Take a member's permission on a repository away.
 	//
-	// Corresponds with DELETE /repositories/{name}/permissions/{username} (the `RevokePermission` operationId).
-	RevokePermission(ctx context.Context, name RepositoryName, username Username, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with DELETE /organizations/{org}/repositories/{name}/permissions/{username} (the `RevokePermission` operationId).
+	RevokePermission(ctx context.Context, org OrganizationSlug, name RepositoryName, username Username, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetPermission Read the permission of a user on a repository.
+	// GetPermission Read the permission of a member on a repository.
 	//
-	// Corresponds with GET /repositories/{name}/permissions/{username} (the `GetPermission` operationId).
-	GetPermission(ctx context.Context, name RepositoryName, username Username, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with GET /organizations/{org}/repositories/{name}/permissions/{username} (the `GetPermission` operationId).
+	GetPermission(ctx context.Context, org OrganizationSlug, name RepositoryName, username Username, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GrantPermissionWithBody Give a user a permission on a repository, replacing the one they had.
+	// GrantPermissionWithBody Give a member of the organization a permission on a repository, replacing the one they had.
 	//
 	// Takes any type of body and a specified content type.
 	//
-	// Corresponds with PUT /repositories/{name}/permissions/{username} (the `GrantPermission` operationId).
-	GrantPermissionWithBody(ctx context.Context, name RepositoryName, username Username, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with PUT /organizations/{org}/repositories/{name}/permissions/{username} (the `GrantPermission` operationId).
+	GrantPermissionWithBody(ctx context.Context, org OrganizationSlug, name RepositoryName, username Username, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GrantPermission Give a user a permission on a repository, replacing the one they had.
+	// GrantPermission Give a member of the organization a permission on a repository, replacing the one they had.
 	//
 	// Takes a body of the `application/json` content type.
 	//
-	// Corresponds with PUT /repositories/{name}/permissions/{username} (the `GrantPermission` operationId).
-	GrantPermission(ctx context.Context, name RepositoryName, username Username, body GrantPermissionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// Corresponds with PUT /organizations/{org}/repositories/{name}/permissions/{username} (the `GrantPermission` operationId).
+	GrantPermission(ctx context.Context, org OrganizationSlug, name RepositoryName, username Username, body GrantPermissionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListUsers List the users.
 	//
@@ -1420,6 +1576,36 @@ func (c *Client) UpdateBlobStore(ctx context.Context, name BlobStoreName, body U
 	return c.Client.Do(req)
 }
 
+// RevokeBlobStore Withdraw a grant; the repositories already in the blob store keep it.
+//
+// Corresponds with DELETE /blob-stores/{name}/grants/{org} (the `RevokeBlobStore` operationId).
+func (c *Client) RevokeBlobStore(ctx context.Context, name BlobStoreName, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeBlobStoreRequest(c.Server, name, org)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GrantBlobStore Let an organization, and those below it, put repositories in a blob store.
+//
+// Corresponds with PUT /blob-stores/{name}/grants/{org} (the `GrantBlobStore` operationId).
+func (c *Client) GrantBlobStore(ctx context.Context, name BlobStoreName, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGrantBlobStoreRequest(c.Server, name, org)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListTokens List the unexpired tokens the caller issued, never their values.
 //
 // Corresponds with GET /me/tokens (the `ListTokens` operationId).
@@ -1503,11 +1689,13 @@ func (c *Client) GetOpenAPI(ctx context.Context, reqEditors ...RequestEditorFn) 
 	return c.Client.Do(req)
 }
 
-// ListRepositories List the repositories.
+// ListOrganizations List the organizations the caller sees.
 //
-// Corresponds with GET /repositories (the `ListRepositories` operationId).
-func (c *Client) ListRepositories(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewListRepositoriesRequest(c.Server)
+// Those the caller is a member of, and every one below an organization they administer; a token narrows them to what it reaches. The platform administrator sees every organization.
+//
+// Corresponds with GET /organizations (the `ListOrganizations` operationId).
+func (c *Client) ListOrganizations(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListOrganizationsRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -1518,13 +1706,15 @@ func (c *Client) ListRepositories(ctx context.Context, reqEditors ...RequestEdit
 	return c.Client.Do(req)
 }
 
-// CreateRepositoryWithBody Create a repository.
+// CreateOrganizationWithBody Create an organization.
+//
+// A root organization is created by the platform administrator; one under a parent, by an administrator of that parent.
 //
 // Takes any type of body and a specified content type.
 //
-// Corresponds with POST /repositories (the `CreateRepository` operationId).
-func (c *Client) CreateRepositoryWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCreateRepositoryRequestWithBody(c.Server, contentType, body)
+// Corresponds with POST /organizations (the `CreateOrganization` operationId).
+func (c *Client) CreateOrganizationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateOrganizationRequestWithBody(c.Server, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1535,13 +1725,177 @@ func (c *Client) CreateRepositoryWithBody(ctx context.Context, contentType strin
 	return c.Client.Do(req)
 }
 
-// CreateRepository Create a repository.
+// CreateOrganization Create an organization.
+//
+// A root organization is created by the platform administrator; one under a parent, by an administrator of that parent.
 //
 // Takes a body of the `application/json` content type.
 //
-// Corresponds with POST /repositories (the `CreateRepository` operationId).
-func (c *Client) CreateRepository(ctx context.Context, body CreateRepositoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCreateRepositoryRequest(c.Server, body)
+// Corresponds with POST /organizations (the `CreateOrganization` operationId).
+func (c *Client) CreateOrganization(ctx context.Context, body CreateOrganizationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateOrganizationRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteOrganization Delete an organization, with its memberships and the tokens issued for it.
+//
+// Refused while it has sub-organizations or repositories. A root organization is deleted by the platform administrator; one under a parent, by an administrator of that parent.
+//
+// Corresponds with DELETE /organizations/{org} (the `DeleteOrganization` operationId).
+func (c *Client) DeleteOrganization(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteOrganizationRequest(c.Server, org)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetOrganization Read an organization.
+//
+// Corresponds with GET /organizations/{org} (the `GetOrganization` operationId).
+func (c *Client) GetOrganization(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetOrganizationRequest(c.Server, org)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListUsableBlobStores Name the blob stores the organization may put repositories in.
+//
+// Those granted to it or to an organization above it; where they are and their credentials stay with the platform.
+//
+// Corresponds with GET /organizations/{org}/blob-stores (the `ListUsableBlobStores` operationId).
+func (c *Client) ListUsableBlobStores(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListUsableBlobStoresRequest(c.Server, org)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListMembers List the members of an organization.
+//
+// Corresponds with GET /organizations/{org}/members (the `ListMembers` operationId).
+func (c *Client) ListMembers(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListMembersRequest(c.Server, org)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RemoveMember Take a member out of the organization, with their permissions on its repositories and the tokens they issued for it.
+//
+// Corresponds with DELETE /organizations/{org}/members/{username} (the `RemoveMember` operationId).
+func (c *Client) RemoveMember(ctx context.Context, org OrganizationSlug, username Username, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRemoveMemberRequest(c.Server, org, username)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetMemberWithBody Make a user a member of the organization, or change their role.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /organizations/{org}/members/{username} (the `SetMember` operationId).
+func (c *Client) SetMemberWithBody(ctx context.Context, org OrganizationSlug, username Username, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetMemberRequestWithBody(c.Server, org, username, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetMember Make a user a member of the organization, or change their role.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /organizations/{org}/members/{username} (the `SetMember` operationId).
+func (c *Client) SetMember(ctx context.Context, org OrganizationSlug, username Username, body SetMemberJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetMemberRequest(c.Server, org, username, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListRepositories List the repositories of an organization.
+//
+// Corresponds with GET /organizations/{org}/repositories (the `ListRepositories` operationId).
+func (c *Client) ListRepositories(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListRepositoriesRequest(c.Server, org)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateRepositoryWithBody Create a repository in an organization.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /organizations/{org}/repositories (the `CreateRepository` operationId).
+func (c *Client) CreateRepositoryWithBody(ctx context.Context, org OrganizationSlug, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateRepositoryRequestWithBody(c.Server, org, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateRepository Create a repository in an organization.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /organizations/{org}/repositories (the `CreateRepository` operationId).
+func (c *Client) CreateRepository(ctx context.Context, org OrganizationSlug, body CreateRepositoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateRepositoryRequest(c.Server, org, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1556,9 +1910,9 @@ func (c *Client) CreateRepository(ctx context.Context, body CreateRepositoryJSON
 //
 // The repository also leaves the groups it belongs to; their other members keep their order.
 //
-// Corresponds with DELETE /repositories/{name} (the `DeleteRepository` operationId).
-func (c *Client) DeleteRepository(ctx context.Context, name RepositoryName, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewDeleteRepositoryRequest(c.Server, name)
+// Corresponds with DELETE /organizations/{org}/repositories/{name} (the `DeleteRepository` operationId).
+func (c *Client) DeleteRepository(ctx context.Context, org OrganizationSlug, name RepositoryName, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteRepositoryRequest(c.Server, org, name)
 	if err != nil {
 		return nil, err
 	}
@@ -1571,9 +1925,9 @@ func (c *Client) DeleteRepository(ctx context.Context, name RepositoryName, reqE
 
 // GetRepository Read a repository.
 //
-// Corresponds with GET /repositories/{name} (the `GetRepository` operationId).
-func (c *Client) GetRepository(ctx context.Context, name RepositoryName, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetRepositoryRequest(c.Server, name)
+// Corresponds with GET /organizations/{org}/repositories/{name} (the `GetRepository` operationId).
+func (c *Client) GetRepository(ctx context.Context, org OrganizationSlug, name RepositoryName, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetRepositoryRequest(c.Server, org, name)
 	if err != nil {
 		return nil, err
 	}
@@ -1590,9 +1944,9 @@ func (c *Client) GetRepository(ctx context.Context, name RepositoryName, reqEdit
 //
 // Takes any type of body and a specified content type.
 //
-// Corresponds with PUT /repositories/{name} (the `UpdateRepository` operationId).
-func (c *Client) UpdateRepositoryWithBody(ctx context.Context, name RepositoryName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewUpdateRepositoryRequestWithBody(c.Server, name, contentType, body)
+// Corresponds with PUT /organizations/{org}/repositories/{name} (the `UpdateRepository` operationId).
+func (c *Client) UpdateRepositoryWithBody(ctx context.Context, org OrganizationSlug, name RepositoryName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateRepositoryRequestWithBody(c.Server, org, name, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1609,9 +1963,9 @@ func (c *Client) UpdateRepositoryWithBody(ctx context.Context, name RepositoryNa
 //
 // Takes a body of the `application/json` content type.
 //
-// Corresponds with PUT /repositories/{name} (the `UpdateRepository` operationId).
-func (c *Client) UpdateRepository(ctx context.Context, name RepositoryName, body UpdateRepositoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewUpdateRepositoryRequest(c.Server, name, body)
+// Corresponds with PUT /organizations/{org}/repositories/{name} (the `UpdateRepository` operationId).
+func (c *Client) UpdateRepository(ctx context.Context, org OrganizationSlug, name RepositoryName, body UpdateRepositoryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateRepositoryRequest(c.Server, org, name, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1624,11 +1978,13 @@ func (c *Client) UpdateRepository(ctx context.Context, name RepositoryName, body
 
 // SetGroupMembersWithBody Replace the members of a group, in the order they are tried.
 //
+// The members are repositories of the group's organization.
+//
 // Takes any type of body and a specified content type.
 //
-// Corresponds with PUT /repositories/{name}/members (the `SetGroupMembers` operationId).
-func (c *Client) SetGroupMembersWithBody(ctx context.Context, name RepositoryName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewSetGroupMembersRequestWithBody(c.Server, name, contentType, body)
+// Corresponds with PUT /organizations/{org}/repositories/{name}/members (the `SetGroupMembers` operationId).
+func (c *Client) SetGroupMembersWithBody(ctx context.Context, org OrganizationSlug, name RepositoryName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetGroupMembersRequestWithBody(c.Server, org, name, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1641,11 +1997,13 @@ func (c *Client) SetGroupMembersWithBody(ctx context.Context, name RepositoryNam
 
 // SetGroupMembers Replace the members of a group, in the order they are tried.
 //
+// The members are repositories of the group's organization.
+//
 // Takes a body of the `application/json` content type.
 //
-// Corresponds with PUT /repositories/{name}/members (the `SetGroupMembers` operationId).
-func (c *Client) SetGroupMembers(ctx context.Context, name RepositoryName, body SetGroupMembersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewSetGroupMembersRequest(c.Server, name, body)
+// Corresponds with PUT /organizations/{org}/repositories/{name}/members (the `SetGroupMembers` operationId).
+func (c *Client) SetGroupMembers(ctx context.Context, org OrganizationSlug, name RepositoryName, body SetGroupMembersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetGroupMembersRequest(c.Server, org, name, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1658,9 +2016,9 @@ func (c *Client) SetGroupMembers(ctx context.Context, name RepositoryName, body 
 
 // ListPermissions List the users with a permission on a repository.
 //
-// Corresponds with GET /repositories/{name}/permissions (the `ListPermissions` operationId).
-func (c *Client) ListPermissions(ctx context.Context, name RepositoryName, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewListPermissionsRequest(c.Server, name)
+// Corresponds with GET /organizations/{org}/repositories/{name}/permissions (the `ListPermissions` operationId).
+func (c *Client) ListPermissions(ctx context.Context, org OrganizationSlug, name RepositoryName, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListPermissionsRequest(c.Server, org, name)
 	if err != nil {
 		return nil, err
 	}
@@ -1671,11 +2029,11 @@ func (c *Client) ListPermissions(ctx context.Context, name RepositoryName, reqEd
 	return c.Client.Do(req)
 }
 
-// RevokePermission Take a user's permission on a repository away.
+// RevokePermission Take a member's permission on a repository away.
 //
-// Corresponds with DELETE /repositories/{name}/permissions/{username} (the `RevokePermission` operationId).
-func (c *Client) RevokePermission(ctx context.Context, name RepositoryName, username Username, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRevokePermissionRequest(c.Server, name, username)
+// Corresponds with DELETE /organizations/{org}/repositories/{name}/permissions/{username} (the `RevokePermission` operationId).
+func (c *Client) RevokePermission(ctx context.Context, org OrganizationSlug, name RepositoryName, username Username, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokePermissionRequest(c.Server, org, name, username)
 	if err != nil {
 		return nil, err
 	}
@@ -1686,11 +2044,11 @@ func (c *Client) RevokePermission(ctx context.Context, name RepositoryName, user
 	return c.Client.Do(req)
 }
 
-// GetPermission Read the permission of a user on a repository.
+// GetPermission Read the permission of a member on a repository.
 //
-// Corresponds with GET /repositories/{name}/permissions/{username} (the `GetPermission` operationId).
-func (c *Client) GetPermission(ctx context.Context, name RepositoryName, username Username, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetPermissionRequest(c.Server, name, username)
+// Corresponds with GET /organizations/{org}/repositories/{name}/permissions/{username} (the `GetPermission` operationId).
+func (c *Client) GetPermission(ctx context.Context, org OrganizationSlug, name RepositoryName, username Username, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetPermissionRequest(c.Server, org, name, username)
 	if err != nil {
 		return nil, err
 	}
@@ -1701,13 +2059,13 @@ func (c *Client) GetPermission(ctx context.Context, name RepositoryName, usernam
 	return c.Client.Do(req)
 }
 
-// GrantPermissionWithBody Give a user a permission on a repository, replacing the one they had.
+// GrantPermissionWithBody Give a member of the organization a permission on a repository, replacing the one they had.
 //
 // Takes any type of body and a specified content type.
 //
-// Corresponds with PUT /repositories/{name}/permissions/{username} (the `GrantPermission` operationId).
-func (c *Client) GrantPermissionWithBody(ctx context.Context, name RepositoryName, username Username, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGrantPermissionRequestWithBody(c.Server, name, username, contentType, body)
+// Corresponds with PUT /organizations/{org}/repositories/{name}/permissions/{username} (the `GrantPermission` operationId).
+func (c *Client) GrantPermissionWithBody(ctx context.Context, org OrganizationSlug, name RepositoryName, username Username, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGrantPermissionRequestWithBody(c.Server, org, name, username, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1718,13 +2076,13 @@ func (c *Client) GrantPermissionWithBody(ctx context.Context, name RepositoryNam
 	return c.Client.Do(req)
 }
 
-// GrantPermission Give a user a permission on a repository, replacing the one they had.
+// GrantPermission Give a member of the organization a permission on a repository, replacing the one they had.
 //
 // Takes a body of the `application/json` content type.
 //
-// Corresponds with PUT /repositories/{name}/permissions/{username} (the `GrantPermission` operationId).
-func (c *Client) GrantPermission(ctx context.Context, name RepositoryName, username Username, body GrantPermissionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGrantPermissionRequest(c.Server, name, username, body)
+// Corresponds with PUT /organizations/{org}/repositories/{name}/permissions/{username} (the `GrantPermission` operationId).
+func (c *Client) GrantPermission(ctx context.Context, org OrganizationSlug, name RepositoryName, username Username, body GrantPermissionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGrantPermissionRequest(c.Server, org, name, username, body)
 	if err != nil {
 		return nil, err
 	}
@@ -2036,6 +2394,88 @@ func NewUpdateBlobStoreRequestWithBody(server string, name BlobStoreName, conten
 	return req, nil
 }
 
+// NewRevokeBlobStoreRequest constructs an http.Request for the RevokeBlobStore method
+func NewRevokeBlobStoreRequest(server string, name BlobStoreName, org OrganizationSlug) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/blob-stores/" + pathParam0 + "/grants/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGrantBlobStoreRequest constructs an http.Request for the GrantBlobStore method
+func NewGrantBlobStoreRequest(server string, name BlobStoreName, org OrganizationSlug) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/blob-stores/" + pathParam0 + "/grants/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListTokensRequest constructs an http.Request for the ListTokens method
 func NewListTokensRequest(server string) (*http.Request, error) {
 	var err error
@@ -2164,8 +2604,8 @@ func NewGetOpenAPIRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
-// NewListRepositoriesRequest constructs an http.Request for the ListRepositories method
-func NewListRepositoriesRequest(server string) (*http.Request, error) {
+// NewListOrganizationsRequest constructs an http.Request for the ListOrganizations method
+func NewListOrganizationsRequest(server string) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -2173,7 +2613,312 @@ func NewListRepositoriesRequest(server string) (*http.Request, error) {
 		return nil, err
 	}
 
-	operationPath := "/repositories"
+	operationPath := "/organizations"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateOrganizationRequest calls the generic CreateOrganization builder with application/json body
+func NewCreateOrganizationRequest(server string, body CreateOrganizationJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateOrganizationRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreateOrganizationRequestWithBody constructs an http.Request for the CreateOrganization method, with any body, and a specified content type
+func NewCreateOrganizationRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/organizations"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDeleteOrganizationRequest constructs an http.Request for the DeleteOrganization method
+func NewDeleteOrganizationRequest(server string, org OrganizationSlug) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/organizations/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetOrganizationRequest constructs an http.Request for the GetOrganization method
+func NewGetOrganizationRequest(server string, org OrganizationSlug) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/organizations/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListUsableBlobStoresRequest constructs an http.Request for the ListUsableBlobStores method
+func NewListUsableBlobStoresRequest(server string, org OrganizationSlug) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/organizations/" + pathParam0 + "/blob-stores"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListMembersRequest constructs an http.Request for the ListMembers method
+func NewListMembersRequest(server string, org OrganizationSlug) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/organizations/" + pathParam0 + "/members"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRemoveMemberRequest constructs an http.Request for the RemoveMember method
+func NewRemoveMemberRequest(server string, org OrganizationSlug, username Username) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "username", username, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/organizations/" + pathParam0 + "/members/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetMemberRequest calls the generic SetMember builder with application/json body
+func NewSetMemberRequest(server string, org OrganizationSlug, username Username, body SetMemberJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetMemberRequestWithBody(server, org, username, "application/json", bodyReader)
+}
+
+// NewSetMemberRequestWithBody constructs an http.Request for the SetMember method, with any body, and a specified content type
+func NewSetMemberRequestWithBody(server string, org OrganizationSlug, username Username, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "username", username, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/organizations/" + pathParam0 + "/members/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListRepositoriesRequest constructs an http.Request for the ListRepositories method
+func NewListRepositoriesRequest(server string, org OrganizationSlug) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/organizations/" + pathParam0 + "/repositories"
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -2192,26 +2937,33 @@ func NewListRepositoriesRequest(server string) (*http.Request, error) {
 }
 
 // NewCreateRepositoryRequest calls the generic CreateRepository builder with application/json body
-func NewCreateRepositoryRequest(server string, body CreateRepositoryJSONRequestBody) (*http.Request, error) {
+func NewCreateRepositoryRequest(server string, org OrganizationSlug, body CreateRepositoryJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewCreateRepositoryRequestWithBody(server, "application/json", bodyReader)
+	return NewCreateRepositoryRequestWithBody(server, org, "application/json", bodyReader)
 }
 
 // NewCreateRepositoryRequestWithBody constructs an http.Request for the CreateRepository method, with any body, and a specified content type
-func NewCreateRepositoryRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+func NewCreateRepositoryRequestWithBody(server string, org OrganizationSlug, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
 
 	serverURL, err := url.Parse(server)
 	if err != nil {
 		return nil, err
 	}
 
-	operationPath := "/repositories"
+	operationPath := "/organizations/" + pathParam0 + "/repositories"
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -2232,12 +2984,19 @@ func NewCreateRepositoryRequestWithBody(server string, contentType string, body 
 }
 
 // NewDeleteRepositoryRequest constructs an http.Request for the DeleteRepository method
-func NewDeleteRepositoryRequest(server string, name RepositoryName) (*http.Request, error) {
+func NewDeleteRepositoryRequest(server string, org OrganizationSlug, name RepositoryName) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
 
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
 	if err != nil {
 		return nil, err
 	}
@@ -2247,7 +3006,7 @@ func NewDeleteRepositoryRequest(server string, name RepositoryName) (*http.Reque
 		return nil, err
 	}
 
-	operationPath := "/repositories/" + pathParam0
+	operationPath := "/organizations/" + pathParam0 + "/repositories/" + pathParam1
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -2266,12 +3025,19 @@ func NewDeleteRepositoryRequest(server string, name RepositoryName) (*http.Reque
 }
 
 // NewGetRepositoryRequest constructs an http.Request for the GetRepository method
-func NewGetRepositoryRequest(server string, name RepositoryName) (*http.Request, error) {
+func NewGetRepositoryRequest(server string, org OrganizationSlug, name RepositoryName) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
 
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
 	if err != nil {
 		return nil, err
 	}
@@ -2281,7 +3047,7 @@ func NewGetRepositoryRequest(server string, name RepositoryName) (*http.Request,
 		return nil, err
 	}
 
-	operationPath := "/repositories/" + pathParam0
+	operationPath := "/organizations/" + pathParam0 + "/repositories/" + pathParam1
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -2300,23 +3066,30 @@ func NewGetRepositoryRequest(server string, name RepositoryName) (*http.Request,
 }
 
 // NewUpdateRepositoryRequest calls the generic UpdateRepository builder with application/json body
-func NewUpdateRepositoryRequest(server string, name RepositoryName, body UpdateRepositoryJSONRequestBody) (*http.Request, error) {
+func NewUpdateRepositoryRequest(server string, org OrganizationSlug, name RepositoryName, body UpdateRepositoryJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewUpdateRepositoryRequestWithBody(server, name, "application/json", bodyReader)
+	return NewUpdateRepositoryRequestWithBody(server, org, name, "application/json", bodyReader)
 }
 
 // NewUpdateRepositoryRequestWithBody constructs an http.Request for the UpdateRepository method, with any body, and a specified content type
-func NewUpdateRepositoryRequestWithBody(server string, name RepositoryName, contentType string, body io.Reader) (*http.Request, error) {
+func NewUpdateRepositoryRequestWithBody(server string, org OrganizationSlug, name RepositoryName, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
 
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
 	if err != nil {
 		return nil, err
 	}
@@ -2326,7 +3099,7 @@ func NewUpdateRepositoryRequestWithBody(server string, name RepositoryName, cont
 		return nil, err
 	}
 
-	operationPath := "/repositories/" + pathParam0
+	operationPath := "/organizations/" + pathParam0 + "/repositories/" + pathParam1
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -2347,23 +3120,30 @@ func NewUpdateRepositoryRequestWithBody(server string, name RepositoryName, cont
 }
 
 // NewSetGroupMembersRequest calls the generic SetGroupMembers builder with application/json body
-func NewSetGroupMembersRequest(server string, name RepositoryName, body SetGroupMembersJSONRequestBody) (*http.Request, error) {
+func NewSetGroupMembersRequest(server string, org OrganizationSlug, name RepositoryName, body SetGroupMembersJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewSetGroupMembersRequestWithBody(server, name, "application/json", bodyReader)
+	return NewSetGroupMembersRequestWithBody(server, org, name, "application/json", bodyReader)
 }
 
 // NewSetGroupMembersRequestWithBody constructs an http.Request for the SetGroupMembers method, with any body, and a specified content type
-func NewSetGroupMembersRequestWithBody(server string, name RepositoryName, contentType string, body io.Reader) (*http.Request, error) {
+func NewSetGroupMembersRequestWithBody(server string, org OrganizationSlug, name RepositoryName, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
 
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
 	if err != nil {
 		return nil, err
 	}
@@ -2373,7 +3153,7 @@ func NewSetGroupMembersRequestWithBody(server string, name RepositoryName, conte
 		return nil, err
 	}
 
-	operationPath := "/repositories/" + pathParam0 + "/members"
+	operationPath := "/organizations/" + pathParam0 + "/repositories/" + pathParam1 + "/members"
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -2394,12 +3174,19 @@ func NewSetGroupMembersRequestWithBody(server string, name RepositoryName, conte
 }
 
 // NewListPermissionsRequest constructs an http.Request for the ListPermissions method
-func NewListPermissionsRequest(server string, name RepositoryName) (*http.Request, error) {
+func NewListPermissionsRequest(server string, org OrganizationSlug, name RepositoryName) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
 
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
 	if err != nil {
 		return nil, err
 	}
@@ -2409,7 +3196,7 @@ func NewListPermissionsRequest(server string, name RepositoryName) (*http.Reques
 		return nil, err
 	}
 
-	operationPath := "/repositories/" + pathParam0 + "/permissions"
+	operationPath := "/organizations/" + pathParam0 + "/repositories/" + pathParam1 + "/permissions"
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -2428,19 +3215,26 @@ func NewListPermissionsRequest(server string, name RepositoryName) (*http.Reques
 }
 
 // NewRevokePermissionRequest constructs an http.Request for the RevokePermission method
-func NewRevokePermissionRequest(server string, name RepositoryName, username Username) (*http.Request, error) {
+func NewRevokePermissionRequest(server string, org OrganizationSlug, name RepositoryName, username Username) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
 
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
 	if err != nil {
 		return nil, err
 	}
 
 	var pathParam1 string
 
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "username", username, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "username", username, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
 	if err != nil {
 		return nil, err
 	}
@@ -2450,7 +3244,7 @@ func NewRevokePermissionRequest(server string, name RepositoryName, username Use
 		return nil, err
 	}
 
-	operationPath := "/repositories/" + pathParam0 + "/permissions/" + pathParam1
+	operationPath := "/organizations/" + pathParam0 + "/repositories/" + pathParam1 + "/permissions/" + pathParam2
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -2469,19 +3263,26 @@ func NewRevokePermissionRequest(server string, name RepositoryName, username Use
 }
 
 // NewGetPermissionRequest constructs an http.Request for the GetPermission method
-func NewGetPermissionRequest(server string, name RepositoryName, username Username) (*http.Request, error) {
+func NewGetPermissionRequest(server string, org OrganizationSlug, name RepositoryName, username Username) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
 
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
 	if err != nil {
 		return nil, err
 	}
 
 	var pathParam1 string
 
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "username", username, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "username", username, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
 	if err != nil {
 		return nil, err
 	}
@@ -2491,7 +3292,7 @@ func NewGetPermissionRequest(server string, name RepositoryName, username Userna
 		return nil, err
 	}
 
-	operationPath := "/repositories/" + pathParam0 + "/permissions/" + pathParam1
+	operationPath := "/organizations/" + pathParam0 + "/repositories/" + pathParam1 + "/permissions/" + pathParam2
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -2510,30 +3311,37 @@ func NewGetPermissionRequest(server string, name RepositoryName, username Userna
 }
 
 // NewGrantPermissionRequest calls the generic GrantPermission builder with application/json body
-func NewGrantPermissionRequest(server string, name RepositoryName, username Username, body GrantPermissionJSONRequestBody) (*http.Request, error) {
+func NewGrantPermissionRequest(server string, org OrganizationSlug, name RepositoryName, username Username, body GrantPermissionJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewGrantPermissionRequestWithBody(server, name, username, "application/json", bodyReader)
+	return NewGrantPermissionRequestWithBody(server, org, name, username, "application/json", bodyReader)
 }
 
 // NewGrantPermissionRequestWithBody constructs an http.Request for the GrantPermission method, with any body, and a specified content type
-func NewGrantPermissionRequestWithBody(server string, name RepositoryName, username Username, contentType string, body io.Reader) (*http.Request, error) {
+func NewGrantPermissionRequestWithBody(server string, org OrganizationSlug, name RepositoryName, username Username, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
 
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
 	if err != nil {
 		return nil, err
 	}
 
 	var pathParam1 string
 
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "username", username, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "username", username, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
 	if err != nil {
 		return nil, err
 	}
@@ -2543,7 +3351,7 @@ func NewGrantPermissionRequestWithBody(server string, name RepositoryName, usern
 		return nil, err
 	}
 
-	operationPath := "/repositories/" + pathParam0 + "/permissions/" + pathParam1
+	operationPath := "/organizations/" + pathParam0 + "/repositories/" + pathParam1 + "/permissions/" + pathParam2
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -2844,6 +3652,20 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /blob-stores/{name} (the `UpdateBlobStore` operationId).
 	UpdateBlobStoreWithResponse(ctx context.Context, name BlobStoreName, body UpdateBlobStoreJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateBlobStoreResponse, error)
 
+	// RevokeBlobStoreWithResponse Withdraw a grant; the repositories already in the blob store keep it.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /blob-stores/{name}/grants/{org} (the `RevokeBlobStore` operationId).
+	RevokeBlobStoreWithResponse(ctx context.Context, name BlobStoreName, org OrganizationSlug, reqEditors ...RequestEditorFn) (*RevokeBlobStoreResponse, error)
+
+	// GrantBlobStoreWithResponse Let an organization, and those below it, put repositories in a blob store.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /blob-stores/{name}/grants/{org} (the `GrantBlobStore` operationId).
+	GrantBlobStoreWithResponse(ctx context.Context, name BlobStoreName, org OrganizationSlug, reqEditors ...RequestEditorFn) (*GrantBlobStoreResponse, error)
+
 	// ListTokensWithResponse List the unexpired tokens the caller issued, never their values.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -2883,26 +3705,106 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /openapi.json (the `GetOpenAPI` operationId).
 	GetOpenAPIWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetOpenAPIResponse, error)
 
-	// ListRepositoriesWithResponse List the repositories.
+	// ListOrganizationsWithResponse List the organizations the caller sees.
+	//
+	// Those the caller is a member of, and every one below an organization they administer; a token narrows them to what it reaches. The platform administrator sees every organization.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with GET /repositories (the `ListRepositories` operationId).
-	ListRepositoriesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListRepositoriesResponse, error)
+	// Corresponds with GET /organizations (the `ListOrganizations` operationId).
+	ListOrganizationsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListOrganizationsResponse, error)
 
-	// CreateRepositoryWithBodyWithResponse Create a repository.
+	// CreateOrganizationWithBodyWithResponse Create an organization.
+	//
+	// A root organization is created by the platform administrator; one under a parent, by an administrator of that parent.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with POST /repositories (the `CreateRepository` operationId).
-	CreateRepositoryWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateRepositoryResponse, error)
+	// Corresponds with POST /organizations (the `CreateOrganization` operationId).
+	CreateOrganizationWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateOrganizationResponse, error)
 
-	// CreateRepositoryWithResponse Create a repository.
+	// CreateOrganizationWithResponse Create an organization.
+	//
+	// A root organization is created by the platform administrator; one under a parent, by an administrator of that parent.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with POST /repositories (the `CreateRepository` operationId).
-	CreateRepositoryWithResponse(ctx context.Context, body CreateRepositoryJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateRepositoryResponse, error)
+	// Corresponds with POST /organizations (the `CreateOrganization` operationId).
+	CreateOrganizationWithResponse(ctx context.Context, body CreateOrganizationJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateOrganizationResponse, error)
+
+	// DeleteOrganizationWithResponse Delete an organization, with its memberships and the tokens issued for it.
+	//
+	// Refused while it has sub-organizations or repositories. A root organization is deleted by the platform administrator; one under a parent, by an administrator of that parent.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /organizations/{org} (the `DeleteOrganization` operationId).
+	DeleteOrganizationWithResponse(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*DeleteOrganizationResponse, error)
+
+	// GetOrganizationWithResponse Read an organization.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /organizations/{org} (the `GetOrganization` operationId).
+	GetOrganizationWithResponse(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*GetOrganizationResponse, error)
+
+	// ListUsableBlobStoresWithResponse Name the blob stores the organization may put repositories in.
+	//
+	// Those granted to it or to an organization above it; where they are and their credentials stay with the platform.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /organizations/{org}/blob-stores (the `ListUsableBlobStores` operationId).
+	ListUsableBlobStoresWithResponse(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*ListUsableBlobStoresResponse, error)
+
+	// ListMembersWithResponse List the members of an organization.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /organizations/{org}/members (the `ListMembers` operationId).
+	ListMembersWithResponse(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*ListMembersResponse, error)
+
+	// RemoveMemberWithResponse Take a member out of the organization, with their permissions on its repositories and the tokens they issued for it.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /organizations/{org}/members/{username} (the `RemoveMember` operationId).
+	RemoveMemberWithResponse(ctx context.Context, org OrganizationSlug, username Username, reqEditors ...RequestEditorFn) (*RemoveMemberResponse, error)
+
+	// SetMemberWithBodyWithResponse Make a user a member of the organization, or change their role.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /organizations/{org}/members/{username} (the `SetMember` operationId).
+	SetMemberWithBodyWithResponse(ctx context.Context, org OrganizationSlug, username Username, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetMemberResponse, error)
+
+	// SetMemberWithResponse Make a user a member of the organization, or change their role.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /organizations/{org}/members/{username} (the `SetMember` operationId).
+	SetMemberWithResponse(ctx context.Context, org OrganizationSlug, username Username, body SetMemberJSONRequestBody, reqEditors ...RequestEditorFn) (*SetMemberResponse, error)
+
+	// ListRepositoriesWithResponse List the repositories of an organization.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /organizations/{org}/repositories (the `ListRepositories` operationId).
+	ListRepositoriesWithResponse(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*ListRepositoriesResponse, error)
+
+	// CreateRepositoryWithBodyWithResponse Create a repository in an organization.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /organizations/{org}/repositories (the `CreateRepository` operationId).
+	CreateRepositoryWithBodyWithResponse(ctx context.Context, org OrganizationSlug, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateRepositoryResponse, error)
+
+	// CreateRepositoryWithResponse Create a repository in an organization.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /organizations/{org}/repositories (the `CreateRepository` operationId).
+	CreateRepositoryWithResponse(ctx context.Context, org OrganizationSlug, body CreateRepositoryJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateRepositoryResponse, error)
 
 	// DeleteRepositoryWithResponse Delete a repository and what it holds.
 	//
@@ -2910,15 +3812,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with DELETE /repositories/{name} (the `DeleteRepository` operationId).
-	DeleteRepositoryWithResponse(ctx context.Context, name RepositoryName, reqEditors ...RequestEditorFn) (*DeleteRepositoryResponse, error)
+	// Corresponds with DELETE /organizations/{org}/repositories/{name} (the `DeleteRepository` operationId).
+	DeleteRepositoryWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, reqEditors ...RequestEditorFn) (*DeleteRepositoryResponse, error)
 
 	// GetRepositoryWithResponse Read a repository.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with GET /repositories/{name} (the `GetRepository` operationId).
-	GetRepositoryWithResponse(ctx context.Context, name RepositoryName, reqEditors ...RequestEditorFn) (*GetRepositoryResponse, error)
+	// Corresponds with GET /organizations/{org}/repositories/{name} (the `GetRepository` operationId).
+	GetRepositoryWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, reqEditors ...RequestEditorFn) (*GetRepositoryResponse, error)
 
 	// UpdateRepositoryWithBodyWithResponse Change the settings of a repository.
 	//
@@ -2926,8 +3828,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with PUT /repositories/{name} (the `UpdateRepository` operationId).
-	UpdateRepositoryWithBodyWithResponse(ctx context.Context, name RepositoryName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateRepositoryResponse, error)
+	// Corresponds with PUT /organizations/{org}/repositories/{name} (the `UpdateRepository` operationId).
+	UpdateRepositoryWithBodyWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateRepositoryResponse, error)
 
 	// UpdateRepositoryWithResponse Change the settings of a repository.
 	//
@@ -2935,57 +3837,61 @@ type ClientWithResponsesInterface interface {
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with PUT /repositories/{name} (the `UpdateRepository` operationId).
-	UpdateRepositoryWithResponse(ctx context.Context, name RepositoryName, body UpdateRepositoryJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateRepositoryResponse, error)
+	// Corresponds with PUT /organizations/{org}/repositories/{name} (the `UpdateRepository` operationId).
+	UpdateRepositoryWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, body UpdateRepositoryJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateRepositoryResponse, error)
 
 	// SetGroupMembersWithBodyWithResponse Replace the members of a group, in the order they are tried.
 	//
+	// The members are repositories of the group's organization.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with PUT /repositories/{name}/members (the `SetGroupMembers` operationId).
-	SetGroupMembersWithBodyWithResponse(ctx context.Context, name RepositoryName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetGroupMembersResponse, error)
+	// Corresponds with PUT /organizations/{org}/repositories/{name}/members (the `SetGroupMembers` operationId).
+	SetGroupMembersWithBodyWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetGroupMembersResponse, error)
 
 	// SetGroupMembersWithResponse Replace the members of a group, in the order they are tried.
 	//
+	// The members are repositories of the group's organization.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with PUT /repositories/{name}/members (the `SetGroupMembers` operationId).
-	SetGroupMembersWithResponse(ctx context.Context, name RepositoryName, body SetGroupMembersJSONRequestBody, reqEditors ...RequestEditorFn) (*SetGroupMembersResponse, error)
+	// Corresponds with PUT /organizations/{org}/repositories/{name}/members (the `SetGroupMembers` operationId).
+	SetGroupMembersWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, body SetGroupMembersJSONRequestBody, reqEditors ...RequestEditorFn) (*SetGroupMembersResponse, error)
 
 	// ListPermissionsWithResponse List the users with a permission on a repository.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with GET /repositories/{name}/permissions (the `ListPermissions` operationId).
-	ListPermissionsWithResponse(ctx context.Context, name RepositoryName, reqEditors ...RequestEditorFn) (*ListPermissionsResponse, error)
+	// Corresponds with GET /organizations/{org}/repositories/{name}/permissions (the `ListPermissions` operationId).
+	ListPermissionsWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, reqEditors ...RequestEditorFn) (*ListPermissionsResponse, error)
 
-	// RevokePermissionWithResponse Take a user's permission on a repository away.
+	// RevokePermissionWithResponse Take a member's permission on a repository away.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with DELETE /repositories/{name}/permissions/{username} (the `RevokePermission` operationId).
-	RevokePermissionWithResponse(ctx context.Context, name RepositoryName, username Username, reqEditors ...RequestEditorFn) (*RevokePermissionResponse, error)
+	// Corresponds with DELETE /organizations/{org}/repositories/{name}/permissions/{username} (the `RevokePermission` operationId).
+	RevokePermissionWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, username Username, reqEditors ...RequestEditorFn) (*RevokePermissionResponse, error)
 
-	// GetPermissionWithResponse Read the permission of a user on a repository.
+	// GetPermissionWithResponse Read the permission of a member on a repository.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with GET /repositories/{name}/permissions/{username} (the `GetPermission` operationId).
-	GetPermissionWithResponse(ctx context.Context, name RepositoryName, username Username, reqEditors ...RequestEditorFn) (*GetPermissionResponse, error)
+	// Corresponds with GET /organizations/{org}/repositories/{name}/permissions/{username} (the `GetPermission` operationId).
+	GetPermissionWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, username Username, reqEditors ...RequestEditorFn) (*GetPermissionResponse, error)
 
-	// GrantPermissionWithBodyWithResponse Give a user a permission on a repository, replacing the one they had.
+	// GrantPermissionWithBodyWithResponse Give a member of the organization a permission on a repository, replacing the one they had.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with PUT /repositories/{name}/permissions/{username} (the `GrantPermission` operationId).
-	GrantPermissionWithBodyWithResponse(ctx context.Context, name RepositoryName, username Username, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GrantPermissionResponse, error)
+	// Corresponds with PUT /organizations/{org}/repositories/{name}/permissions/{username} (the `GrantPermission` operationId).
+	GrantPermissionWithBodyWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, username Username, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GrantPermissionResponse, error)
 
-	// GrantPermissionWithResponse Give a user a permission on a repository, replacing the one they had.
+	// GrantPermissionWithResponse Give a member of the organization a permission on a repository, replacing the one they had.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with PUT /repositories/{name}/permissions/{username} (the `GrantPermission` operationId).
-	GrantPermissionWithResponse(ctx context.Context, name RepositoryName, username Username, body GrantPermissionJSONRequestBody, reqEditors ...RequestEditorFn) (*GrantPermissionResponse, error)
+	// Corresponds with PUT /organizations/{org}/repositories/{name}/permissions/{username} (the `GrantPermission` operationId).
+	GrantPermissionWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, username Username, body GrantPermissionJSONRequestBody, reqEditors ...RequestEditorFn) (*GrantPermissionResponse, error)
 
 	// ListUsersWithResponse List the users.
 	//
@@ -3423,6 +4329,144 @@ func (r UpdateBlobStoreResponse) ContentType() string {
 	return ""
 }
 
+// RevokeBlobStoreResponse401Headers the declared response headers of an HTTP 401 response for RevokeBlobStore
+type RevokeBlobStoreResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type RevokeBlobStoreResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *Invalid
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthenticated
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *RevokeBlobStoreResponse401Headers
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r RevokeBlobStoreResponse) GetApplicationproblemJSON400() *Invalid {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r RevokeBlobStoreResponse) GetApplicationproblemJSON401() *Unauthenticated {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r RevokeBlobStoreResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r RevokeBlobStoreResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r RevokeBlobStoreResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RevokeBlobStoreResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RevokeBlobStoreResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RevokeBlobStoreResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GrantBlobStoreResponse401Headers the declared response headers of an HTTP 401 response for GrantBlobStore
+type GrantBlobStoreResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type GrantBlobStoreResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *Invalid
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthenticated
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *GrantBlobStoreResponse401Headers
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r GrantBlobStoreResponse) GetApplicationproblemJSON400() *Invalid {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r GrantBlobStoreResponse) GetApplicationproblemJSON401() *Unauthenticated {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r GrantBlobStoreResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r GrantBlobStoreResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GrantBlobStoreResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GrantBlobStoreResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GrantBlobStoreResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GrantBlobStoreResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // ListTokensResponse401Headers the declared response headers of an HTTP 401 response for ListTokens
 type ListTokensResponse401Headers struct {
 	WWWAuthenticate *string
@@ -3678,6 +4722,558 @@ func (r GetOpenAPIResponse) ContentType() string {
 	return ""
 }
 
+// ListOrganizationsResponse401Headers the declared response headers of an HTTP 401 response for ListOrganizations
+type ListOrganizationsResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type ListOrganizationsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *[]Organization
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthenticated
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListOrganizationsResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListOrganizationsResponse) GetJSON200() *[]Organization {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r ListOrganizationsResponse) GetApplicationproblemJSON401() *Unauthenticated {
+	return r.ApplicationproblemJSON401
+}
+
+// GetBody returns the raw response body bytes
+func (r ListOrganizationsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListOrganizationsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListOrganizationsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListOrganizationsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// CreateOrganizationResponse401Headers the declared response headers of an HTTP 401 response for CreateOrganization
+type CreateOrganizationResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type CreateOrganizationResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *Organization
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *Invalid
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthenticated
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
+	ApplicationproblemJSON409 *Conflict
+	// ApplicationproblemJSON413 the response for an HTTP 413 `application/problem+json` response
+	ApplicationproblemJSON413 *TooLarge
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *CreateOrganizationResponse401Headers
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateOrganizationResponse) GetJSON201() *Organization {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r CreateOrganizationResponse) GetApplicationproblemJSON400() *Invalid {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r CreateOrganizationResponse) GetApplicationproblemJSON401() *Unauthenticated {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r CreateOrganizationResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r CreateOrganizationResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
+func (r CreateOrganizationResponse) GetApplicationproblemJSON409() *Conflict {
+	return r.ApplicationproblemJSON409
+}
+
+// GetApplicationproblemJSON413 returns the response for an HTTP 413 `application/problem+json` response
+func (r CreateOrganizationResponse) GetApplicationproblemJSON413() *TooLarge {
+	return r.ApplicationproblemJSON413
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateOrganizationResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateOrganizationResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateOrganizationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateOrganizationResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// DeleteOrganizationResponse401Headers the declared response headers of an HTTP 401 response for DeleteOrganization
+type DeleteOrganizationResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type DeleteOrganizationResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *Invalid
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthenticated
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
+	ApplicationproblemJSON409 *Conflict
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *DeleteOrganizationResponse401Headers
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r DeleteOrganizationResponse) GetApplicationproblemJSON400() *Invalid {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r DeleteOrganizationResponse) GetApplicationproblemJSON401() *Unauthenticated {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r DeleteOrganizationResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
+func (r DeleteOrganizationResponse) GetApplicationproblemJSON409() *Conflict {
+	return r.ApplicationproblemJSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteOrganizationResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteOrganizationResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteOrganizationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteOrganizationResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetOrganizationResponse401Headers the declared response headers of an HTTP 401 response for GetOrganization
+type GetOrganizationResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type GetOrganizationResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Organization
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *Invalid
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthenticated
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *GetOrganizationResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetOrganizationResponse) GetJSON200() *Organization {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r GetOrganizationResponse) GetApplicationproblemJSON400() *Invalid {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r GetOrganizationResponse) GetApplicationproblemJSON401() *Unauthenticated {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r GetOrganizationResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetOrganizationResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetOrganizationResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetOrganizationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetOrganizationResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ListUsableBlobStoresResponse401Headers the declared response headers of an HTTP 401 response for ListUsableBlobStores
+type ListUsableBlobStoresResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type ListUsableBlobStoresResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *[]Name
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *Invalid
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthenticated
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListUsableBlobStoresResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListUsableBlobStoresResponse) GetJSON200() *[]Name {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r ListUsableBlobStoresResponse) GetApplicationproblemJSON400() *Invalid {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r ListUsableBlobStoresResponse) GetApplicationproblemJSON401() *Unauthenticated {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r ListUsableBlobStoresResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListUsableBlobStoresResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListUsableBlobStoresResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListUsableBlobStoresResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListUsableBlobStoresResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ListMembersResponse401Headers the declared response headers of an HTTP 401 response for ListMembers
+type ListMembersResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type ListMembersResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *[]Member
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *Invalid
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthenticated
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListMembersResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListMembersResponse) GetJSON200() *[]Member {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r ListMembersResponse) GetApplicationproblemJSON400() *Invalid {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r ListMembersResponse) GetApplicationproblemJSON401() *Unauthenticated {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r ListMembersResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListMembersResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListMembersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListMembersResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListMembersResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// RemoveMemberResponse401Headers the declared response headers of an HTTP 401 response for RemoveMember
+type RemoveMemberResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type RemoveMemberResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *Invalid
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthenticated
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *RemoveMemberResponse401Headers
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r RemoveMemberResponse) GetApplicationproblemJSON400() *Invalid {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r RemoveMemberResponse) GetApplicationproblemJSON401() *Unauthenticated {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r RemoveMemberResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r RemoveMemberResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RemoveMemberResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RemoveMemberResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RemoveMemberResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// SetMemberResponse401Headers the declared response headers of an HTTP 401 response for SetMember
+type SetMemberResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type SetMemberResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *Invalid
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthenticated
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSON413 the response for an HTTP 413 `application/problem+json` response
+	ApplicationproblemJSON413 *TooLarge
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *SetMemberResponse401Headers
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r SetMemberResponse) GetApplicationproblemJSON400() *Invalid {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r SetMemberResponse) GetApplicationproblemJSON401() *Unauthenticated {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r SetMemberResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSON413 returns the response for an HTTP 413 `application/problem+json` response
+func (r SetMemberResponse) GetApplicationproblemJSON413() *TooLarge {
+	return r.ApplicationproblemJSON413
+}
+
+// GetBody returns the raw response body bytes
+func (r SetMemberResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetMemberResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetMemberResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetMemberResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // ListRepositoriesResponse401Headers the declared response headers of an HTTP 401 response for ListRepositories
 type ListRepositoriesResponse401Headers struct {
 	WWWAuthenticate *string
@@ -3690,8 +5286,8 @@ type ListRepositoriesResponse struct {
 	JSON200 *[]Repository
 	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
 	ApplicationproblemJSON401 *Unauthenticated
-	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
-	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *ListRepositoriesResponse401Headers
 }
@@ -3706,9 +5302,9 @@ func (r ListRepositoriesResponse) GetApplicationproblemJSON401() *Unauthenticate
 	return r.ApplicationproblemJSON401
 }
 
-// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
-func (r ListRepositoriesResponse) GetApplicationproblemJSON403() *Forbidden {
-	return r.ApplicationproblemJSON403
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r ListRepositoriesResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
 }
 
 // GetBody returns the raw response body bytes
@@ -3754,8 +5350,8 @@ type CreateRepositoryResponse struct {
 	ApplicationproblemJSON400 *Invalid
 	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
 	ApplicationproblemJSON401 *Unauthenticated
-	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
-	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
 	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
 	ApplicationproblemJSON409 *Conflict
 	// ApplicationproblemJSON413 the response for an HTTP 413 `application/problem+json` response
@@ -3779,9 +5375,9 @@ func (r CreateRepositoryResponse) GetApplicationproblemJSON401() *Unauthenticate
 	return r.ApplicationproblemJSON401
 }
 
-// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
-func (r CreateRepositoryResponse) GetApplicationproblemJSON403() *Forbidden {
-	return r.ApplicationproblemJSON403
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r CreateRepositoryResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
 }
 
 // GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
@@ -4922,6 +6518,32 @@ func (c *ClientWithResponses) UpdateBlobStoreWithResponse(ctx context.Context, n
 	return ParseUpdateBlobStoreResponse(rsp)
 }
 
+// RevokeBlobStoreWithResponse Withdraw a grant; the repositories already in the blob store keep it.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /blob-stores/{name}/grants/{org} (the `RevokeBlobStore` operationId).
+func (c *ClientWithResponses) RevokeBlobStoreWithResponse(ctx context.Context, name BlobStoreName, org OrganizationSlug, reqEditors ...RequestEditorFn) (*RevokeBlobStoreResponse, error) {
+	rsp, err := c.RevokeBlobStore(ctx, name, org, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRevokeBlobStoreResponse(rsp)
+}
+
+// GrantBlobStoreWithResponse Let an organization, and those below it, put repositories in a blob store.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /blob-stores/{name}/grants/{org} (the `GrantBlobStore` operationId).
+func (c *ClientWithResponses) GrantBlobStoreWithResponse(ctx context.Context, name BlobStoreName, org OrganizationSlug, reqEditors ...RequestEditorFn) (*GrantBlobStoreResponse, error) {
+	rsp, err := c.GrantBlobStore(ctx, name, org, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGrantBlobStoreResponse(rsp)
+}
+
 // ListTokensWithResponse List the unexpired tokens the caller issued, never their values.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -4991,39 +6613,179 @@ func (c *ClientWithResponses) GetOpenAPIWithResponse(ctx context.Context, reqEdi
 	return ParseGetOpenAPIResponse(rsp)
 }
 
-// ListRepositoriesWithResponse List the repositories.
+// ListOrganizationsWithResponse List the organizations the caller sees.
+//
+// Those the caller is a member of, and every one below an organization they administer; a token narrows them to what it reaches. The platform administrator sees every organization.
 //
 // Returns a wrapper object for the known response body format(s).
 //
-// Corresponds with GET /repositories (the `ListRepositories` operationId).
-func (c *ClientWithResponses) ListRepositoriesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListRepositoriesResponse, error) {
-	rsp, err := c.ListRepositories(ctx, reqEditors...)
+// Corresponds with GET /organizations (the `ListOrganizations` operationId).
+func (c *ClientWithResponses) ListOrganizationsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListOrganizationsResponse, error) {
+	rsp, err := c.ListOrganizations(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListOrganizationsResponse(rsp)
+}
+
+// CreateOrganizationWithBodyWithResponse Create an organization.
+//
+// A root organization is created by the platform administrator; one under a parent, by an administrator of that parent.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /organizations (the `CreateOrganization` operationId).
+func (c *ClientWithResponses) CreateOrganizationWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateOrganizationResponse, error) {
+	rsp, err := c.CreateOrganizationWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateOrganizationResponse(rsp)
+}
+
+// CreateOrganizationWithResponse Create an organization.
+//
+// A root organization is created by the platform administrator; one under a parent, by an administrator of that parent.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /organizations (the `CreateOrganization` operationId).
+func (c *ClientWithResponses) CreateOrganizationWithResponse(ctx context.Context, body CreateOrganizationJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateOrganizationResponse, error) {
+	rsp, err := c.CreateOrganization(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateOrganizationResponse(rsp)
+}
+
+// DeleteOrganizationWithResponse Delete an organization, with its memberships and the tokens issued for it.
+//
+// Refused while it has sub-organizations or repositories. A root organization is deleted by the platform administrator; one under a parent, by an administrator of that parent.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /organizations/{org} (the `DeleteOrganization` operationId).
+func (c *ClientWithResponses) DeleteOrganizationWithResponse(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*DeleteOrganizationResponse, error) {
+	rsp, err := c.DeleteOrganization(ctx, org, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteOrganizationResponse(rsp)
+}
+
+// GetOrganizationWithResponse Read an organization.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /organizations/{org} (the `GetOrganization` operationId).
+func (c *ClientWithResponses) GetOrganizationWithResponse(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*GetOrganizationResponse, error) {
+	rsp, err := c.GetOrganization(ctx, org, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetOrganizationResponse(rsp)
+}
+
+// ListUsableBlobStoresWithResponse Name the blob stores the organization may put repositories in.
+//
+// Those granted to it or to an organization above it; where they are and their credentials stay with the platform.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /organizations/{org}/blob-stores (the `ListUsableBlobStores` operationId).
+func (c *ClientWithResponses) ListUsableBlobStoresWithResponse(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*ListUsableBlobStoresResponse, error) {
+	rsp, err := c.ListUsableBlobStores(ctx, org, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListUsableBlobStoresResponse(rsp)
+}
+
+// ListMembersWithResponse List the members of an organization.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /organizations/{org}/members (the `ListMembers` operationId).
+func (c *ClientWithResponses) ListMembersWithResponse(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*ListMembersResponse, error) {
+	rsp, err := c.ListMembers(ctx, org, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListMembersResponse(rsp)
+}
+
+// RemoveMemberWithResponse Take a member out of the organization, with their permissions on its repositories and the tokens they issued for it.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /organizations/{org}/members/{username} (the `RemoveMember` operationId).
+func (c *ClientWithResponses) RemoveMemberWithResponse(ctx context.Context, org OrganizationSlug, username Username, reqEditors ...RequestEditorFn) (*RemoveMemberResponse, error) {
+	rsp, err := c.RemoveMember(ctx, org, username, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRemoveMemberResponse(rsp)
+}
+
+// SetMemberWithBodyWithResponse Make a user a member of the organization, or change their role.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /organizations/{org}/members/{username} (the `SetMember` operationId).
+func (c *ClientWithResponses) SetMemberWithBodyWithResponse(ctx context.Context, org OrganizationSlug, username Username, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetMemberResponse, error) {
+	rsp, err := c.SetMemberWithBody(ctx, org, username, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetMemberResponse(rsp)
+}
+
+// SetMemberWithResponse Make a user a member of the organization, or change their role.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /organizations/{org}/members/{username} (the `SetMember` operationId).
+func (c *ClientWithResponses) SetMemberWithResponse(ctx context.Context, org OrganizationSlug, username Username, body SetMemberJSONRequestBody, reqEditors ...RequestEditorFn) (*SetMemberResponse, error) {
+	rsp, err := c.SetMember(ctx, org, username, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetMemberResponse(rsp)
+}
+
+// ListRepositoriesWithResponse List the repositories of an organization.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /organizations/{org}/repositories (the `ListRepositories` operationId).
+func (c *ClientWithResponses) ListRepositoriesWithResponse(ctx context.Context, org OrganizationSlug, reqEditors ...RequestEditorFn) (*ListRepositoriesResponse, error) {
+	rsp, err := c.ListRepositories(ctx, org, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
 	return ParseListRepositoriesResponse(rsp)
 }
 
-// CreateRepositoryWithBodyWithResponse Create a repository.
+// CreateRepositoryWithBodyWithResponse Create a repository in an organization.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
-// Corresponds with POST /repositories (the `CreateRepository` operationId).
-func (c *ClientWithResponses) CreateRepositoryWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateRepositoryResponse, error) {
-	rsp, err := c.CreateRepositoryWithBody(ctx, contentType, body, reqEditors...)
+// Corresponds with POST /organizations/{org}/repositories (the `CreateRepository` operationId).
+func (c *ClientWithResponses) CreateRepositoryWithBodyWithResponse(ctx context.Context, org OrganizationSlug, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateRepositoryResponse, error) {
+	rsp, err := c.CreateRepositoryWithBody(ctx, org, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
 	return ParseCreateRepositoryResponse(rsp)
 }
 
-// CreateRepositoryWithResponse Create a repository.
+// CreateRepositoryWithResponse Create a repository in an organization.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Corresponds with POST /repositories (the `CreateRepository` operationId).
-func (c *ClientWithResponses) CreateRepositoryWithResponse(ctx context.Context, body CreateRepositoryJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateRepositoryResponse, error) {
-	rsp, err := c.CreateRepository(ctx, body, reqEditors...)
+// Corresponds with POST /organizations/{org}/repositories (the `CreateRepository` operationId).
+func (c *ClientWithResponses) CreateRepositoryWithResponse(ctx context.Context, org OrganizationSlug, body CreateRepositoryJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateRepositoryResponse, error) {
+	rsp, err := c.CreateRepository(ctx, org, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -5036,9 +6798,9 @@ func (c *ClientWithResponses) CreateRepositoryWithResponse(ctx context.Context, 
 //
 // Returns a wrapper object for the known response body format(s).
 //
-// Corresponds with DELETE /repositories/{name} (the `DeleteRepository` operationId).
-func (c *ClientWithResponses) DeleteRepositoryWithResponse(ctx context.Context, name RepositoryName, reqEditors ...RequestEditorFn) (*DeleteRepositoryResponse, error) {
-	rsp, err := c.DeleteRepository(ctx, name, reqEditors...)
+// Corresponds with DELETE /organizations/{org}/repositories/{name} (the `DeleteRepository` operationId).
+func (c *ClientWithResponses) DeleteRepositoryWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, reqEditors ...RequestEditorFn) (*DeleteRepositoryResponse, error) {
+	rsp, err := c.DeleteRepository(ctx, org, name, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -5049,9 +6811,9 @@ func (c *ClientWithResponses) DeleteRepositoryWithResponse(ctx context.Context, 
 //
 // Returns a wrapper object for the known response body format(s).
 //
-// Corresponds with GET /repositories/{name} (the `GetRepository` operationId).
-func (c *ClientWithResponses) GetRepositoryWithResponse(ctx context.Context, name RepositoryName, reqEditors ...RequestEditorFn) (*GetRepositoryResponse, error) {
-	rsp, err := c.GetRepository(ctx, name, reqEditors...)
+// Corresponds with GET /organizations/{org}/repositories/{name} (the `GetRepository` operationId).
+func (c *ClientWithResponses) GetRepositoryWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, reqEditors ...RequestEditorFn) (*GetRepositoryResponse, error) {
+	rsp, err := c.GetRepository(ctx, org, name, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -5064,9 +6826,9 @@ func (c *ClientWithResponses) GetRepositoryWithResponse(ctx context.Context, nam
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
-// Corresponds with PUT /repositories/{name} (the `UpdateRepository` operationId).
-func (c *ClientWithResponses) UpdateRepositoryWithBodyWithResponse(ctx context.Context, name RepositoryName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateRepositoryResponse, error) {
-	rsp, err := c.UpdateRepositoryWithBody(ctx, name, contentType, body, reqEditors...)
+// Corresponds with PUT /organizations/{org}/repositories/{name} (the `UpdateRepository` operationId).
+func (c *ClientWithResponses) UpdateRepositoryWithBodyWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateRepositoryResponse, error) {
+	rsp, err := c.UpdateRepositoryWithBody(ctx, org, name, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -5079,9 +6841,9 @@ func (c *ClientWithResponses) UpdateRepositoryWithBodyWithResponse(ctx context.C
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Corresponds with PUT /repositories/{name} (the `UpdateRepository` operationId).
-func (c *ClientWithResponses) UpdateRepositoryWithResponse(ctx context.Context, name RepositoryName, body UpdateRepositoryJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateRepositoryResponse, error) {
-	rsp, err := c.UpdateRepository(ctx, name, body, reqEditors...)
+// Corresponds with PUT /organizations/{org}/repositories/{name} (the `UpdateRepository` operationId).
+func (c *ClientWithResponses) UpdateRepositoryWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, body UpdateRepositoryJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateRepositoryResponse, error) {
+	rsp, err := c.UpdateRepository(ctx, org, name, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -5090,11 +6852,13 @@ func (c *ClientWithResponses) UpdateRepositoryWithResponse(ctx context.Context, 
 
 // SetGroupMembersWithBodyWithResponse Replace the members of a group, in the order they are tried.
 //
+// The members are repositories of the group's organization.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
-// Corresponds with PUT /repositories/{name}/members (the `SetGroupMembers` operationId).
-func (c *ClientWithResponses) SetGroupMembersWithBodyWithResponse(ctx context.Context, name RepositoryName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetGroupMembersResponse, error) {
-	rsp, err := c.SetGroupMembersWithBody(ctx, name, contentType, body, reqEditors...)
+// Corresponds with PUT /organizations/{org}/repositories/{name}/members (the `SetGroupMembers` operationId).
+func (c *ClientWithResponses) SetGroupMembersWithBodyWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetGroupMembersResponse, error) {
+	rsp, err := c.SetGroupMembersWithBody(ctx, org, name, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -5103,11 +6867,13 @@ func (c *ClientWithResponses) SetGroupMembersWithBodyWithResponse(ctx context.Co
 
 // SetGroupMembersWithResponse Replace the members of a group, in the order they are tried.
 //
+// The members are repositories of the group's organization.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Corresponds with PUT /repositories/{name}/members (the `SetGroupMembers` operationId).
-func (c *ClientWithResponses) SetGroupMembersWithResponse(ctx context.Context, name RepositoryName, body SetGroupMembersJSONRequestBody, reqEditors ...RequestEditorFn) (*SetGroupMembersResponse, error) {
-	rsp, err := c.SetGroupMembers(ctx, name, body, reqEditors...)
+// Corresponds with PUT /organizations/{org}/repositories/{name}/members (the `SetGroupMembers` operationId).
+func (c *ClientWithResponses) SetGroupMembersWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, body SetGroupMembersJSONRequestBody, reqEditors ...RequestEditorFn) (*SetGroupMembersResponse, error) {
+	rsp, err := c.SetGroupMembers(ctx, org, name, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -5118,61 +6884,61 @@ func (c *ClientWithResponses) SetGroupMembersWithResponse(ctx context.Context, n
 //
 // Returns a wrapper object for the known response body format(s).
 //
-// Corresponds with GET /repositories/{name}/permissions (the `ListPermissions` operationId).
-func (c *ClientWithResponses) ListPermissionsWithResponse(ctx context.Context, name RepositoryName, reqEditors ...RequestEditorFn) (*ListPermissionsResponse, error) {
-	rsp, err := c.ListPermissions(ctx, name, reqEditors...)
+// Corresponds with GET /organizations/{org}/repositories/{name}/permissions (the `ListPermissions` operationId).
+func (c *ClientWithResponses) ListPermissionsWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, reqEditors ...RequestEditorFn) (*ListPermissionsResponse, error) {
+	rsp, err := c.ListPermissions(ctx, org, name, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
 	return ParseListPermissionsResponse(rsp)
 }
 
-// RevokePermissionWithResponse Take a user's permission on a repository away.
+// RevokePermissionWithResponse Take a member's permission on a repository away.
 //
 // Returns a wrapper object for the known response body format(s).
 //
-// Corresponds with DELETE /repositories/{name}/permissions/{username} (the `RevokePermission` operationId).
-func (c *ClientWithResponses) RevokePermissionWithResponse(ctx context.Context, name RepositoryName, username Username, reqEditors ...RequestEditorFn) (*RevokePermissionResponse, error) {
-	rsp, err := c.RevokePermission(ctx, name, username, reqEditors...)
+// Corresponds with DELETE /organizations/{org}/repositories/{name}/permissions/{username} (the `RevokePermission` operationId).
+func (c *ClientWithResponses) RevokePermissionWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, username Username, reqEditors ...RequestEditorFn) (*RevokePermissionResponse, error) {
+	rsp, err := c.RevokePermission(ctx, org, name, username, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
 	return ParseRevokePermissionResponse(rsp)
 }
 
-// GetPermissionWithResponse Read the permission of a user on a repository.
+// GetPermissionWithResponse Read the permission of a member on a repository.
 //
 // Returns a wrapper object for the known response body format(s).
 //
-// Corresponds with GET /repositories/{name}/permissions/{username} (the `GetPermission` operationId).
-func (c *ClientWithResponses) GetPermissionWithResponse(ctx context.Context, name RepositoryName, username Username, reqEditors ...RequestEditorFn) (*GetPermissionResponse, error) {
-	rsp, err := c.GetPermission(ctx, name, username, reqEditors...)
+// Corresponds with GET /organizations/{org}/repositories/{name}/permissions/{username} (the `GetPermission` operationId).
+func (c *ClientWithResponses) GetPermissionWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, username Username, reqEditors ...RequestEditorFn) (*GetPermissionResponse, error) {
+	rsp, err := c.GetPermission(ctx, org, name, username, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
 	return ParseGetPermissionResponse(rsp)
 }
 
-// GrantPermissionWithBodyWithResponse Give a user a permission on a repository, replacing the one they had.
+// GrantPermissionWithBodyWithResponse Give a member of the organization a permission on a repository, replacing the one they had.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
-// Corresponds with PUT /repositories/{name}/permissions/{username} (the `GrantPermission` operationId).
-func (c *ClientWithResponses) GrantPermissionWithBodyWithResponse(ctx context.Context, name RepositoryName, username Username, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GrantPermissionResponse, error) {
-	rsp, err := c.GrantPermissionWithBody(ctx, name, username, contentType, body, reqEditors...)
+// Corresponds with PUT /organizations/{org}/repositories/{name}/permissions/{username} (the `GrantPermission` operationId).
+func (c *ClientWithResponses) GrantPermissionWithBodyWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, username Username, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GrantPermissionResponse, error) {
+	rsp, err := c.GrantPermissionWithBody(ctx, org, name, username, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
 	return ParseGrantPermissionResponse(rsp)
 }
 
-// GrantPermissionWithResponse Give a user a permission on a repository, replacing the one they had.
+// GrantPermissionWithResponse Give a member of the organization a permission on a repository, replacing the one they had.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Corresponds with PUT /repositories/{name}/permissions/{username} (the `GrantPermission` operationId).
-func (c *ClientWithResponses) GrantPermissionWithResponse(ctx context.Context, name RepositoryName, username Username, body GrantPermissionJSONRequestBody, reqEditors ...RequestEditorFn) (*GrantPermissionResponse, error) {
-	rsp, err := c.GrantPermission(ctx, name, username, body, reqEditors...)
+// Corresponds with PUT /organizations/{org}/repositories/{name}/permissions/{username} (the `GrantPermission` operationId).
+func (c *ClientWithResponses) GrantPermissionWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, username Username, body GrantPermissionJSONRequestBody, reqEditors ...RequestEditorFn) (*GrantPermissionResponse, error) {
+	rsp, err := c.GrantPermission(ctx, org, name, username, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -5614,6 +7380,132 @@ func ParseUpdateBlobStoreResponse(rsp *http.Response) (*UpdateBlobStoreResponse,
 	return response, nil
 }
 
+// ParseRevokeBlobStoreResponse parses an HTTP response from a RevokeBlobStoreWithResponse call
+func ParseRevokeBlobStoreResponse(rsp *http.Response) (*RevokeBlobStoreResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RevokeBlobStoreResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Invalid
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers RevokeBlobStoreResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseGrantBlobStoreResponse parses an HTTP response from a GrantBlobStoreWithResponse call
+func ParseGrantBlobStoreResponse(rsp *http.Response) (*GrantBlobStoreResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GrantBlobStoreResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Invalid
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers GrantBlobStoreResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
 // ParseListTokensResponse parses an HTTP response from a ListTokensWithResponse call
 func ParseListTokensResponse(rsp *http.Response) (*ListTokensResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -5836,6 +7728,495 @@ func ParseGetOpenAPIResponse(rsp *http.Response) (*GetOpenAPIResponse, error) {
 	return response, nil
 }
 
+// ParseListOrganizationsResponse parses an HTTP response from a ListOrganizationsWithResponse call
+func ParseListOrganizationsResponse(rsp *http.Response) (*ListOrganizationsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListOrganizationsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []Organization
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListOrganizationsResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseCreateOrganizationResponse parses an HTTP response from a CreateOrganizationWithResponse call
+func ParseCreateOrganizationResponse(rsp *http.Response) (*CreateOrganizationResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateOrganizationResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Organization
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Invalid
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest TooLarge
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON413 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers CreateOrganizationResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseDeleteOrganizationResponse parses an HTTP response from a DeleteOrganizationWithResponse call
+func ParseDeleteOrganizationResponse(rsp *http.Response) (*DeleteOrganizationResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteOrganizationResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Invalid
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON409 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers DeleteOrganizationResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseGetOrganizationResponse parses an HTTP response from a GetOrganizationWithResponse call
+func ParseGetOrganizationResponse(rsp *http.Response) (*GetOrganizationResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetOrganizationResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Organization
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Invalid
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers GetOrganizationResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseListUsableBlobStoresResponse parses an HTTP response from a ListUsableBlobStoresWithResponse call
+func ParseListUsableBlobStoresResponse(rsp *http.Response) (*ListUsableBlobStoresResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListUsableBlobStoresResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []Name
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Invalid
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListUsableBlobStoresResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseListMembersResponse parses an HTTP response from a ListMembersWithResponse call
+func ParseListMembersResponse(rsp *http.Response) (*ListMembersResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListMembersResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []Member
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Invalid
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListMembersResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseRemoveMemberResponse parses an HTTP response from a RemoveMemberWithResponse call
+func ParseRemoveMemberResponse(rsp *http.Response) (*RemoveMemberResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RemoveMemberResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Invalid
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers RemoveMemberResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseSetMemberResponse parses an HTTP response from a SetMemberWithResponse call
+func ParseSetMemberResponse(rsp *http.Response) (*SetMemberResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetMemberResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Invalid
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest TooLarge
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON413 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers SetMemberResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
 // ParseListRepositoriesResponse parses an HTTP response from a ListRepositoriesWithResponse call
 func ParseListRepositoriesResponse(rsp *http.Response) (*ListRepositoriesResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -5864,12 +8245,12 @@ func ParseListRepositoriesResponse(rsp *http.Response) (*ListRepositoriesRespons
 		}
 		response.ApplicationproblemJSON401 = &dest
 
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
-		var dest Forbidden
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
-		response.ApplicationproblemJSON403 = &dest
+		response.ApplicationproblemJSON404 = &dest
 
 	}
 
@@ -5924,12 +8305,12 @@ func ParseCreateRepositoryResponse(rsp *http.Response) (*CreateRepositoryRespons
 		}
 		response.ApplicationproblemJSON401 = &dest
 
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
-		var dest Forbidden
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
-		response.ApplicationproblemJSON403 = &dest
+		response.ApplicationproblemJSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
 		var dest Conflict

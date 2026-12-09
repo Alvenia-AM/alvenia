@@ -37,12 +37,25 @@ type BlobStore struct {
 	Config json.RawMessage
 }
 
-// Repository is a hosted, proxy or group repository of one format.
+// Organization isolates repositories and their members from those of other organizations; organizations form a tree.
+type Organization struct {
+	ID int64
+	// Slug names the organization in the repository addresses, unique on the instance.
+	Slug string
+	Name string
+	// ParentID is zero for a root organization.
+	ParentID int64
+}
+
+// Repository is a hosted, proxy or group repository of one format, in one organization.
 type Repository struct {
-	ID     int64
-	Name   string
-	Format string
-	Type   RepositoryType
+	ID             int64
+	OrganizationID int64
+	// Organization is the slug of the organization, read with the repository, never written.
+	Organization string
+	Name         string
+	Format       string
+	Type         RepositoryType
 	// BlobStoreID is zero for a group.
 	BlobStoreID int64
 	// RemoteURL is set for a proxy only.

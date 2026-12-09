@@ -17,7 +17,7 @@ import (
 )
 
 func TestABlobStoreIsCreatedOnlyWithAValidNameAndConfiguration(t *testing.T) {
-	a := newAdmin(t)
+	a, _ := newAdmin(t)
 	ctx := context.Background()
 	dir := t.TempDir()
 	if _, err := a.CreateBlobStore(ctx, meta.BlobStore{Name: "disk", Type: "file", Config: []byte(`{"path": "` + dir + `/blobs"}`)}); err != nil {
@@ -39,7 +39,7 @@ func TestABlobStoreIsCreatedOnlyWithAValidNameAndConfiguration(t *testing.T) {
 }
 
 func TestAFileBlobStoreStaysInTheBlobRoot(t *testing.T) {
-	a := newAdmin(t)
+	a, _ := newAdmin(t)
 	ctx := context.Background()
 	root := filepath.Clean(os.TempDir())
 	dir := t.TempDir()
@@ -98,7 +98,7 @@ func TestAFileBlobStoreStaysInTheBlobRoot(t *testing.T) {
 }
 
 func TestAnS3BlobStoreChangesItsSettingsButNotWhereItsDataLives(t *testing.T) {
-	a := newAdmin(t)
+	a, _ := newAdmin(t)
 	ctx := context.Background()
 	if _, err := a.CreateBlobStore(ctx, meta.BlobStore{Name: "s3", Type: "s3", Config: []byte(`{"endpoint": "s3.example.org", "bucket": "b", "prefix": "p/", "region": "us", "access_key": "id", "secret_key": "OLD"}`)}); err != nil {
 		t.Fatal(err)
@@ -140,34 +140,34 @@ func TestAnS3BlobStoreChangesItsSettingsButNotWhereItsDataLives(t *testing.T) {
 }
 
 func TestABlobStoreIsDeletedOnlyOnceNothingDependsOnItAndARepositoryLeavesItsGroups(t *testing.T) {
-	a := newAdmin(t)
+	a, org := newAdmin(t)
 	ctx := context.Background()
-	if _, err := a.CreateRepository(ctx, RepositorySpec{Name: "all", Format: "raw", Type: "group", Members: []string{"files"}}); err != nil {
+	if _, err := a.CreateRepository(ctx, RepositorySpec{OrganizationID: org, Name: "all", Format: "raw", Type: "group", Members: []string{"files"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.DeleteBlobStore(ctx, "default"); !errors.Is(err, meta.ErrConflict) || !strings.Contains(err.Error(), "used by files") {
-		t.Errorf("a blob store a repository uses = %v, want ErrConflict naming files", err)
+	if err := a.DeleteBlobStore(ctx, "default"); !errors.Is(err, meta.ErrConflict) || !strings.Contains(err.Error(), "used by default/files") {
+		t.Errorf("a blob store a repository uses = %v, want ErrConflict naming default/files", err)
 	}
-	if err := a.DeleteRepository(ctx, "files"); err != nil {
+	if err := a.DeleteRepository(ctx, org, "files"); err != nil {
 		t.Fatalf("delete a group member = %v", err)
 	}
-	group, _ := a.db.RepositoryByName(ctx, "all")
+	group, _ := a.db.RepositoryByName(ctx, org, "all")
 	if members, _ := a.db.GroupMembers(ctx, group.ID); len(members) != 0 {
 		t.Errorf("the group still holds %+v", members)
 	}
-	if err := a.DeleteRepository(ctx, "all"); err != nil {
+	if err := a.DeleteRepository(ctx, org, "all"); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.DeleteRepository(ctx, "files"); !errors.Is(err, meta.ErrNotFound) {
+	if err := a.DeleteRepository(ctx, org, "files"); !errors.Is(err, meta.ErrNotFound) {
 		t.Errorf("delete again = %v, want ErrNotFound", err)
 	}
 	// No repository left, but a blob recorded: still refused, for its blobs.
 	s, _ := a.db.BlobStoreByName(ctx, "default")
-	held, _ := a.db.CreateRepository(ctx, meta.Repository{Name: "held", Format: "raw", Type: meta.Hosted, BlobStoreID: s.ID})
+	held, _ := a.db.CreateRepository(ctx, meta.Repository{OrganizationID: org, Name: "held", Format: "raw", Type: meta.Hosted, BlobStoreID: s.ID})
 	if _, err := a.db.SaveAsset(ctx, meta.AssetInput{Repository: held, Path: "f", Blob: blob.Info{Digest: blob.Digest(strings.Repeat("a", 64)), Size: 1}, ContentType: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.DeleteRepository(ctx, "held"); err != nil {
+	if err := a.DeleteRepository(ctx, org, "held"); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.DeleteBlobStore(ctx, "default"); !errors.Is(err, meta.ErrConflict) || !strings.Contains(err.Error(), "still holds blobs") {

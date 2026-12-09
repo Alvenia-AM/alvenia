@@ -3,6 +3,7 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -12,27 +13,38 @@ import (
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
 
-// RoutePrefix is where repositories are served: /repository/<name>/<path>.
+// RoutePrefix is where repositories are served: /repository/<organization>/<name>/<path>.
 const RoutePrefix = "/repository/"
 
-// Router dispatches /repository/<name>/... to the format of the named repository.
+// Address is the path of a repository, relative to the server, its clients use.
+func Address(
+	org string,
+	repo string,
+) string {
+	return RoutePrefix + org + "/" + repo + "/"
+}
+
+// Router dispatches /repository/<organization>/<name>/... to the format of the named repository.
 func (s *Service) Router() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		name, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, RoutePrefix), "/")
-		s.Dispatch(w, r, name, rest, "")
+		org, after, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, RoutePrefix), "/")
+		name, rest, _ := strings.Cut(after, "/")
+		s.Dispatch(w, r, org, name, rest, "")
 	})
 }
 
-// Dispatch authorizes r on the named repository and hands it to the repository's format, with the
-// request path made relative to the repository. A non-empty format restricts the repositories reachable.
+// Dispatch authorizes r on the repository name of the organization org and hands it to the repository's
+// format, with the request path made relative to the repository. A non-empty format restricts the
+// repositories reachable.
 func (s *Service) Dispatch(
 	w http.ResponseWriter,
 	r *http.Request,
+	org string,
 	name string,
 	rest string,
 	format string,
 ) {
-	repo, err := s.db.RepositoryByName(r.Context(), name)
+	repo, err := s.repository(r.Context(), org, name)
 	if errors.Is(err, meta.ErrNotFound) || (err == nil && format != "" && repo.Format != format) {
 		http.Error(w, "repository not found", http.StatusNotFound)
 		return
@@ -55,6 +67,19 @@ func (s *Service) Dispatch(
 	r2.URL.Path = "/" + rest
 	r2.URL.RawPath = ""
 	f.Handler(repo, s).ServeHTTP(w, r2)
+}
+
+// repository finds the repository name of the organization slug org.
+func (s *Service) repository(
+	ctx context.Context,
+	org string,
+	name string,
+) (meta.Repository, error) {
+	o, err := s.db.OrganizationBySlug(ctx, org)
+	if err != nil {
+		return meta.Repository{}, err
+	}
+	return s.db.RepositoryByName(ctx, o.ID, name)
 }
 
 // FileHandler serves a format that addresses assets by path: GET and HEAD read the asset at the

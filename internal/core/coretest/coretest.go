@@ -23,13 +23,16 @@ import (
 // AdminPassword is the password of the "admin" user every Env starts with.
 const AdminPassword = "admin-password"
 
-// Env is a running server with an empty, migrated database and one administrator.
+// Env is a running server with an empty, migrated database and one platform administrator, who also administers
+// the default organization as create-admin makes them.
 type Env struct {
 	DB   *meta.DB
 	Auth *auth.Service
 	// URL is the base of the server, without trailing slash.
 	URL         string
 	BlobStoreID int64
+	// Org is the default organization, where Repository creates what names none.
+	Org meta.Organization
 	// User and Password authenticate Do; an empty User sends anonymous requests.
 	User     string
 	Password string
@@ -51,8 +54,19 @@ func New(
 	if err != nil {
 		t.Fatal(err)
 	}
+	org, err := db.OrganizationBySlug(ctx, meta.DefaultOrganization)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.GrantBlobStore(ctx, bs.ID, org.ID); err != nil {
+		t.Fatal(err)
+	}
 	authn := auth.New(pool)
-	if _, err := authn.CreateUser(ctx, "admin", AdminPassword, true); err != nil {
+	adminID, err := authn.CreateUser(ctx, "admin", AdminPassword, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetMembership(ctx, adminID, org.ID, meta.OrgAdmin); err != nil {
 		t.Fatal(err)
 	}
 	// The blob root holds every t.TempDir, where the tests create their file blob stores.
@@ -64,15 +78,19 @@ func New(
 	t.Cleanup(handler.Wait)
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	return &Env{DB: db, Auth: authn, URL: srv.URL, BlobStoreID: bs.ID, User: "admin", Password: AdminPassword}
+	return &Env{DB: db, Auth: authn, URL: srv.URL, BlobStoreID: bs.ID, Org: org, User: "admin", Password: AdminPassword}
 }
 
-// Repository creates a repository; a hosted or proxy one gets the default blob store.
+// Repository creates a repository, in the default organization unless r names one; a hosted or proxy one gets
+// the default blob store.
 func (e *Env) Repository(
 	t *testing.T,
 	r meta.Repository,
 ) meta.Repository {
 	t.Helper()
+	if r.OrganizationID == 0 {
+		r.OrganizationID = e.Org.ID
+	}
 	if r.Type != meta.Group {
 		r.BlobStoreID = e.BlobStoreID
 	}

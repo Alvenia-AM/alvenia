@@ -38,7 +38,7 @@ func serveProject(
 	project string,
 ) {
 	if !strings.HasSuffix(r.URL.Path, "/") {
-		http.Redirect(w, r, core.RoutePrefix+repo.Name+"/simple/"+project+"/", http.StatusMovedPermanently)
+		http.Redirect(w, r, core.Address(repo.Organization, repo.Name)+"simple/"+project+"/", http.StatusMovedPermanently)
 		return
 	}
 	c, err := svc.Get(r.Context(), repo, pagePath(project))

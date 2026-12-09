@@ -62,6 +62,8 @@ func (a *Account) signedIn(
 
 type tokensData struct {
 	Tokens []auth.Token
+	// Organizations are those a new token may reach, the caller's.
+	Organizations []auth.OrganizationRole
 	// Issued is the value of the token just created, shown this once.
 	Issued     string
 	IssuedName string
@@ -97,7 +99,7 @@ func (a *Account) issue(
 		t := time.Now().AddDate(0, 0, n)
 		expiresAt = &t
 	}
-	token, err := a.rules.IssueToken(r.Context(), p, name, expiresAt)
+	token, err := a.rules.IssueToken(r.Context(), p, r.PostFormValue("organization"), name, expiresAt)
 	switch {
 	case err == nil:
 		a.render(w, r, p, http.StatusCreated, tokensData{Issued: token, IssuedName: name, Done: "Token created."}, nil)
@@ -141,7 +143,12 @@ func (a *Account) render(
 		}
 		a.ui.logger.Error("list tokens after issuing one", "error", listErr)
 	}
-	pg := page{User: p, Page: "tokens", Data: data}
+	if orgs, err := a.ui.auth.Organizations(r.Context(), p); err == nil {
+		data.Organizations = orgs
+	} else {
+		a.ui.logger.Error("list the organizations of the caller", "error", err)
+	}
+	pg := a.ui.newPage(r, "tokens", data)
 	if refused != nil {
 		pg.Error = strings.TrimPrefix(refused.Error(), admin.ErrInvalid.Error()+": ")
 	}

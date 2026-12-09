@@ -15,7 +15,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
 
-// readableRepositories lists, by name, the repositories the caller may read.
+// readableRepositories lists, by organization then name, the repositories the caller may read.
 func (u *UI) readableRepositories(
 	r *http.Request,
 ) ([]meta.Repository, []int64, error) {
@@ -23,17 +23,22 @@ func (u *UI) readableRepositories(
 	if err != nil {
 		return nil, nil, err
 	}
-	all, err := u.db.Repositories(r.Context())
+	readable, err := u.db.RepositoriesByID(r.Context(), ids)
 	if err != nil {
 		return nil, nil, err
 	}
-	readable := make([]meta.Repository, 0, len(ids))
-	for _, repo := range all {
-		if slices.Contains(ids, repo.ID) {
-			readable = append(readable, repo)
-		}
-	}
 	return readable, ids, nil
+}
+
+// repository finds the repository the path names by its organization and name.
+func (u *UI) repository(
+	r *http.Request,
+) (meta.Repository, error) {
+	o, err := u.db.OrganizationBySlug(r.Context(), r.PathValue("org"))
+	if err != nil {
+		return meta.Repository{}, err
+	}
+	return u.db.RepositoryByName(r.Context(), o.ID, r.PathValue("name"))
 }
 
 type homeData struct {
@@ -95,7 +100,7 @@ func (u *UI) browse(
 	r *http.Request,
 ) {
 	ctx := r.Context()
-	repo, err := u.db.RepositoryByName(ctx, r.PathValue("name"))
+	repo, err := u.repository(r)
 	if err != nil {
 		u.fail(w, r, err)
 		return
@@ -112,7 +117,7 @@ func (u *UI) browse(
 	data := browseData{
 		Repository: repo,
 		Prefix:     prefix,
-		Crumbs:     crumbs(repo.Name, prefix),
+		Crumbs:     crumbs(repo, prefix),
 		Setup:      clientSetup(baseURL(r), repo),
 	}
 	if repo.Type == meta.Group {
@@ -148,7 +153,7 @@ func (u *UI) asset(
 	a, err := u.db.Asset(ctx, repo.ID, path)
 	if errors.Is(err, meta.ErrNotFound) {
 		// Not permanent: a file may be published at this path later.
-		http.Redirect(w, r, "/browse/"+repo.Name+"/"+escapePath(path)+"/", http.StatusFound)
+		http.Redirect(w, r, browseRoot(repo)+escapePath(path)+"/", http.StatusFound)
 		return
 	}
 	if err != nil {
@@ -164,8 +169,8 @@ func (u *UI) asset(
 		Repository: repo,
 		Asset:      a,
 		Name:       name,
-		Crumbs:     crumbs(repo.Name, dir),
-		Download:   base + core.RoutePrefix + repo.Name + "/" + escapePath(path),
+		Crumbs:     crumbs(repo, dir),
+		Download:   base + core.Address(repo.Organization, repo.Name) + escapePath(path),
 	}
 	if a.ComponentID != 0 {
 		var c meta.ComponentKey
@@ -181,10 +186,10 @@ func (u *UI) asset(
 
 // crumbs links every folder of prefix, the repository root first.
 func crumbs(
-	repo string,
+	repo meta.Repository,
 	prefix string,
 ) []crumb {
-	out := []crumb{{Name: repo, Href: "/browse/" + repo + "/"}}
+	out := []crumb{{Name: repo.Name, Href: browseRoot(repo)}}
 	href := out[0].Href
 	for seg := range strings.SplitSeq(strings.TrimSuffix(prefix, "/"), "/") {
 		if seg == "" {
@@ -194,6 +199,13 @@ func crumbs(
 		out = append(out, crumb{Name: seg, Href: href})
 	}
 	return out
+}
+
+// browseRoot is the page of the root folder of repo.
+func browseRoot(
+	repo meta.Repository,
+) string {
+	return "/browse/" + repo.Organization + "/" + repo.Name + "/"
 }
 
 type searchData struct {

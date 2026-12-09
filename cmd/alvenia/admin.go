@@ -15,9 +15,11 @@ import (
 
 	"github.com/alvenia-am/alvenia/internal/auth"
 	"github.com/alvenia-am/alvenia/internal/config"
+	"github.com/alvenia-am/alvenia/internal/meta"
 )
 
-// createAdmin bootstraps the first administrator; the password comes from stdin so it stays out of the process list.
+// createAdmin bootstraps a platform administrator, who also administers the default organization so the first
+// repositories can be made; the password comes from stdin so it stays out of the process list.
 func createAdmin(
 	ctx context.Context,
 	cfg config.Config,
@@ -38,8 +40,16 @@ func createAdmin(
 		return fmt.Errorf("connect to the database: %w", err)
 	}
 	defer pool.Close()
+	db := meta.New(pool)
+	org, err := db.OrganizationBySlug(ctx, meta.DefaultOrganization)
+	if err != nil {
+		return err
+	}
 	id, err := auth.New(pool).CreateUser(ctx, username, password, true)
 	if err != nil {
+		return err
+	}
+	if err := db.SetMembership(ctx, id, org.ID, meta.OrgAdmin); err != nil {
 		return err
 	}
 	logger.Info("administrator created", "user_id", id, "username", username)

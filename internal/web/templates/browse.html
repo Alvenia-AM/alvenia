@@ -26,7 +26,7 @@ SPDX-License-Identifier: EUPL-1.2
 					</div>
 					<div class="list-group list-group-flush">
 						{{range $i, $m := .Members}}
-						<a class="list-group-item list-group-item-action d-flex align-items-center" href="/browse/{{$m.Name}}/">
+						<a class="list-group-item list-group-item-action d-flex align-items-center" href="/browse/{{$m.Organization}}/{{$m.Name}}/">
 							<span class="badge bg-secondary-lt me-3">{{inc $i}}</span>
 							<span class="fw-bold">{{$m.Name}}</span>
 							<span class="ms-auto">{{template "type-badge" $m.Type}}</span>
@@ -40,7 +40,7 @@ SPDX-License-Identifier: EUPL-1.2
 							{{range .Crumbs}}<li class="breadcrumb-item"><a href="{{.Href}}">{{.Name}}</a></li>{{end}}
 						</ol>
 					</div>
-					{{template "live" (print "/ws?repository=" (urlquery .Repository.Name) "&prefix=" (urlquery .Prefix))}}
+					{{template "live" (print "/ws?repository=" (urlquery (print .Repository.Organization "/" .Repository.Name)) "&prefix=" (urlquery .Prefix))}}
 					<div id="browse-entries">
 					{{if .Entries}}
 					<div class="table-responsive">
@@ -49,7 +49,7 @@ SPDX-License-Identifier: EUPL-1.2
 								<tr><th>Name</th><th class="text-end">Size</th><th class="w-1"><span class="visually-hidden">Download</span></th></tr>
 							</thead>
 							<tbody>
-								{{$repo := .Repository.Name}}{{$prefix := .Prefix}}
+								{{$repo := print .Repository.Organization "/" .Repository.Name}}{{$prefix := .Prefix}}
 								{{range .Entries}}
 								<tr>
 									{{if .Dir}}
