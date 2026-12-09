@@ -4,23 +4,26 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/alvenia-am/alvenia/internal/auth"
 	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
 
-// administered returns the organization called slug when the caller administers it; any other, existing or not,
-// is not found, so an organization learns nothing of the others.
-func (a *API) administered(
+// organizationFor returns the organization called slug when check lets the caller in; any other, existing or
+// not, is not found, so an organization learns nothing of the others.
+func (a *API) organizationFor(
 	ctx context.Context,
 	slug string,
+	check func(context.Context, auth.Principal, int64) (bool, error),
 ) (meta.Organization, error) {
 	o, err := a.admin.Organization(ctx, slug)
 	if err != nil {
 		return meta.Organization{}, err
 	}
-	ok, err := a.auth.Administers(ctx, principal(ctx), o.ID)
+	ok, err := check(ctx, principal(ctx), o.ID)
 	if err != nil {
 		return meta.Organization{}, err
 	}
@@ -30,23 +33,20 @@ func (a *API) administered(
 	return o, nil
 }
 
-// membersOf resolves the organization whose members the caller manages; one they may not manage is not found.
+// administered resolves an organization the caller administers.
+func (a *API) administered(
+	ctx context.Context,
+	slug string,
+) (meta.Organization, error) {
+	return a.organizationFor(ctx, slug, a.auth.Administers)
+}
+
+// membersOf resolves an organization whose members the caller manages.
 func (a *API) membersOf(
 	ctx context.Context,
 	slug string,
 ) (meta.Organization, error) {
-	o, err := a.admin.Organization(ctx, slug)
-	if err != nil {
-		return meta.Organization{}, err
-	}
-	ok, err := a.auth.ManagesMembers(ctx, principal(ctx), o.ID)
-	if err != nil {
-		return meta.Organization{}, err
-	}
-	if !ok {
-		return meta.Organization{}, fmt.Errorf("organization %s: %w", slug, meta.ErrNotFound)
-	}
-	return o, nil
+	return a.organizationFor(ctx, slug, a.auth.ManagesMembers)
 }
 
 // mayManage checks that the caller may create or delete an organization under parentID: the platform
@@ -59,7 +59,8 @@ func (a *API) mayManage(
 ) error {
 	p := principal(ctx)
 	if parentID == 0 {
-		if !p.PlatformAdmin {
+		// A token never carries the platform administrator's right.
+		if !p.PlatformAdmin || p.OrganizationID != 0 {
 			return fmt.Errorf("only the platform administrator creates or deletes a root organization: %w", core.ErrForbidden)
 		}
 		return nil
@@ -74,43 +75,24 @@ func (a *API) mayManage(
 	return nil
 }
 
-// newOrganization describes o, its parent named among slugs, by id.
+// newOrganization describes o, with its parent for a sub-organization.
 func newOrganization(
 	o meta.Organization,
-	slugs map[int64]string,
 ) Organization {
 	v := Organization{Slug: o.Slug, Name: o.Name}
-	if parent, ok := slugs[o.ParentID]; ok {
-		v.Parent = &parent
+	if o.Parent != "" {
+		v.Parent = &o.Parent
 	}
 	return v
-}
-
-// slugs reads the slug of every organization, by id.
-func (a *API) slugs(
-	ctx context.Context,
-) (map[int64]string, error) {
-	orgs, err := a.db.Organizations(ctx)
-	if err != nil {
-		return nil, err
-	}
-	slugs := make(map[int64]string, len(orgs))
-	for _, o := range orgs {
-		slugs[o.ID] = o.Slug
-	}
-	return slugs, nil
 }
 
 func (a *API) ListOrganizations(
 	ctx context.Context,
 	_ ListOrganizationsRequestObject,
 ) (ListOrganizationsResponseObject, error) {
-	slugs, err := a.slugs(ctx)
-	if err != nil {
-		return nil, err
-	}
 	var orgs []meta.Organization
 	if p := principal(ctx); p.PlatformAdmin && p.OrganizationID == 0 {
+		var err error
 		if orgs, err = a.db.Organizations(ctx); err != nil {
 			return nil, err
 		}
@@ -125,7 +107,7 @@ func (a *API) ListOrganizations(
 	}
 	views := make(ListOrganizations200JSONResponse, 0, len(orgs))
 	for _, o := range orgs {
-		views = append(views, newOrganization(o, slugs))
+		views = append(views, newOrganization(o))
 	}
 	return views, nil
 }
@@ -151,11 +133,7 @@ func (a *API) CreateOrganization(
 	if err != nil {
 		return nil, err
 	}
-	v := Organization{Slug: o.Slug, Name: o.Name}
-	if parent != "" {
-		v.Parent = &parent
-	}
-	return CreateOrganization201JSONResponse(v), nil
+	return CreateOrganization201JSONResponse(newOrganization(o)), nil
 }
 
 func (a *API) GetOrganization(
@@ -166,11 +144,7 @@ func (a *API) GetOrganization(
 	if err != nil {
 		return nil, err
 	}
-	slugs, err := a.slugs(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return GetOrganization200JSONResponse(newOrganization(o, slugs)), nil
+	return GetOrganization200JSONResponse(newOrganization(o)), nil
 }
 
 func (a *API) DeleteOrganization(
@@ -182,8 +156,14 @@ func (a *API) DeleteOrganization(
 		return nil, err
 	}
 	// A root is deleted by the platform administrator, a sub-organization by an administrator above it: an
-	// administrator of the organization alone may not remove it.
+	// administrator of the organization alone is refused, and anyone else told it does not exist.
 	if err := a.mayManage(ctx, o.ParentID, req.Org); err != nil {
+		if !errors.Is(err, core.ErrForbidden) {
+			return nil, err
+		}
+		if _, err := a.administered(ctx, req.Org); err != nil {
+			return nil, err
+		}
 		return nil, err
 	}
 	if err := a.admin.DeleteOrganization(ctx, req.Org); err != nil {

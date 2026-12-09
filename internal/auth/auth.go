@@ -578,7 +578,8 @@ const accessQuery = `WITH RECURSIVE administered AS (
 			WHEN r.within AND p.permission IS NOT NULL THEN p.permission
 			WHEN r.anonymous_read THEN 'read'
 			ELSE '' END AS access
-	FROM (SELECT *, $2 = 0 OR organization_id IN (SELECT id FROM reach) AS within FROM repositories) r
+	FROM (SELECT id, organization_id, anonymous_read, $2::bigint = 0 OR organization_id IN (SELECT id FROM reach) AS within
+		FROM repositories) r
 	LEFT JOIN repository_permissions p ON p.repository_id = r.id AND p.user_id = $1`
 
 // Authorize implements core.Authorizer.

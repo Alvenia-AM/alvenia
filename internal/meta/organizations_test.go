@@ -54,6 +54,23 @@ func TestARepositoryNameIsUniqueInItsOrganizationOnly(t *testing.T) {
 	if names, _ := db.RepositoriesIn(ctx, bs.ID); !slices.Equal(names, []string{"acme/files", "default/files"}) {
 		t.Errorf("repositories in the blob store = %v, want both, named with their organization", names)
 	}
+	byStore, err := db.RepositoriesByStore(ctx, []int64{bs.ID})
+	if err != nil || !slices.Equal(byStore[bs.ID], []string{"acme/files", "default/files"}) {
+		t.Errorf("repositories by blob store = %v, %v", byStore, err)
+	}
+	if none, _ := db.RepositoriesByStore(ctx, []int64{bs.ID + 1}); len(none) != 0 {
+		t.Errorf("repositories of another blob store = %v, want none", none)
+	}
+	// A repository called aaa in default still comes after acme's: the organization sorts first.
+	aaa, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "aaa", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	acmeFiles, _ := db.RepositoryByName(ctx, other.ID, "files")
+	repos, err := db.RepositoriesByID(ctx, []int64{aaa.ID, acmeFiles.ID})
+	if err != nil || len(repos) != 2 || repos[0].QualifiedName() != "acme/files" || repos[1].QualifiedName() != "default/aaa" {
+		t.Errorf("RepositoriesByID = %+v, %v; want acme/files then default/aaa", repos, err)
+	}
 }
 
 func TestABlobStoreServesItsOrganizationAndBelowTheNearestFirst(t *testing.T) {

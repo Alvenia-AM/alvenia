@@ -139,6 +139,67 @@ func TestThePlatformAdministratorSeesNoOrganizationTheyAreNotIn(t *testing.T) {
 	call(t, env, http.MethodGet, "/api/v1beta/organizations/acme/repositories/files", "", http.StatusNotFound)
 }
 
+func TestAnOrganizationIsReadAndItsMembersManagedByItsAdministrator(t *testing.T) {
+	env := newEnv(t)
+	call(t, env, http.MethodPost, "/api/v1beta/organizations", `{"slug": "treasury", "name": "Treasury", "parent": "default"}`, http.StatusCreated)
+	call(t, env, http.MethodPost, "/api/v1beta/users", `{"username": "ann", "password": "ann-password-long"}`, http.StatusCreated)
+	call(t, env, http.MethodPost, "/api/v1beta/users", `{"username": "bob", "password": "bob-password-long"}`, http.StatusCreated)
+	call(t, env, http.MethodPut, "/api/v1beta/organizations/treasury/members/ann", `{"role": "admin"}`, http.StatusNoContent)
+	call(t, env, http.MethodPut, "/api/v1beta/organizations/treasury/members/bob", `{"role": "member"}`, http.StatusNoContent)
+
+	env.User, env.Password = "ann", "ann-password-long"
+	if got := call(t, env, http.MethodGet, "/api/v1beta/organizations/treasury", "", http.StatusOK); got != `{"name":"Treasury","parent":"default","slug":"treasury"}`+"\n" {
+		t.Errorf("treasury = %s", got)
+	}
+	if got := call(t, env, http.MethodGet, "/api/v1beta/organizations", "", http.StatusOK); !strings.Contains(got, `"slug":"treasury"`) {
+		t.Errorf("ann's organizations = %s, without the one she administers", got)
+	}
+	if got := call(t, env, http.MethodGet, "/api/v1beta/organizations/treasury/members", "", http.StatusOK); got != `[{"role":"admin","username":"ann"},{"role":"member","username":"bob"}]`+"\n" {
+		t.Errorf("treasury's members = %s", got)
+	}
+	call(t, env, http.MethodDelete, "/api/v1beta/organizations/treasury/members/bob", "", http.StatusNoContent)
+	if got := call(t, env, http.MethodGet, "/api/v1beta/organizations/treasury/members", "", http.StatusOK); strings.Contains(got, "bob") {
+		t.Errorf("treasury's members after removing bob = %s", got)
+	}
+
+	// A member who administers nothing there is told the organization does not exist.
+	env.User, env.Password = "admin", coretest.AdminPassword
+	call(t, env, http.MethodPut, "/api/v1beta/organizations/treasury/members/bob", `{"role": "member"}`, http.StatusNoContent)
+	env.User, env.Password = "bob", "bob-password-long"
+	call(t, env, http.MethodGet, "/api/v1beta/organizations/treasury", "", http.StatusNotFound)
+	call(t, env, http.MethodGet, "/api/v1beta/organizations/treasury/members", "", http.StatusNotFound)
+	call(t, env, http.MethodDelete, "/api/v1beta/organizations/treasury/members/ann", "", http.StatusNotFound)
+}
+
+func TestDeletingAnOrganizationTellsNothingToWhoCannotSeeIt(t *testing.T) {
+	env := newEnv(t)
+	call(t, env, http.MethodPost, "/api/v1beta/organizations", `{"slug": "acme", "name": "Acme"}`, http.StatusCreated)
+	call(t, env, http.MethodPost, "/api/v1beta/users", `{"username": "ann", "password": "ann-password-long"}`, http.StatusCreated)
+	call(t, env, http.MethodPost, "/api/v1beta/users", `{"username": "bob", "password": "bob-password-long"}`, http.StatusCreated)
+	call(t, env, http.MethodPut, "/api/v1beta/organizations/acme/members/ann", `{"role": "admin"}`, http.StatusNoContent)
+
+	// To a stranger, a root organization that exists and one that does not answer alike.
+	env.User, env.Password = "bob", "bob-password-long"
+	call(t, env, http.MethodDelete, "/api/v1beta/organizations/acme", "", http.StatusNotFound)
+	call(t, env, http.MethodDelete, "/api/v1beta/organizations/nope", "", http.StatusNotFound)
+	// Its own administrator sees it, and may not delete it.
+	env.User, env.Password = "ann", "ann-password-long"
+	call(t, env, http.MethodDelete, "/api/v1beta/organizations/acme", "", http.StatusForbidden)
+}
+
+func TestATokenNeverCarriesThePlatformAdministratorsRight(t *testing.T) {
+	env := newEnv(t)
+	var issued struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal([]byte(call(t, env, http.MethodPost, "/api/v1beta/me/tokens", `{"name": "ci", "organization": "default"}`, http.StatusCreated)), &issued); err != nil {
+		t.Fatal(err)
+	}
+	env.Password = issued.Token
+	call(t, env, http.MethodPost, "/api/v1beta/organizations", `{"slug": "acme", "name": "Acme"}`, http.StatusForbidden)
+	call(t, env, http.MethodGet, "/api/v1beta/users", "", http.StatusForbidden)
+}
+
 func TestASubOrganizationUsesTheBlobStoresAboveWithoutReadingThem(t *testing.T) {
 	env := newEnv(t)
 	call(t, env, http.MethodPost, "/api/v1beta/organizations", `{"slug": "treasury", "name": "Treasury", "parent": "default"}`, http.StatusCreated)

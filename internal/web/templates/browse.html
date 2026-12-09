@@ -40,7 +40,7 @@ SPDX-License-Identifier: EUPL-1.2
 							{{range .Crumbs}}<li class="breadcrumb-item"><a href="{{.Href}}">{{.Name}}</a></li>{{end}}
 						</ol>
 					</div>
-					{{template "live" (print "/ws?repository=" (urlquery (print .Repository.Organization "/" .Repository.Name)) "&prefix=" (urlquery .Prefix))}}
+					{{template "live" (print "/ws?repository=" (urlquery .Repository.QualifiedName) "&prefix=" (urlquery .Prefix))}}
 					<div id="browse-entries">
 					{{if .Entries}}
 					<div class="table-responsive">
@@ -49,7 +49,7 @@ SPDX-License-Identifier: EUPL-1.2
 								<tr><th>Name</th><th class="text-end">Size</th><th class="w-1"><span class="visually-hidden">Download</span></th></tr>
 							</thead>
 							<tbody>
-								{{$repo := print .Repository.Organization "/" .Repository.Name}}{{$prefix := .Prefix}}
+								{{$repo := .Repository.QualifiedName}}{{$prefix := .Prefix}}
 								{{range .Entries}}
 								<tr>
 									{{if .Dir}}

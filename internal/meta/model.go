@@ -49,6 +49,8 @@ type Organization struct {
 	Name string
 	// ParentID is zero for a root organization.
 	ParentID int64
+	// Parent is the slug of the parent, read with the organization and never written; empty for a root.
+	Parent string
 }
 
 // Repository is a hosted, proxy or group repository of one format, in one organization.
@@ -69,6 +71,11 @@ type Repository struct {
 	AnonymousRead bool
 	// CleanupUnusedDays deletes the assets unused for that many days; zero keeps them.
 	CleanupUnusedDays int
+}
+
+// QualifiedName names the repository on the instance, organization/repository, as the queries read it.
+func (r Repository) QualifiedName() string {
+	return r.Organization + "/" + r.Name
 }
 
 // ComponentKey identifies a component (a package version) inside a repository.

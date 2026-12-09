@@ -27,7 +27,7 @@ func (s *Service) Administers(
 			UNION SELECT o.id, o.parent_id FROM organizations o JOIN up ON o.id = up.parent_id
 		)
 		SELECT EXISTS (SELECT 1 FROM memberships m JOIN up ON up.id = m.organization_id WHERE m.user_id = $1 AND m.role = 'admin')
-			AND ($3 = 0 OR EXISTS (SELECT 1 FROM up WHERE id = $3))`, p.UserID, orgID, p.OrganizationID).Scan(&ok)
+			AND ($3::bigint = 0 OR EXISTS (SELECT 1 FROM up WHERE id = $3))`, p.UserID, orgID, p.OrganizationID).Scan(&ok)
 	if err != nil {
 		return false, fmt.Errorf("read whether %s administers organization %d: %w", p.Username, orgID, err)
 	}
@@ -70,17 +70,17 @@ func (s *Service) Organizations(
 			SELECT id FROM organizations WHERE id = $2
 			UNION SELECT o.id FROM organizations o JOIN reach r ON o.parent_id = r.id
 		)
-		SELECT o.id, o.slug, o.name, coalesce(o.parent_id, 0), min(seen.role)
+		SELECT `+meta.OrganizationColumns+`, CASE WHEN bool_or(seen.role = 'admin') THEN 'admin' ELSE 'member' END
 		FROM seen JOIN organizations o ON o.id = seen.id
-		WHERE $2 = 0 OR o.id IN (SELECT id FROM reach)
+		WHERE $2::bigint = 0 OR o.id IN (SELECT id FROM reach)
 		GROUP BY o.id ORDER BY o.slug`, p.UserID, p.OrganizationID)
 	if err != nil {
 		return nil, fmt.Errorf("list organizations of %s: %w", p.Username, err)
 	}
 	orgs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (OrganizationRole, error) {
-		var o OrganizationRole
-		err := row.Scan(&o.ID, &o.Slug, &o.Name, &o.ParentID, &o.Role)
-		return o, err
+		var role meta.Role
+		o, err := meta.CollectOrganization(row, &role)
+		return OrganizationRole{Organization: o, Role: role}, err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list organizations of %s: %w", p.Username, err)

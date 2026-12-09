@@ -166,6 +166,28 @@ func TestThePlatformNamesMembersEverywhereButNotThroughAToken(t *testing.T) {
 	}
 }
 
+func TestAnOrganizationIDBeyondThirtyTwoBitsReachesItsRepositories(t *testing.T) {
+	w := newOrgWorld(t)
+	ctx := context.Background()
+	big := meta.Organization{ID: 3_000_000_000, Slug: "big", Name: "Big"}
+	if _, err := w.env.Pool.Exec(ctx, `INSERT INTO organizations (id, slug, name) OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3)`, big.ID, big.Slug, big.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.env.DB.SetMembership(ctx, w.bossID, big.ID, meta.OrgAdmin); err != nil {
+		t.Fatal(err)
+	}
+	scoped := auth.Principal{UserID: w.bossID, Username: "boss", OrganizationID: big.ID}
+	if ok, err := w.env.Auth.Administers(ctx, scoped, big.ID); err != nil || !ok {
+		t.Errorf("a token of big administering big = %v, %v; want true", ok, err)
+	}
+	if seen, err := w.env.Auth.Organizations(ctx, scoped); err != nil || len(seen) != 1 || seen[0].Slug != "big" {
+		t.Errorf("a token of big sees %+v, %v; want big alone", seen, err)
+	}
+	if _, err := w.env.Auth.Readable(ctx, scoped); err != nil {
+		t.Errorf("a token of big reading = %v", err)
+	}
+}
+
 func TestOrganizationsListsWhatTheCallerSeesWithTheirRole(t *testing.T) {
 	w := newOrgWorld(t)
 	ctx := context.Background()

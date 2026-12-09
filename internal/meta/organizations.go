@@ -30,14 +30,24 @@ type Member struct {
 	Role     Role
 }
 
-const organizationColumns = `o.id, o.slug, o.name, coalesce(o.parent_id, 0)`
+// OrganizationColumns are the columns of the organization o that CollectOrganization reads, its parent's slug with them.
+const OrganizationColumns = `o.id, o.slug, o.name, coalesce(o.parent_id, 0),
+	coalesce((SELECT p.slug FROM organizations p WHERE p.id = o.parent_id), '')`
+
+// CollectOrganization reads OrganizationColumns, first in the row.
+func CollectOrganization(
+	row pgx.CollectableRow,
+	more ...any,
+) (Organization, error) {
+	var o Organization
+	err := row.Scan(append([]any{&o.ID, &o.Slug, &o.Name, &o.ParentID, &o.Parent}, more...)...)
+	return o, err
+}
 
 func collectOrganization(
 	row pgx.CollectableRow,
 ) (Organization, error) {
-	var o Organization
-	err := row.Scan(&o.ID, &o.Slug, &o.Name, &o.ParentID)
-	return o, err
+	return CollectOrganization(row)
 }
 
 // CreateOrganization records an organization under its parent, or as a root when ParentID is zero.
@@ -45,8 +55,9 @@ func (db *DB) CreateOrganization(
 	ctx context.Context,
 	o Organization,
 ) (Organization, error) {
-	err := db.pool.QueryRow(ctx, `INSERT INTO organizations (slug, name, parent_id) VALUES ($1, $2, $3) RETURNING id`,
-		o.Slug, o.Name, nullable(o.ParentID)).Scan(&o.ID)
+	err := db.pool.QueryRow(ctx, `INSERT INTO organizations (slug, name, parent_id) VALUES ($1, $2, $3)
+		RETURNING id, coalesce((SELECT slug FROM organizations WHERE id = $3), '')`,
+		o.Slug, o.Name, nullable(o.ParentID)).Scan(&o.ID, &o.Parent)
 	if err != nil {
 		return Organization{}, fmt.Errorf("create organization %s: %w", o.Slug, Conflict(err))
 	}
@@ -58,7 +69,7 @@ func (db *DB) OrganizationBySlug(
 	ctx context.Context,
 	slug string,
 ) (Organization, error) {
-	rows, err := db.pool.Query(ctx, `SELECT `+organizationColumns+` FROM organizations o WHERE o.slug = $1`, slug)
+	rows, err := db.pool.Query(ctx, `SELECT `+OrganizationColumns+` FROM organizations o WHERE o.slug = $1`, slug)
 	if err != nil {
 		return Organization{}, fmt.Errorf("read organization %s: %w", slug, err)
 	}
@@ -76,7 +87,7 @@ func (db *DB) OrganizationBySlug(
 func (db *DB) Organizations(
 	ctx context.Context,
 ) ([]Organization, error) {
-	rows, err := db.pool.Query(ctx, `SELECT `+organizationColumns+` FROM organizations o ORDER BY o.slug`)
+	rows, err := db.pool.Query(ctx, `SELECT `+OrganizationColumns+` FROM organizations o ORDER BY o.slug`)
 	if err != nil {
 		return nil, fmt.Errorf("list organizations: %w", err)
 	}
@@ -165,13 +176,31 @@ func (db *DB) Members(
 	return members, nil
 }
 
+// MemberByName returns the member of the organization orgID called username, or ErrNotFound.
+func (db *DB) MemberByName(
+	ctx context.Context,
+	orgID int64,
+	username string,
+) (Member, error) {
+	var m Member
+	err := db.pool.QueryRow(ctx, `SELECT u.id, u.username, m.role FROM memberships m JOIN users u ON u.id = m.user_id
+		WHERE m.organization_id = $1 AND u.username = $2`, orgID, username).Scan(&m.UserID, &m.Username, &m.Role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Member{}, fmt.Errorf("user %s: %w", username, ErrNotFound)
+	}
+	if err != nil {
+		return Member{}, fmt.Errorf("read member %s of organization %d: %w", username, orgID, err)
+	}
+	return m, nil
+}
+
 // Administrators names the administrators of each organization, by organization ID; one of an organization above
 // is not listed.
 func (db *DB) Administrators(
 	ctx context.Context,
 ) (map[int64][]string, error) {
 	rows, err := db.pool.Query(ctx, `SELECT m.organization_id, u.username FROM memberships m
-		JOIN users u ON u.id = m.user_id WHERE m.role = 'admin' ORDER BY 2`)
+		JOIN users u ON u.id = m.user_id WHERE m.role = 'admin' ORDER BY u.username`)
 	if err != nil {
 		return nil, fmt.Errorf("list administrators: %w", err)
 	}

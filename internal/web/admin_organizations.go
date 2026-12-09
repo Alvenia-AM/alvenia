@@ -64,8 +64,6 @@ func (a *Admin) removeMember(
 // organizationRow is an organization as the platform's list shows it.
 type organizationRow struct {
 	meta.Organization
-	// Parent is the slug of the organization above it; empty for a root.
-	Parent string
 	// Admins name its own administrators, whom the platform names.
 	Admins []string
 }
@@ -91,12 +89,8 @@ func (a *Admin) loadOrganizations(
 		return nil, err
 	}
 	data := organizationsData{Form: maps.Clone(r.PostForm)}
-	slugs := make(map[int64]string, len(orgs))
 	for _, o := range orgs {
-		slugs[o.ID] = o.Slug
-	}
-	for _, o := range orgs {
-		data.Organizations = append(data.Organizations, organizationRow{Organization: o, Parent: slugs[o.ParentID], Admins: admins[o.ID]})
+		data.Organizations = append(data.Organizations, organizationRow{Organization: o, Admins: admins[o.ID]})
 	}
 	return data, nil
 }
@@ -115,7 +109,8 @@ func (a *Admin) createOrganization(
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
-	_, err := a.rules.CreateOrganization(r.Context(), strings.TrimSpace(r.PostFormValue("slug")), r.PostFormValue("name"), r.PostFormValue("parent"))
+	slug, name := strings.TrimSpace(r.PostFormValue("slug")), r.PostFormValue("name")
+	_, err := a.rules.CreateOrganization(r.Context(), slug, name, r.PostFormValue("parent"))
 	a.answer(w, r, err, organizationsPage+"?done=created", "admin-organizations", a.loadOrganizations)
 }
 
@@ -146,7 +141,7 @@ func (a *Admin) dismissAdministrator(
 	err := a.platformMember(r, func(orgID int64) error {
 		return a.rules.RemoveMember(r.Context(), orgID, r.PathValue("username"))
 	})
-	a.answer(w, r, err, organizationsPage+"?done=saved", "admin-organizations", a.loadOrganizations)
+	a.answer(w, r, err, organizationsPage+"?done=deleted", "admin-organizations", a.loadOrganizations)
 }
 
 // platformMember runs change on the organization named in the path.

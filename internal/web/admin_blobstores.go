@@ -88,7 +88,7 @@ func (a *Admin) loadBlobStores(
 	if err != nil {
 		return nil, err
 	}
-	users, err := a.ui.db.RepositoriesByStore(ctx)
+	users, err := a.ui.db.RepositoriesByStore(ctx, own)
 	if err != nil {
 		return nil, err
 	}

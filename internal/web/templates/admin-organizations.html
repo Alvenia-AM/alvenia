@@ -45,7 +45,7 @@ SPDX-License-Identifier: EUPL-1.2
 		<div class="row g-3">
 			<div class="col-md-4"><label class="form-label" for="org-name">Name</label><input class="form-control" id="org-name" name="name" required value="{{.Data.Form.Get "name"}}"></div>
 			<div class="col-md-4"><label class="form-label" for="org-slug">Identifier</label><input class="form-control" id="org-slug" name="slug" required autocomplete="off" value="{{.Data.Form.Get "slug"}}"><div class="form-hint">In every address: /repository/<em>identifier</em>/…; it cannot change.</div></div>
-			<div class="col-md-4"><label class="form-label" for="org-parent">Parent</label><select class="form-select" id="org-parent" name="parent"><option value="">none (root)</option>{{range .Data.Organizations}}<option value="{{.Slug}}"{{if eq ($.Data.Form.Get "parent") .Slug}} selected{{end}}>{{.Name}}</option>{{end}}</select></div>
+			<div class="col-md-4"><label class="form-label" for="org-parent">Parent</label><select class="form-select" id="org-parent" name="parent"><option value="">none (root)</option>{{range .Data.Organizations}}<option value="{{.Slug}}"{{if eq ($.Data.Form.Get "parent") .Slug}} selected{{end}}>{{.Name}} ({{.Slug}})</option>{{end}}</select></div>
 		</div>
 	</div>
 	<div class="card-footer text-end"><button type="submit" class="btn btn-primary">Create</button></div>

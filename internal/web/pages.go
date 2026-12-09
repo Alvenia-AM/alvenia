@@ -205,7 +205,7 @@ func crumbs(
 func browseRoot(
 	repo meta.Repository,
 ) string {
-	return "/browse/" + repo.Organization + "/" + repo.Name + "/"
+	return "/browse/" + repo.QualifiedName() + "/"
 }
 
 type searchData struct {

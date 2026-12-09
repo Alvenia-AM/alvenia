@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/alvenia-am/alvenia/internal/admin"
 	"github.com/alvenia-am/alvenia/internal/auth"
 	"github.com/alvenia-am/alvenia/internal/core"
@@ -28,6 +30,8 @@ const AdminPassword = "admin-password"
 type Env struct {
 	DB   *meta.DB
 	Auth *auth.Service
+	// Pool reaches the test database directly, to set up what no rule would create.
+	Pool *pgxpool.Pool
 	// URL is the base of the server, without trailing slash.
 	URL         string
 	BlobStoreID int64
@@ -79,7 +83,7 @@ func New(
 	t.Cleanup(handler.Wait)
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	return &Env{DB: db, Auth: authn, URL: srv.URL, BlobStoreID: bs.ID, Org: org, BlobRoot: blobRoot, User: "admin", Password: AdminPassword}
+	return &Env{DB: db, Auth: authn, Pool: pool, URL: srv.URL, BlobStoreID: bs.ID, Org: org, BlobRoot: blobRoot, User: "admin", Password: AdminPassword}
 }
 
 // Repository creates a repository, in the default organization unless r names one; a hosted or proxy one gets

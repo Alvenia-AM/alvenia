@@ -83,13 +83,13 @@ func (*Format) Mutable(
 	return ok && !strings.HasPrefix(ref, digestPrefix)
 }
 
-// registryPath is where the registry API serves rest of the repository, as Front routes it: always a path of
-// this host, the constant root first.
+// registryPath returns the absolute registry API path of rest inside repo, for Location headers; built from the
+// constant /v2/ root, it never leads off this host.
 func registryPath(
 	repo meta.Repository,
 	rest string,
 ) string {
-	return "/v2/" + repo.Organization + "/" + repo.Name + "/" + rest
+	return "/v2/" + repo.QualifiedName() + "/" + rest
 }
 
 // Front serves the API root: /v2/ answers the version check, /v2/<organization>/<repository>/... goes to the

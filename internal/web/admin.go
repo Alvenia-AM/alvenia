@@ -141,17 +141,21 @@ var doneMessages = map[string]string{
 	"starter":    "Hosted, proxy and group repositories created.",
 }
 
-// home opens the administration of the first organization the caller administers, or tells there is none.
+// home opens the administration of the first organization the caller administers, else the platform's for its
+// administrator, or tells there is none.
 func (a *Admin) home(
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
 	p := a.ui.newPage(r, "", nil)
-	if len(p.Administered) == 0 {
+	switch {
+	case len(p.Administered) > 0:
+		http.Redirect(w, r, orgBase(p.Administered[0].Slug)+orgMenu[0].URL, http.StatusSeeOther)
+	case p.User.PlatformAdmin && p.User.OrganizationID == 0:
+		http.Redirect(w, r, platformBase+platformMenu[0].URL, http.StatusSeeOther)
+	default:
 		a.ui.fail(w, r, fmt.Errorf("%s administers no organization: %w", p.User.Username, core.ErrForbidden))
-		return
 	}
-	http.Redirect(w, r, orgBase(p.Administered[0].Slug)+orgMenu[0].URL, http.StatusSeeOther)
 }
 
 // orgHome opens an organization's administration on its first section.
@@ -159,7 +163,7 @@ func (a *Admin) orgHome(
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
-	http.Redirect(w, r, orgBase(r.PathValue("org"))+orgMenu[0].URL, http.StatusSeeOther)
+	http.Redirect(w, r, orgBase(org(r).Slug)+orgMenu[0].URL, http.StatusSeeOther)
 }
 
 // platformHome opens the platform's administration on its first section.

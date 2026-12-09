@@ -151,7 +151,13 @@ func (db *DB) BlobStores(
 	return stores, nil
 }
 
-const repositoryColumns = `r.id, r.organization_id, (SELECT slug FROM organizations WHERE id = r.organization_id), r.name, r.format, r.type, coalesce(r.blob_store_id, 0), coalesce(r.remote_url, ''), r.metadata_max_age_seconds, r.anonymous_read, coalesce(r.cleanup_unused_days, 0)`
+// repositorySlug reads the slug of the organization of the repository r.
+const repositorySlug = `(SELECT slug FROM organizations WHERE id = r.organization_id)`
+
+// qualifiedName reads the repository r as organization/repository, the form Repository.QualifiedName writes.
+const qualifiedName = repositorySlug + ` || '/' || r.name`
+
+const repositoryColumns = `r.id, r.organization_id, ` + repositorySlug + `, r.name, r.format, r.type, coalesce(r.blob_store_id, 0), coalesce(r.remote_url, ''), r.metadata_max_age_seconds, r.anonymous_read, coalesce(r.cleanup_unused_days, 0)`
 
 func scanRepository(
 	row pgx.Row,
@@ -232,7 +238,7 @@ func (db *DB) RepositoriesByID(
 	ctx context.Context,
 	ids []int64,
 ) ([]Repository, error) {
-	rows, err := db.pool.Query(ctx, `SELECT `+repositoryColumns+` FROM repositories r WHERE r.id = ANY($1) ORDER BY 3, r.name`, ids)
+	rows, err := db.pool.Query(ctx, `SELECT `+repositoryColumns+` FROM repositories r WHERE r.id = ANY($1) ORDER BY `+repositorySlug+`, r.name`, ids)
 	if err != nil {
 		return nil, fmt.Errorf("list repositories: %w", err)
 	}
@@ -343,13 +349,14 @@ func (db *DB) GroupsOf(
 		WHERE g.member_id = $1 ORDER BY r.name`, memberID)
 }
 
-// RepositoriesByStore names, as organization/repository, the repositories storing their files in each blob
-// store, by blob store ID.
+// RepositoriesByStore names, as organization/repository, the repositories storing their files in each of the
+// blob stores storeIDs, by blob store ID.
 func (db *DB) RepositoriesByStore(
 	ctx context.Context,
+	storeIDs []int64,
 ) (map[int64][]string, error) {
-	rows, err := db.pool.Query(ctx, `SELECT r.blob_store_id, o.slug || '/' || r.name FROM repositories r
-		JOIN organizations o ON o.id = r.organization_id WHERE r.blob_store_id IS NOT NULL ORDER BY 2`)
+	rows, err := db.pool.Query(ctx, `SELECT r.blob_store_id, `+qualifiedName+` AS name FROM repositories r
+		WHERE r.blob_store_id = ANY($1) ORDER BY name`, storeIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list repositories by blob store: %w", err)
 	}
@@ -371,8 +378,7 @@ func (db *DB) RepositoriesIn(
 	ctx context.Context,
 	storeID int64,
 ) ([]string, error) {
-	return db.names(ctx, `SELECT o.slug || '/' || r.name FROM repositories r JOIN organizations o ON o.id = r.organization_id
-		WHERE r.blob_store_id = $1 ORDER BY 1`, storeID)
+	return db.names(ctx, `SELECT `+qualifiedName+` AS name FROM repositories r WHERE r.blob_store_id = $1 ORDER BY name`, storeID)
 }
 
 func (db *DB) names(
@@ -586,7 +592,7 @@ func (db *DB) SaveAsset(
 			return err
 		}
 		a = saved
-		return notifyAssetSaved(ctx, tx, AssetEvent{RepositoryID: in.Repository.ID, Repository: in.Repository.Organization + "/" + in.Repository.Name, Path: in.Path, Size: in.Blob.Size})
+		return notifyAssetSaved(ctx, tx, AssetEvent{RepositoryID: in.Repository.ID, Repository: in.Repository.QualifiedName(), Path: in.Path, Size: in.Blob.Size})
 	})
 	if err != nil {
 		return Asset{}, fmt.Errorf("save asset %s: %w", in.Path, err)
@@ -716,9 +722,6 @@ type Hit struct {
 	CreatedAt  time.Time
 }
 
-// hitRepository reads the repository of a hit as organization/repository.
-const hitRepository = `(SELECT slug FROM organizations WHERE id = r.organization_id) || '/' || r.name`
-
 // SearchAssets finds up to limit assets whose path contains text, case ignored, among the given repositories.
 func (db *DB) SearchAssets(
 	ctx context.Context,
@@ -727,7 +730,7 @@ func (db *DB) SearchAssets(
 	limit int,
 ) ([]Hit, error) {
 	pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(text) + "%"
-	rows, err := db.pool.Query(ctx, `SELECT `+hitRepository+`, a.path, a.size, a.created_at FROM assets a JOIN repositories r ON r.id = a.repository_id
+	rows, err := db.pool.Query(ctx, `SELECT `+qualifiedName+`, a.path, a.size, a.created_at FROM assets a JOIN repositories r ON r.id = a.repository_id
 		WHERE a.repository_id = ANY($1) AND a.path ILIKE $2 ORDER BY a.path, 1 LIMIT $3`, repositoryIDs, pattern, limit)
 	if err != nil {
 		return nil, fmt.Errorf("search %q: %w", text, err)
@@ -749,7 +752,7 @@ func (db *DB) RecentAssets(
 	repositoryIDs []int64,
 	limit int,
 ) ([]Hit, error) {
-	rows, err := db.pool.Query(ctx, `SELECT `+hitRepository+`, a.path, a.size, a.created_at FROM assets a JOIN repositories r ON r.id = a.repository_id
+	rows, err := db.pool.Query(ctx, `SELECT `+qualifiedName+`, a.path, a.size, a.created_at FROM assets a JOIN repositories r ON r.id = a.repository_id
 		WHERE a.repository_id = ANY($1) ORDER BY a.created_at DESC, a.id DESC LIMIT $2`, repositoryIDs, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list recent assets: %w", err)

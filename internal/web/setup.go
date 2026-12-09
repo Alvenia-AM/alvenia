@@ -218,7 +218,7 @@ func imagePrefix(
 	host string,
 	repo meta.Repository,
 ) string {
-	return host + "/" + repo.Organization + "/" + repo.Name
+	return host + "/" + repo.QualifiedName()
 }
 
 // appendCommand adds "command operand" to snippets, unless the operand would read as an option:

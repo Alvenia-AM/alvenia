@@ -641,14 +641,9 @@ func (a *Admin) member(
 	orgID int64,
 	username string,
 ) (auth.Principal, error) {
-	members, err := a.db.Members(ctx, orgID)
+	m, err := a.db.MemberByName(ctx, orgID, username)
 	if err != nil {
 		return auth.Principal{}, err
 	}
-	for _, m := range members {
-		if m.Username == username {
-			return auth.Principal{UserID: m.UserID, Username: m.Username}, nil
-		}
-	}
-	return auth.Principal{}, fmt.Errorf("user %s: %w", username, meta.ErrNotFound)
+	return auth.Principal{UserID: m.UserID, Username: m.Username}, nil
 }

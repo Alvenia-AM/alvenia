@@ -58,6 +58,8 @@ func TestOnlyAdministratorsReachTheAdministration(t *testing.T) {
 		t.Error("an administrator is not offered the administration link")
 	}
 	redirected(t, env.Do(t, http.MethodGet, "/admin/", nil, nil), "/admin/default/repositories")
+	redirected(t, env.Do(t, http.MethodGet, "/admin/default/", nil, nil), "/admin/default/repositories")
+	redirected(t, env.Do(t, http.MethodGet, "/platform/", nil, nil), "/platform/organizations")
 
 	pages := []string{"/admin/default/repositories", "/admin/default/create/repository", "/admin/default/repositories/private", "/admin/default/members", "/platform/organizations", "/admin/default/blob-stores", "/admin/default/create/blob-store", "/admin/default/blob-stores/default", "/platform/users", "/platform/create/user", "/platform/users/dev"}
 	forms := []string{"/admin/default/repositories", "/admin/default/starter", "/admin/default/repositories/private", "/admin/default/repositories/all/members", "/admin/default/repositories/private/permissions", "/admin/default/repositories/private/delete", "/admin/default/members", "/admin/default/members/dev/delete", "/platform/organizations", "/platform/organizations/default/administrators", "/platform/organizations/default/delete", "/admin/default/blob-stores", "/admin/default/blob-stores/default", "/admin/default/blob-stores/default/delete", "/platform/users", "/platform/users/dev", "/platform/users/dev/delete"}
@@ -393,10 +395,21 @@ func TestThePlatformCreatesAnOrganizationAndNamesItsAdministrator(t *testing.T) 
 	if r := post(t, env, "/platform/organizations/treasury/delete", nil); r.Status != http.StatusConflict {
 		t.Errorf("deleting treasury with a repository = %d, want 409", r.Status)
 	}
-	redirected(t, post(t, env, "/platform/organizations/treasury/administrators/dev/delete", nil), "/platform/organizations?done=saved")
+	redirected(t, post(t, env, "/platform/organizations/treasury/administrators/dev/delete", nil), "/platform/organizations?done=deleted")
 	env.User, env.Password = "dev", "dev-password"
 	if r := env.Do(t, http.MethodGet, "/admin/treasury/repositories", nil, nil); r.Status != http.StatusNotFound {
 		t.Errorf("dev once taken out of treasury = %d, want 404", r.Status)
+	}
+}
+
+func TestTheAdministrationOpensOnThePlatformForItsAdministratorAlone(t *testing.T) {
+	env := newEnv(t)
+	redirected(t, post(t, env, "/platform/users", url.Values{"username": {"root"}, "password": {"root-password-long"}, "admin": {"on"}}), "/platform/users/root?done=created")
+	env.User, env.Password = "root", "root-password-long"
+	redirected(t, env.Do(t, http.MethodGet, "/admin/", nil, nil), "/platform/organizations")
+	env.User, env.Password = "dev", "dev-password"
+	if r := env.Do(t, http.MethodGet, "/admin/", nil, nil); r.Status != http.StatusForbidden {
+		t.Errorf("a member administering nothing = %d, want 403", r.Status)
 	}
 }
 
