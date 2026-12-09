@@ -55,7 +55,7 @@ start() {
 	echo "$PASSWORD" | docker run --rm -i --network "$NET" -e ALVENIA_DATABASE_URL="$dburl" alvenia:clients create-admin admin >/dev/null 2>&1
 	docker run -d --name "$SERVER" --network "$NET" -p "127.0.0.1:$PORT:8081" -e ALVENIA_DATABASE_URL="$dburl" alvenia:clients >/dev/null
 	until on curlimages/curl:8.11.1 -sf "$URL/healthz" >/dev/null 2>&1; do sleep 1; done
-	api POST /api/v1/blob-stores '{"name":"default","type":"file","config":{"path":"/tmp/blobs"}}'
+	api POST /api/v1/blob-stores '{"name":"default","type":"file","config":{"path":"/data/blobs/clients"}}'
 }
 
 # repositories creates <prefix>-hosted, a proxy of remote and <prefix>-all grouping both.
