@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/alvenia-am/alvenia/internal/blob"
 )
 
 func TestABlobStoreIsFoundChangedAndDeletedOnceUnused(t *testing.T) {
@@ -90,5 +92,56 @@ func TestARepositoryUpdateChangesItsSettingsOnly(t *testing.T) {
 	repo.ID = 999
 	if err := db.UpdateRepository(ctx, repo); !errors.Is(err, ErrNotFound) {
 		t.Errorf("update unknown = %v, want ErrNotFound", err)
+	}
+}
+
+func TestUsageCountsAssetsByRepositoryAndBlobsOnceByStore(t *testing.T) {
+	db, bs := newDB(t)
+	ctx := context.Background()
+	other, err := db.CreateBlobStore(ctx, BlobStore{Name: "other", Type: "file", Config: []byte(`{"path": "/other"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := db.CreateRepository(ctx, Repository{Name: "a", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
+	b, _ := db.CreateRepository(ctx, Repository{Name: "b", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
+	empty, _ := db.CreateRepository(ctx, Repository{Name: "empty", Format: "raw", Type: Hosted, BlobStoreID: other.ID})
+	// The same blob behind two assets of a and one of b: three assets, one blob.
+	for _, in := range []AssetInput{
+		{Repository: a, Path: "x", Blob: blob.Info{Digest: digest("a"), Size: 10}, ContentType: "x"},
+		{Repository: a, Path: "y", Blob: blob.Info{Digest: digest("a"), Size: 10}, ContentType: "x"},
+		{Repository: a, Path: "z", Blob: blob.Info{Digest: digest("b"), Size: 5}, ContentType: "x"},
+		{Repository: b, Path: "x", Blob: blob.Info{Digest: digest("a"), Size: 10}, ContentType: "x"},
+	} {
+		if _, err := db.SaveAsset(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	repos, err := db.RepositoryUsage(ctx, []int64{a.ID, b.ID, empty.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := repos[a.ID]; got != (Usage{Count: 3, Bytes: 25}) {
+		t.Errorf("a = %+v, want 3 assets of 25 bytes", got)
+	}
+	if got := repos[b.ID]; got != (Usage{Count: 1, Bytes: 10}) {
+		t.Errorf("b = %+v, want 1 asset of 10 bytes", got)
+	}
+	if _, ok := repos[empty.ID]; ok {
+		t.Error("an empty repository is listed")
+	}
+	if only, _ := db.RepositoryUsage(ctx, []int64{b.ID}); len(only) != 1 {
+		t.Errorf("usage of b alone = %+v, want b only", only)
+	}
+
+	stores, err := db.BlobStoreUsage(ctx, []int64{bs.ID, other.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stores[bs.ID]; got != (Usage{Count: 2, Bytes: 15}) {
+		t.Errorf("default = %+v, want 2 distinct blobs of 15 bytes", got)
+	}
+	if _, ok := stores[other.ID]; ok {
+		t.Error("an empty blob store is listed")
 	}
 }

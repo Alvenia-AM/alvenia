@@ -8,13 +8,38 @@ import (
 	"fmt"
 
 	"github.com/alvenia-am/alvenia/internal/admin"
-	"github.com/alvenia-am/alvenia/internal/blob"
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
+
+// blobStores describes each of stores with what it holds.
+func (a *API) blobStores(
+	ctx context.Context,
+	stores []meta.BlobStore,
+) ([]BlobStore, error) {
+	ids := make([]int64, 0, len(stores))
+	for _, s := range stores {
+		ids = append(ids, s.ID)
+	}
+	usage, err := a.db.BlobStoreUsage(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	views := make([]BlobStore, 0, len(stores))
+	for _, s := range stores {
+		u := usage[s.ID]
+		v, err := newBlobStore(s, BlobStoreUsage{BlobCount: u.Count, Size: u.Bytes})
+		if err != nil {
+			return nil, err
+		}
+		views = append(views, v)
+	}
+	return views, nil
+}
 
 // newBlobStore describes s by its type; the secret key never leaves the server once stored.
 func newBlobStore(
 	s meta.BlobStore,
+	usage BlobStoreUsage,
 ) (BlobStore, error) {
 	var out BlobStore
 	var err error
@@ -24,14 +49,14 @@ func newBlobStore(
 		if err := json.Unmarshal(s.Config, &config); err != nil {
 			return BlobStore{}, err
 		}
-		err = out.FromFileBlobStore(FileBlobStore{Name: s.Name, Type: File, Config: config})
+		err = out.FromFileBlobStore(FileBlobStore{Name: s.Name, Type: File, Config: config, Usage: &usage})
 	case string(S3):
 		var config S3BlobStoreConfig
 		if err := json.Unmarshal(s.Config, &config); err != nil {
 			return BlobStore{}, err
 		}
 		config.SecretKey = nil
-		err = out.FromS3BlobStore(S3BlobStore{Name: s.Name, Type: S3, Config: config})
+		err = out.FromS3BlobStore(S3BlobStore{Name: s.Name, Type: S3, Config: config, Usage: &usage})
 	default:
 		return BlobStore{}, fmt.Errorf("blob store %s has the unknown type %q", s.Name, s.Type)
 	}
@@ -66,15 +91,23 @@ func (a *API) ListBlobStores(
 	if err != nil {
 		return nil, err
 	}
-	views := make(ListBlobStores200JSONResponse, 0, len(stores))
-	for _, s := range stores {
-		v, err := newBlobStore(s)
-		if err != nil {
-			return nil, err
-		}
-		views = append(views, v)
+	views, err := a.blobStores(ctx, stores)
+	if err != nil {
+		return nil, err
 	}
-	return views, nil
+	return ListBlobStores200JSONResponse(views), nil
+}
+
+// blobStore describes s with what it holds.
+func (a *API) blobStore(
+	ctx context.Context,
+	s meta.BlobStore,
+) (BlobStore, error) {
+	views, err := a.blobStores(ctx, []meta.BlobStore{s})
+	if err != nil {
+		return BlobStore{}, err
+	}
+	return views[0], nil
 }
 
 func (a *API) CreateBlobStore(
@@ -85,18 +118,11 @@ func (a *API) CreateBlobStore(
 	if err != nil {
 		return nil, err
 	}
-	if !admin.ValidName(spec.Name) {
-		return nil, admin.Invalid("name %q must match %s", spec.Name, admin.NamePattern)
-	}
-	// Opening the store validates its configuration, and creates the directory of a file store.
-	if _, err := blob.Open(spec.Type, spec.Config); err != nil {
-		return nil, admin.Invalid("%v", err)
-	}
-	s, err := a.db.CreateBlobStore(ctx, spec)
+	s, err := a.admin.CreateBlobStore(ctx, spec)
 	if err != nil {
 		return nil, err
 	}
-	v, err := newBlobStore(s)
+	v, err := a.blobStore(ctx, s)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +137,7 @@ func (a *API) GetBlobStore(
 	if err != nil {
 		return nil, err
 	}
-	v, err := newBlobStore(s)
+	v, err := a.blobStore(ctx, s)
 	if err != nil {
 		return nil, err
 	}
@@ -123,67 +149,29 @@ func (a *API) UpdateBlobStore(
 	ctx context.Context,
 	req UpdateBlobStoreRequestObject,
 ) (UpdateBlobStoreResponseObject, error) {
-	s, err := a.db.BlobStoreByName(ctx, req.Name)
+	body := req.Body
+	s, err := a.admin.UpdateS3BlobStore(ctx, req.Name, admin.S3Settings{
+		Region:    body.Region,
+		AccessKey: body.AccessKey,
+		SecretKey: body.SecretKey,
+		Insecure:  body.Insecure,
+		SpoolDir:  body.SpoolDir,
+	})
 	if err != nil {
 		return nil, err
 	}
-	if s.Type != string(S3) {
-		return nil, admin.Invalid("blob store %s is a %s store: only an s3 store has settings that may change", s.Name, s.Type)
-	}
-	// A map rather than blob.S3Config: the stored keys round-trip untouched, and no secret goes through a struct.
-	var config map[string]any
-	if err := json.Unmarshal(s.Config, &config); err != nil {
-		return nil, err
-	}
-	if config == nil {
-		config = map[string]any{}
-	}
-	body := req.Body
-	replace(config, "region", body.Region)
-	replace(config, "access_key", body.AccessKey)
-	replace(config, "insecure", body.Insecure)
-	replace(config, "spool_dir", body.SpoolDir)
-	if body.SecretKey != nil {
-		config["secret_key"] = *body.SecretKey
-	}
-	if s.Config, err = json.Marshal(config); err != nil {
-		return nil, err
-	}
-	if _, err := blob.Open(s.Type, s.Config); err != nil {
-		return nil, admin.Invalid("%v", err)
-	}
-	if err := a.db.UpdateBlobStoreConfig(ctx, s.ID, s.Config); err != nil {
-		return nil, err
-	}
-	v, err := newBlobStore(s)
+	v, err := a.blobStore(ctx, s)
 	if err != nil {
 		return nil, err
 	}
 	return UpdateBlobStore200JSONResponse(v), nil
 }
 
-// replace sets key to what v points to, or removes it when the setting was left out.
-func replace[T any](
-	config map[string]any,
-	key string,
-	v *T,
-) {
-	if v == nil {
-		delete(config, key)
-		return
-	}
-	config[key] = *v
-}
-
 func (a *API) DeleteBlobStore(
 	ctx context.Context,
 	req DeleteBlobStoreRequestObject,
 ) (DeleteBlobStoreResponseObject, error) {
-	s, err := a.db.BlobStoreByName(ctx, req.Name)
-	if err != nil {
-		return nil, err
-	}
-	if err := a.db.DeleteBlobStore(ctx, s.ID); err != nil {
+	if err := a.admin.DeleteBlobStore(ctx, req.Name); err != nil {
 		return nil, err
 	}
 	return DeleteBlobStore204Response{}, nil

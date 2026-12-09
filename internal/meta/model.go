@@ -84,3 +84,9 @@ type Stats struct {
 	// Stored is the size of the distinct blobs behind them, what the blob stores really hold.
 	Stored int64
 }
+
+// Usage is how many items a repository or a blob store holds (assets or blobs) and their size in bytes.
+type Usage struct {
+	Count int64
+	Bytes int64
+}

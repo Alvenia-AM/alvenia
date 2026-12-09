@@ -320,6 +320,49 @@ func (a *Admin) SetMembers(
 	return group, a.db.SetGroupMembers(ctx, group.ID, ids)
 }
 
+// DeleteRepository removes the repository called name with its components and assets; its blobs wait for
+// the orphan purge, and a repository still in a group is refused, naming the groups.
+func (a *Admin) DeleteRepository(
+	ctx context.Context,
+	name string,
+) error {
+	repo, err := a.db.RepositoryByName(ctx, name)
+	if err != nil {
+		return err
+	}
+	err = a.db.DeleteRepository(ctx, repo.ID)
+	if !errors.Is(err, meta.ErrConflict) {
+		return err
+	}
+	groups, err := a.groupsOf(ctx, name)
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: repository %s is a member of %s: remove it from the group first", meta.ErrConflict, name, strings.Join(groups, ", "))
+}
+
+// groupsOf names the groups that have the repository called name among their members.
+func (a *Admin) groupsOf(
+	ctx context.Context,
+	name string,
+) ([]string, error) {
+	repos, err := a.db.Repositories(ctx)
+	if err != nil {
+		return nil, err
+	}
+	members, err := a.db.GroupMemberNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var groups []string
+	for _, r := range repos {
+		if slices.Contains(members[r.ID], name) {
+			groups = append(groups, r.Name)
+		}
+	}
+	return groups, nil
+}
+
 // CreateUser checks the name and the password length, then creates the user.
 func (a *Admin) CreateUser(
 	ctx context.Context,

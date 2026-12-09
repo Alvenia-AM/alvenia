@@ -228,3 +228,31 @@ func TestTokensAreListedAndRevokedByTheirOwner(t *testing.T) {
 		t.Errorf("revoked token = %d, want 401", r.Status)
 	}
 }
+
+func TestRepositoriesAndBlobStoresTellWhatTheyHold(t *testing.T) {
+	env := newEnv(t)
+	call(t, env, http.MethodPost, "/api/v1/repositories", `{"name": "files", "format": "raw", "type": "hosted", "blob_store": "default"}`, http.StatusCreated)
+	call(t, env, http.MethodPost, "/api/v1/repositories", `{"name": "all", "format": "raw", "type": "group", "members": ["files"]}`, http.StatusCreated)
+	// The same content twice: two assets, one blob.
+	for _, path := range []string{"a.txt", "b.txt"} {
+		if r := env.Do(t, http.MethodPut, "/repository/files/"+path, strings.NewReader("12345"), nil); r.Status != http.StatusCreated {
+			t.Fatalf("upload %s = %d %s", path, r.Status, r.Body)
+		}
+	}
+
+	if got := call(t, env, http.MethodGet, "/api/v1/repositories/files", "", http.StatusOK); !strings.Contains(got, `"usage":{"asset_count":2,"size":10}`) {
+		t.Errorf("hosted = %s, want 2 assets of 10 bytes", got)
+	}
+	if got := call(t, env, http.MethodGet, "/api/v1/repositories/all", "", http.StatusOK); strings.Contains(got, `"usage"`) {
+		t.Errorf("group = %s, want no usage", got)
+	}
+	if got := call(t, env, http.MethodGet, "/api/v1/repositories", "", http.StatusOK); !strings.Contains(got, `"asset_count":2`) {
+		t.Errorf("list = %s, want the usage of files", got)
+	}
+	if got := call(t, env, http.MethodGet, "/api/v1/blob-stores/default", "", http.StatusOK); !strings.Contains(got, `"usage":{"blob_count":1,"size":5}`) {
+		t.Errorf("blob store = %s, want 1 blob of 5 bytes", got)
+	}
+	if got := call(t, env, http.MethodGet, "/api/v1/blob-stores", "", http.StatusOK); !strings.Contains(got, `"blob_count":1`) {
+		t.Errorf("blob store list = %s, want its usage", got)
+	}
+}
