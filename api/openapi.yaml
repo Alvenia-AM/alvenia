@@ -687,6 +687,8 @@ components:
           enum: [file]
         config:
           $ref: "#/components/schemas/FileBlobStoreConfig"
+        usage:
+          $ref: "#/components/schemas/BlobStoreUsage"
     FileBlobStoreConfig:
       type: object
       additionalProperties: false
@@ -708,6 +710,24 @@ components:
           enum: [s3]
         config:
           $ref: "#/components/schemas/S3BlobStoreConfig"
+        usage:
+          $ref: "#/components/schemas/BlobStoreUsage"
+    BlobStoreUsage:
+      type: object
+      readOnly: true
+      additionalProperties: false
+      required: [blob_count, size]
+      description: What the blob store holds, a blob shared by several assets counted once.
+      properties:
+        blob_count:
+          type: integer
+          format: int64
+          minimum: 0
+        size:
+          type: integer
+          format: int64
+          minimum: 0
+          description: In bytes.
     S3BlobStoreConfig:
       type: object
       additionalProperties: false
@@ -793,6 +813,24 @@ components:
         url:
           type: string
           description: The path clients use, relative to the server.
+        usage:
+          $ref: "#/components/schemas/RepositoryUsage"
+    RepositoryUsage:
+      type: object
+      readOnly: true
+      additionalProperties: false
+      required: [asset_count, size]
+      description: The files a repository holds and their size as clients see it; absent for a group, which holds none.
+      properties:
+        asset_count:
+          type: integer
+          format: int64
+          minimum: 0
+        size:
+          type: integer
+          format: int64
+          minimum: 0
+          description: In bytes.
     RepositoryCreate:
       description: A repository to create; the fields it takes depend on its type.
       oneOf:

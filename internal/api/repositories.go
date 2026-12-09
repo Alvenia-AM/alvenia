@@ -27,10 +27,12 @@ func (a *API) storeNames(
 	return names, nil
 }
 
-// view describes repo, with the name of its blob store among stores and, for a group, its members.
+// view describes repo, with the name of its blob store among stores, what it holds among usage and, for a group,
+// its members.
 func view(
 	repo meta.Repository,
 	stores map[int64]string,
+	usage map[int64]meta.Usage,
 	members []string,
 ) Repository {
 	v := Repository{
@@ -57,6 +59,9 @@ func view(
 		// Non-nil, so an empty group is encoded as [] and not null.
 		names := append([]Name{}, members...)
 		v.Members = &names
+	} else {
+		u := usage[repo.ID]
+		v.Usage = &RepositoryUsage{AssetCount: u.Count, Size: u.Bytes}
 	}
 	return v
 }
@@ -77,9 +82,17 @@ func (a *API) ListRepositories(
 	if err != nil {
 		return nil, err
 	}
+	ids := make([]int64, 0, len(repos))
+	for _, repo := range repos {
+		ids = append(ids, repo.ID)
+	}
+	usage, err := a.db.RepositoryUsage(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	views := make(ListRepositories200JSONResponse, 0, len(repos))
 	for _, repo := range repos {
-		views = append(views, view(repo, stores, members[repo.ID]))
+		views = append(views, view(repo, stores, usage, members[repo.ID]))
 	}
 	return views, nil
 }
@@ -118,7 +131,11 @@ func (a *API) repository(
 	if err != nil {
 		return Repository{}, err
 	}
-	return view(repo, stores, members), nil
+	usage, err := a.db.RepositoryUsage(ctx, []int64{repo.ID})
+	if err != nil {
+		return Repository{}, err
+	}
+	return view(repo, stores, usage, members), nil
 }
 
 func (a *API) CreateRepository(
@@ -303,11 +320,7 @@ func (a *API) DeleteRepository(
 	ctx context.Context,
 	req DeleteRepositoryRequestObject,
 ) (DeleteRepositoryResponseObject, error) {
-	repo, err := a.db.RepositoryByName(ctx, req.Name)
-	if err != nil {
-		return nil, err
-	}
-	if err := a.db.DeleteRepository(ctx, repo.ID); err != nil {
+	if err := a.admin.DeleteRepository(ctx, req.Name); err != nil {
 		return nil, err
 	}
 	return DeleteRepository204Response{}, nil

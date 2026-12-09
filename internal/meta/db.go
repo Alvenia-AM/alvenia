@@ -409,6 +409,46 @@ func (db *DB) Stats(
 	return s, nil
 }
 
+// RepositoryUsage counts the assets of the given repositories and sums their size, by repository ID;
+// a repository holding none is absent.
+func (db *DB) RepositoryUsage(
+	ctx context.Context,
+	repositoryIDs []int64,
+) (map[int64]Usage, error) {
+	return db.usage(ctx, `SELECT repository_id, count(*), sum(size) FROM assets WHERE repository_id = ANY($1) GROUP BY repository_id`, repositoryIDs)
+}
+
+// BlobStoreUsage counts the blobs of the given blob stores and sums their size, by blob store ID;
+// a blob store holding none is absent.
+func (db *DB) BlobStoreUsage(
+	ctx context.Context,
+	blobStoreIDs []int64,
+) (map[int64]Usage, error) {
+	return db.usage(ctx, `SELECT blob_store_id, count(*), sum(size) FROM blobs WHERE blob_store_id = ANY($1) GROUP BY blob_store_id`, blobStoreIDs)
+}
+
+func (db *DB) usage(
+	ctx context.Context,
+	query string,
+	ids []int64,
+) (map[int64]Usage, error) {
+	rows, err := db.pool.Query(ctx, query, ids)
+	if err != nil {
+		return nil, fmt.Errorf("sum usage: %w", err)
+	}
+	usage := map[int64]Usage{}
+	var id int64
+	var u Usage
+	_, err = pgx.ForEachRow(rows, []any{&id, &u.Count, &u.Bytes}, func() error {
+		usage[id] = u
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("sum usage: %w", err)
+	}
+	return usage, nil
+}
+
 // AssetInput is what SaveAsset records.
 type AssetInput struct {
 	Repository  Repository

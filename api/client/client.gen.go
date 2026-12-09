@@ -226,6 +226,14 @@ type BlobStore struct {
 	union json.RawMessage
 }
 
+// BlobStoreUsage What the blob store holds, a blob shared by several assets counted once.
+type BlobStoreUsage struct {
+	BlobCount int64 `json:"blob_count"`
+
+	// Size In bytes.
+	Size int64 `json:"size"`
+}
+
 // CleanupUnusedDays Assets not downloaded for this many days are deleted; none are when absent or 0.
 type CleanupUnusedDays = int
 
@@ -236,6 +244,9 @@ type FileBlobStore struct {
 	// Name A repository, user, blob store or token name, safe in a URL path segment.
 	Name Name              `json:"name"`
 	Type FileBlobStoreType `json:"type"`
+
+	// Usage What the blob store holds, a blob shared by several assets counted once.
+	Usage *BlobStoreUsage `json:"usage,omitempty"`
 }
 
 // FileBlobStoreType defines model for FileBlobStore.Type.
@@ -420,6 +431,9 @@ type Repository struct {
 
 	// Url The path clients use, relative to the server.
 	Url string `json:"url"`
+
+	// Usage The files a repository holds and their size as clients see it; absent for a group, which holds none.
+	Usage *RepositoryUsage `json:"usage,omitempty"`
 }
 
 // RepositoryCreate A repository to create; the fields it takes depend on its type.
@@ -435,6 +449,14 @@ type RepositoryUpdate struct {
 	union json.RawMessage
 }
 
+// RepositoryUsage The files a repository holds and their size as clients see it; absent for a group, which holds none.
+type RepositoryUsage struct {
+	AssetCount int64 `json:"asset_count"`
+
+	// Size In bytes.
+	Size int64 `json:"size"`
+}
+
 // S3BlobStore defines model for S3BlobStore.
 type S3BlobStore struct {
 	Config S3BlobStoreConfig `json:"config"`
@@ -442,6 +464,9 @@ type S3BlobStore struct {
 	// Name A repository, user, blob store or token name, safe in a URL path segment.
 	Name Name            `json:"name"`
 	Type S3BlobStoreType `json:"type"`
+
+	// Usage What the blob store holds, a blob shared by several assets counted once.
+	Usage *BlobStoreUsage `json:"usage,omitempty"`
 }
 
 // S3BlobStoreType defines model for S3BlobStore.Type.
