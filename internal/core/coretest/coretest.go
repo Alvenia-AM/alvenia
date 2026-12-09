@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/alvenia-am/alvenia/internal/auth"
@@ -53,7 +55,8 @@ func New(
 	if _, err := authn.CreateUser(ctx, "admin", AdminPassword, true); err != nil {
 		t.Fatal(err)
 	}
-	handler, err := server.New(t.Context(), pool, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), formats...)
+	// The blob root holds every t.TempDir, where the tests create their file blob stores.
+	handler, err := server.New(t.Context(), pool, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), filepath.Clean(os.TempDir()), formats...)
 	if err != nil {
 		t.Fatal(err)
 	}

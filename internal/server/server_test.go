@@ -39,7 +39,7 @@ func TestTheLiveUpdatesStopWithTheirContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
-	srv, err := server.New(ctx, pool, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv, err := server.New(ctx, pool, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -61,6 +61,9 @@ const (
 	Write Permission = "write"
 )
 
+// Permissions are the permissions that may be granted, weakest first.
+var Permissions = []Permission{Read, Write}
+
 // Credential is what a caller authenticated with.
 type Credential string
 
@@ -362,7 +365,7 @@ func keepAnAdministrator(
 		return fmt.Errorf("lock the administrators: %w", err)
 	}
 	if len(admins) == 1 && admins[0] == userID {
-		return fmt.Errorf("user %d is the last administrator: %w", userID, meta.ErrConflict)
+		return fmt.Errorf("%w: this user is the last administrator: make another one first", meta.ErrConflict)
 	}
 	return nil
 }

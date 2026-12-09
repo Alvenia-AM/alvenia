@@ -1180,7 +1180,7 @@ type ClientInterface interface {
 
 	// DeleteRepository Delete a repository and what it holds.
 	//
-	// Refused while the repository is a member of a group.
+	// The repository also leaves the groups it belongs to; their other members keep their order.
 	//
 	// Corresponds with DELETE /repositories/{name} (the `DeleteRepository` operationId).
 	DeleteRepository(ctx context.Context, name RepositoryName, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1554,7 +1554,7 @@ func (c *Client) CreateRepository(ctx context.Context, body CreateRepositoryJSON
 
 // DeleteRepository Delete a repository and what it holds.
 //
-// Refused while the repository is a member of a group.
+// The repository also leaves the groups it belongs to; their other members keep their order.
 //
 // Corresponds with DELETE /repositories/{name} (the `DeleteRepository` operationId).
 func (c *Client) DeleteRepository(ctx context.Context, name RepositoryName, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -2906,7 +2906,7 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteRepositoryWithResponse Delete a repository and what it holds.
 	//
-	// Refused while the repository is a member of a group.
+	// The repository also leaves the groups it belongs to; their other members keep their order.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -5032,7 +5032,7 @@ func (c *ClientWithResponses) CreateRepositoryWithResponse(ctx context.Context, 
 
 // DeleteRepositoryWithResponse Delete a repository and what it holds.
 //
-// Refused while the repository is a member of a group.
+// The repository also leaves the groups it belongs to; their other members keep their order.
 //
 // Returns a wrapper object for the known response body format(s).
 //

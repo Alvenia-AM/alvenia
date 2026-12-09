@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/alvenia-am/alvenia/internal/admin"
 	"github.com/alvenia-am/alvenia/internal/auth"
 	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/live"
@@ -57,10 +58,16 @@ func New(
 	return &UI{db: db, auth: authn, hub: hub, logger: logger, pages: pages}, nil
 }
 
-// parsePage parses one page over the shared layout and partials.
+// parsePage parses one page over the shared layout and partials, and the frames it is drawn in.
 func parsePage(
 	name string,
+	frames ...string,
 ) (*template.Template, error) {
+	patterns := []string{"templates/layout.html", "templates/partials.html"}
+	for _, f := range frames {
+		patterns = append(patterns, "templates/"+f+".html")
+	}
+	patterns = append(patterns, "templates/"+name+".html")
 	return template.New("layout.html").Funcs(template.FuncMap{
 		"size":       humanSize,
 		"formatIcon": formatIcon,
@@ -80,7 +87,31 @@ func parsePage(
 		},
 		"path":    escapePath,
 		"section": section,
-	}).ParseFS(files, "templates/layout.html", "templates/partials.html", "templates/"+name+".html")
+		"adminSection": func(page string) string {
+			return adminSections[page]
+		},
+		"adminMenu": func() []adminEntry {
+			return adminMenu
+		},
+		"ageUnits": func() []ageUnit {
+			return ageUnits
+		},
+		"minPassword": func() int {
+			return admin.MinPassword
+		},
+		"count": count,
+	}).ParseFS(files, patterns...)
+}
+
+// count says how many of a thing there are, the noun in the plural but for one.
+func count(
+	n int64,
+	noun string,
+) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return strconv.FormatInt(n, 10) + " " + noun + "s"
 }
 
 // statCard is one figure of the home page.
@@ -130,9 +161,11 @@ func initial(
 func section(
 	page string,
 ) string {
-	switch page {
-	case "browse", "asset":
+	switch {
+	case page == "browse" || page == "asset":
 		return "repositories"
+	case adminSections[page] != "":
+		return "admin"
 	default:
 		return page
 	}
@@ -200,6 +233,8 @@ type page struct {
 	Page  string
 	Data  any
 	Error string
+	// Done confirms what the form that led here did.
+	Done string
 }
 
 func (u *UI) render(

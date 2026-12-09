@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -37,7 +39,7 @@ func newAdmin(
 	if _, err := db.CreateBlobStore(ctx, meta.BlobStore{Name: "default", Type: "file", Config: []byte(`{"path": "` + t.TempDir() + `"}`)}); err != nil {
 		t.Fatal(err)
 	}
-	a := New(db, authn, svc)
+	a := New(db, authn, svc, filepath.Clean(os.TempDir()))
 	if _, err := a.CreateRepository(ctx, RepositorySpec{Name: "files", Format: "raw", Type: "hosted", BlobStore: "default"}); err != nil {
 		t.Fatal(err)
 	}
@@ -122,6 +124,20 @@ func TestGroupsAndTheirMembers(t *testing.T) {
 	if _, err := a.SetMembers(ctx, "nope", nil); !errors.Is(err, meta.ErrNotFound) {
 		t.Errorf("members of an unknown group = %v, want ErrNotFound", err)
 	}
+
+	// The candidates are exactly what SetMembers accepts: the format's repositories, groups included, but itself.
+	if _, err := a.CreateRepository(ctx, RepositorySpec{Name: "jars", Format: "maven2", Type: "hosted", BlobStore: "default"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := a.Candidates(ctx, group); err != nil || !slices.Equal(got, []string{"files", "upstream"}) {
+		t.Errorf("candidates of all = %v, %v, want files and upstream", got, err)
+	}
+	if got, _ := a.Candidates(ctx, meta.Repository{Format: "raw"}); !slices.Equal(got, []string{"all", "files", "upstream"}) {
+		t.Errorf("candidates of a new raw group = %v, want every raw repository", got)
+	}
+	if _, err := a.SetMembers(ctx, "all", []string{"jars"}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a member of another format = %v, want ErrInvalid", err)
+	}
 }
 
 func TestUsersAndPermissions(t *testing.T) {
@@ -175,8 +191,14 @@ func TestAStarterSetIsAHostedAProxyAndTheirGroup(t *testing.T) {
 		t.Errorf("members = %+v", members)
 	}
 
-	if got := a.StarterFormats(); !slices.Equal(got, []string{"maven2"}) {
-		t.Errorf("StarterFormats = %v, want the only served format with a public registry", got)
+	// Offered for a served format with a public registry only: maven2, not raw (no registry) nor npm (not served).
+	if names, ok := a.Starter("maven2"); !ok || names.Group != "maven-all" {
+		t.Errorf("Starter(maven2) = %+v, %v", names, ok)
+	}
+	for _, f := range []string{"raw", "npm"} {
+		if _, ok := a.Starter(f); ok {
+			t.Errorf("Starter(%s) is offered", f)
+		}
 	}
 	if _, err := a.CreateStarterSet(ctx, "raw", "default"); !errors.Is(err, ErrInvalid) {
 		t.Errorf("a format without public registry = %v, want ErrInvalid", err)

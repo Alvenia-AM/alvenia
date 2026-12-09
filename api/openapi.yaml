@@ -226,7 +226,7 @@ paths:
     delete:
       operationId: deleteRepository
       summary: Delete a repository and what it holds.
-      description: Refused while the repository is a member of a group.
+      description: The repository also leaves the groups it belongs to; their other members keep their order.
       tags: [repositories]
       responses:
         "204":

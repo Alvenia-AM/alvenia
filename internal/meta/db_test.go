@@ -200,8 +200,25 @@ func TestListingAndDeletingRepositories(t *testing.T) {
 	if len(repos) != 2 || repos[0] != g || repos[1] != b {
 		t.Errorf("Repositories = %+v, want a then b", repos)
 	}
-	if err := db.DeleteRepository(ctx, b.ID); !errors.Is(err, ErrConflict) {
-		t.Errorf("deleting a group member = %v, want ErrConflict", err)
+	// A deleted member leaves its groups; the others keep their place.
+	c, err := db.CreateRepository(ctx, Repository{Name: "c", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetGroupMembers(ctx, g.ID, []int64{b.ID, c.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if groups, err := db.GroupsOf(ctx, b.ID); err != nil || len(groups) != 1 || groups[0] != "a" {
+		t.Errorf("GroupsOf(b) = %v, %v, want [a]", groups, err)
+	}
+	if err := db.DeleteRepository(ctx, b.ID); err != nil {
+		t.Fatalf("deleting a group member = %v", err)
+	}
+	if members, _ := db.GroupMembers(ctx, g.ID); len(members) != 1 || members[0].ID != c.ID {
+		t.Errorf("members after deleting b = %+v, want c alone", members)
+	}
+	if err := db.DeleteRepository(ctx, c.ID); err != nil {
+		t.Fatal(err)
 	}
 	if err := db.DeleteRepository(ctx, g.ID); err != nil {
 		t.Fatal(err)
@@ -209,7 +226,10 @@ func TestListingAndDeletingRepositories(t *testing.T) {
 	if err := db.DeleteRepository(ctx, g.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("deleting a missing repository = %v, want ErrNotFound", err)
 	}
-	if _, err := db.CreateRepository(ctx, Repository{Name: "b", Format: "raw", Type: Hosted, BlobStoreID: bs.ID}); !errors.Is(err, ErrConflict) {
+	if _, err := db.CreateRepository(ctx, Repository{Name: "d", Format: "raw", Type: Hosted, BlobStoreID: bs.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateRepository(ctx, Repository{Name: "d", Format: "raw", Type: Hosted, BlobStoreID: bs.ID}); !errors.Is(err, ErrConflict) {
 		t.Errorf("duplicate name = %v, want ErrConflict", err)
 	}
 	stores, err := db.BlobStores(ctx)

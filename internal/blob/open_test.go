@@ -30,8 +30,9 @@ func TestOpen(t *testing.T) {
 		"invalid file json": {"file", `{`},
 		"invalid s3 json":   {"s3", `[]`},
 	} {
-		if _, err := Open(c[0], []byte(c[1])); err == nil {
-			t.Errorf("%s was accepted", name)
+		// A refused store is a nil Store, not a Store holding a nil pointer.
+		if s, err := Open(c[0], []byte(c[1])); err == nil || s != nil {
+			t.Errorf("%s = %#v, %v, want a nil store and an error", name, s, err)
 		}
 	}
 }

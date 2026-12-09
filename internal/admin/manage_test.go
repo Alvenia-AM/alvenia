@@ -22,9 +22,14 @@ func TestARepositoryUpdateKeepsWhatItIs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	hosted, err := a.UpdateRepository(ctx, "files", RepositorySettings{Type: "hosted", AnonymousRead: true, CleanupUnusedDays: 30})
+	thirty, tooLong := 30, MaxCleanupUnusedDays+1
+	hosted, err := a.UpdateRepository(ctx, "files", RepositorySettings{Type: "hosted", AnonymousRead: true, CleanupUnusedDays: &thirty})
 	if err != nil || !hosted.AnonymousRead || hosted.CleanupUnusedDays != 30 || hosted.BlobStoreID == 0 {
 		t.Errorf("hosted = %+v, %v", hosted, err)
+	}
+	// Left out, the cleanup stays as it is.
+	if kept, err := a.UpdateRepository(ctx, "files", RepositorySettings{Type: "hosted"}); err != nil || kept.CleanupUnusedDays != 30 || kept.AnonymousRead {
+		t.Errorf("without a cleanup = %+v, %v, want 30 days kept", kept, err)
 	}
 	age := time.Minute
 	proxy, err := a.UpdateRepository(ctx, "mirror", RepositorySettings{Type: "proxy", RemoteURL: "https://example.com/", MetadataMaxAge: &age})
@@ -46,7 +51,7 @@ func TestARepositoryUpdateKeepsWhatItIs(t *testing.T) {
 		"another type":     {"files", RepositorySettings{Type: "proxy", RemoteURL: "https://example.org/"}},
 		"a remote":         {"files", RepositorySettings{Type: "hosted", RemoteURL: "https://example.org/"}},
 		"a bad remote":     {"mirror", RepositorySettings{Type: "proxy", RemoteURL: "ftp://example.org/"}},
-		"a long cleanup":   {"files", RepositorySettings{Type: "hosted", CleanupUnusedDays: MaxCleanupUnusedDays + 1}},
+		"a long cleanup":   {"files", RepositorySettings{Type: "hosted", CleanupUnusedDays: &tooLong}},
 		"a group's remote": {"all", RepositorySettings{Type: "group", RemoteURL: "https://example.org/"}},
 	} {
 		if _, err := a.UpdateRepository(ctx, c.repo, c.settings); !errors.Is(err, ErrInvalid) {

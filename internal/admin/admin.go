@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -43,21 +44,21 @@ func ValidName(
 	return nameRe.MatchString(name)
 }
 
-// minPassword is the shortest password a user may be given.
-const minPassword = 12
+// MinPassword is the shortest password a user may be given, in characters.
+const MinPassword = 12
 
 // checkPassword counts characters, not bytes, as the contract's minLength does.
 func checkPassword(
 	password string,
 ) error {
-	if utf8.RuneCountInString(password) < minPassword {
-		return Invalid("password must have at least %d characters", minPassword)
+	if utf8.RuneCountInString(password) < MinPassword {
+		return Invalid("password must have at least %d characters", MinPassword)
 	}
 	return nil
 }
 
-// defaultMetadataMaxAge is how long a proxy trusts a cached index when the request sets none.
-const defaultMetadataMaxAge = 24 * time.Hour
+// DefaultMetadataMaxAge is how long a proxy trusts a cached index when the request sets none.
+const DefaultMetadataMaxAge = 24 * time.Hour
 
 // MaxMetadataMaxAge bounds how long a proxy trusts a cached index.
 const MaxMetadataMaxAge = 365 * 24 * time.Hour
@@ -96,15 +97,19 @@ type Admin struct {
 	db   *meta.DB
 	auth *auth.Service
 	svc  *core.Service
+	// blobRoot is the directory a file blob store must be created in.
+	blobRoot string
 }
 
-// New builds the rules over the metadata, the users and the served formats.
+// New builds the rules over the metadata, the users and the served formats; a file blob store is created
+// only under blobRoot, and not at all when blobRoot is not an absolute path.
 func New(
 	db *meta.DB,
 	authn *auth.Service,
 	svc *core.Service,
+	blobRoot string,
 ) *Admin {
-	return &Admin{db: db, auth: authn, svc: svc}
+	return &Admin{db: db, auth: authn, svc: svc, blobRoot: filepath.Clean(blobRoot)}
 }
 
 // RepositorySpec describes a repository to create, by names rather than ids.
@@ -123,11 +128,12 @@ type RepositorySpec struct {
 
 // RepositorySettings is what may change on a repository; MetadataMaxAge is nil for the default.
 type RepositorySettings struct {
-	Type              string
-	RemoteURL         string
-	MetadataMaxAge    *time.Duration
-	AnonymousRead     bool
-	CleanupUnusedDays int
+	Type           string
+	RemoteURL      string
+	MetadataMaxAge *time.Duration
+	AnonymousRead  bool
+	// CleanupUnusedDays is nil to keep the stored cleanup.
+	CleanupUnusedDays *int
 }
 
 // UpdateRepository replaces the settings of the repository called name, checked by the rules of its creation;
@@ -151,7 +157,10 @@ func (a *Admin) UpdateRepository(
 		RemoteURL:         settings.RemoteURL,
 		MetadataMaxAge:    settings.MetadataMaxAge,
 		AnonymousRead:     settings.AnonymousRead,
-		CleanupUnusedDays: settings.CleanupUnusedDays,
+		CleanupUnusedDays: current.CleanupUnusedDays,
+	}
+	if settings.CleanupUnusedDays != nil {
+		spec.CleanupUnusedDays = *settings.CleanupUnusedDays
 	}
 	if current.Type != meta.Group {
 		store, err := a.db.BlobStore(ctx, current.BlobStoreID)
@@ -207,7 +216,7 @@ func (a *Admin) repository(
 		Format:            spec.Format,
 		Type:              meta.RepositoryType(spec.Type),
 		RemoteURL:         spec.RemoteURL,
-		MetadataMaxAge:    defaultMetadataMaxAge,
+		MetadataMaxAge:    DefaultMetadataMaxAge,
 		AnonymousRead:     spec.AnonymousRead,
 		CleanupUnusedDays: spec.CleanupUnusedDays,
 	}
@@ -289,15 +298,44 @@ func (a *Admin) members(
 		if err != nil {
 			return nil, Invalid("member %s: %v", name, err)
 		}
-		if m.Format != group.Format {
-			return nil, Invalid("member %s is %s, the group is %s", name, m.Format, group.Format)
-		}
-		if m.Name == group.Name {
-			return nil, Invalid("a group cannot contain itself")
+		if err := memberRefusal(group, m); err != nil {
+			return nil, err
 		}
 		ids = append(ids, m.ID)
 	}
 	return ids, nil
+}
+
+// memberRefusal says why m cannot be a member of group, or nil when it can.
+func memberRefusal(
+	group meta.Repository,
+	m meta.Repository,
+) error {
+	if m.Format != group.Format {
+		return Invalid("member %s is %s, the group is %s", m.Name, m.Format, group.Format)
+	}
+	if m.Name == group.Name {
+		return Invalid("a group cannot contain itself")
+	}
+	return nil
+}
+
+// Candidates names the repositories group may take as members; a group still to create has no name yet.
+func (a *Admin) Candidates(
+	ctx context.Context,
+	group meta.Repository,
+) ([]string, error) {
+	repos, err := a.db.Repositories(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, r := range repos {
+		if memberRefusal(group, r) == nil {
+			names = append(names, r.Name)
+		}
+	}
+	return names, nil
 }
 
 // SetMembers replaces the members of a group, in resolution order.
@@ -320,8 +358,8 @@ func (a *Admin) SetMembers(
 	return group, a.db.SetGroupMembers(ctx, group.ID, ids)
 }
 
-// DeleteRepository removes the repository called name with its components and assets; its blobs wait for
-// the orphan purge, and a repository still in a group is refused, naming the groups.
+// DeleteRepository removes the repository called name with its components and assets, and takes it out of
+// the groups it belongs to; its blobs wait for the orphan purge.
 func (a *Admin) DeleteRepository(
 	ctx context.Context,
 	name string,
@@ -330,37 +368,7 @@ func (a *Admin) DeleteRepository(
 	if err != nil {
 		return err
 	}
-	err = a.db.DeleteRepository(ctx, repo.ID)
-	if !errors.Is(err, meta.ErrConflict) {
-		return err
-	}
-	groups, err := a.groupsOf(ctx, name)
-	if err != nil {
-		return err
-	}
-	return fmt.Errorf("%w: repository %s is a member of %s: remove it from the group first", meta.ErrConflict, name, strings.Join(groups, ", "))
-}
-
-// groupsOf names the groups that have the repository called name among their members.
-func (a *Admin) groupsOf(
-	ctx context.Context,
-	name string,
-) ([]string, error) {
-	repos, err := a.db.Repositories(ctx)
-	if err != nil {
-		return nil, err
-	}
-	members, err := a.db.GroupMemberNames(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var groups []string
-	for _, r := range repos {
-		if slices.Contains(members[r.ID], name) {
-			groups = append(groups, r.Name)
-		}
-	}
-	return groups, nil
+	return a.db.DeleteRepository(ctx, repo.ID)
 }
 
 // CreateUser checks the name and the password length, then creates the user.
@@ -467,16 +475,16 @@ func StarterNamesFor(
 	return st.names(), ok
 }
 
-// StarterFormats lists, sorted, the served formats CreateStarterSet knows a public registry for.
-func (a *Admin) StarterFormats() []string {
-	formats := make([]string, 0, len(starters))
-	for f := range starters {
-		if a.svc.HasFormat(f) {
-			formats = append(formats, f)
-		}
+// Starter names the starter set CreateStarterSet would create for format; ok is false unless the format is
+// served and has a public registry.
+func (a *Admin) Starter(
+	format string,
+) (StarterNames, bool) {
+	names, ok := StarterNamesFor(format)
+	if !ok || !a.svc.HasFormat(format) {
+		return StarterNames{}, false
 	}
-	slices.Sort(formats)
-	return formats
+	return names, true
 }
 
 // CreateStarterSet creates, for a format, the usual trio in blobStore: <prefix>-hosted for what is
@@ -521,8 +529,8 @@ func (a *Admin) Grant(
 	username string,
 	p auth.Permission,
 ) error {
-	if p != auth.Read && p != auth.Write {
-		return Invalid("permission must be %s or %s", auth.Read, auth.Write)
+	if !slices.Contains(auth.Permissions, p) {
+		return Invalid("permission must be one of %v", auth.Permissions)
 	}
 	repo, user, err := a.subjects(ctx, repository, username)
 	if err != nil {
