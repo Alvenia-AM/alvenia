@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: EUPL-1.2
+
+package admin
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/alvenia-am/alvenia/internal/auth"
+	"github.com/alvenia-am/alvenia/internal/meta"
+)
+
+func TestARepositoryUpdateKeepsWhatItIs(t *testing.T) {
+	a := newAdmin(t)
+	ctx := context.Background()
+	if _, err := a.CreateRepository(ctx, RepositorySpec{Name: "mirror", Format: "raw", Type: "proxy", BlobStore: "default", RemoteURL: "https://example.org/"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.CreateRepository(ctx, RepositorySpec{Name: "all", Format: "raw", Type: "group", Members: []string{"files", "mirror"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	hosted, err := a.UpdateRepository(ctx, "files", RepositorySettings{Type: "hosted", AnonymousRead: true, CleanupUnusedDays: 30})
+	if err != nil || !hosted.AnonymousRead || hosted.CleanupUnusedDays != 30 || hosted.BlobStoreID == 0 {
+		t.Errorf("hosted = %+v, %v", hosted, err)
+	}
+	age := time.Minute
+	proxy, err := a.UpdateRepository(ctx, "mirror", RepositorySettings{Type: "proxy", RemoteURL: "https://example.com/", MetadataMaxAge: &age})
+	if err != nil || proxy.RemoteURL != "https://example.com/" || proxy.MetadataMaxAge != age {
+		t.Errorf("proxy = %+v, %v", proxy, err)
+	}
+	if _, err := a.UpdateRepository(ctx, "all", RepositorySettings{Type: "group", AnonymousRead: true}); err != nil {
+		t.Fatal(err)
+	}
+	group, _ := a.db.RepositoryByName(ctx, "all")
+	if members, _ := a.db.GroupMembers(ctx, group.ID); len(members) != 2 {
+		t.Errorf("group members after update = %d, want them kept", len(members))
+	}
+
+	for name, c := range map[string]struct {
+		repo     string
+		settings RepositorySettings
+	}{
+		"another type":     {"files", RepositorySettings{Type: "proxy", RemoteURL: "https://example.org/"}},
+		"a remote":         {"files", RepositorySettings{Type: "hosted", RemoteURL: "https://example.org/"}},
+		"a bad remote":     {"mirror", RepositorySettings{Type: "proxy", RemoteURL: "ftp://example.org/"}},
+		"a long cleanup":   {"files", RepositorySettings{Type: "hosted", CleanupUnusedDays: MaxCleanupUnusedDays + 1}},
+		"a group's remote": {"all", RepositorySettings{Type: "group", RemoteURL: "https://example.org/"}},
+	} {
+		if _, err := a.UpdateRepository(ctx, c.repo, c.settings); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s = %v, want ErrInvalid", name, err)
+		}
+	}
+	if _, err := a.UpdateRepository(ctx, "nope", RepositorySettings{Type: "hosted"}); !errors.Is(err, meta.ErrNotFound) {
+		t.Errorf("unknown = %v, want ErrNotFound", err)
+	}
+}
+
+func TestUsersAreChangedReadAndDeletedByName(t *testing.T) {
+	a := newAdmin(t)
+	ctx := context.Background()
+	if err := a.CreateUser(ctx, "root", "root-long-password", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.CreateUser(ctx, "dev", "dev-long-password", false); err != nil {
+		t.Fatal(err)
+	}
+	short := "short"
+	if _, err := a.UpdateUser(ctx, "dev", false, &short); !errors.Is(err, ErrInvalid) {
+		t.Errorf("short password = %v, want ErrInvalid", err)
+	}
+	if _, err := a.UpdateUser(ctx, "nope", false, nil); !errors.Is(err, meta.ErrNotFound) {
+		t.Errorf("unknown user = %v, want ErrNotFound", err)
+	}
+	u, err := a.UpdateUser(ctx, "dev", true, nil)
+	if err != nil || !u.Admin || u.Username != "dev" {
+		t.Errorf("promote = %+v, %v", u, err)
+	}
+
+	if err := a.Grant(ctx, "files", "dev", auth.Write); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := a.Permission(ctx, "files", "dev"); err != nil || p != auth.Write {
+		t.Errorf("permission = %q, %v", p, err)
+	}
+	if perms, err := a.Permissions(ctx, "files"); err != nil || len(perms) != 1 || perms[0] != (auth.UserPermission{Username: "dev", Permission: auth.Write}) {
+		t.Errorf("permissions = %+v, %v", perms, err)
+	}
+	if _, err := a.Permissions(ctx, "nope"); !errors.Is(err, meta.ErrNotFound) {
+		t.Errorf("permissions of unknown repository = %v, want ErrNotFound", err)
+	}
+	if _, err := a.Permission(ctx, "files", "root"); !errors.Is(err, meta.ErrNotFound) {
+		t.Errorf("no permission = %v, want ErrNotFound", err)
+	}
+
+	if err := a.DeleteUser(ctx, "dev"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.DeleteUser(ctx, "dev"); !errors.Is(err, meta.ErrNotFound) {
+		t.Errorf("delete again = %v, want ErrNotFound", err)
+	}
+	if perms, _ := a.Permissions(ctx, "files"); len(perms) != 0 {
+		t.Errorf("permissions after deleting their holder = %+v", perms)
+	}
+}

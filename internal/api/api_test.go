@@ -151,6 +151,8 @@ type repositoryView struct {
 	BlobStore             string   `json:"blob_store"`
 	RemoteURL             string   `json:"remote_url"`
 	MetadataMaxAgeSeconds int      `json:"metadata_max_age_seconds"`
+	AnonymousRead         bool     `json:"anonymous_read"`
+	CleanupUnusedDays     int      `json:"cleanup_unused_days"`
 	Members               []string `json:"members"`
 	URL                   string   `json:"url"`
 }
@@ -296,7 +298,7 @@ func TestAnInvalidNameInThePathIsRefused(t *testing.T) {
 
 func TestAWrongMethodListsTheAllowedOnes(t *testing.T) {
 	env := newEnv(t)
-	for path, want := range map[string]string{"/api/v1/users": "GET, POST", "/api/v1/repositories/files": "GET, DELETE"} {
+	for path, want := range map[string]string{"/api/v1/users": "GET, POST", "/api/v1/repositories/files": "GET, PUT, DELETE"} {
 		r := env.Do(t, http.MethodPatch, path, nil, nil)
 		if r.Status != http.StatusMethodNotAllowed || r.Header.Get("Allow") != want {
 			t.Errorf("PATCH %s = %d, Allow %q, want 405 with %q", path, r.Status, r.Header.Get("Allow"), want)

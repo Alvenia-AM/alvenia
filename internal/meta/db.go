@@ -71,6 +71,54 @@ func (db *DB) BlobStore(
 	return s, nil
 }
 
+// BlobStoreByName returns a storage backend by name.
+func (db *DB) BlobStoreByName(
+	ctx context.Context,
+	name string,
+) (BlobStore, error) {
+	var s BlobStore
+	err := db.pool.QueryRow(ctx, `SELECT id, name, type, config FROM blob_stores WHERE name = $1`, name).
+		Scan(&s.ID, &s.Name, &s.Type, &s.Config)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return BlobStore{}, fmt.Errorf("blob store %s: %w", name, ErrNotFound)
+	}
+	if err != nil {
+		return BlobStore{}, fmt.Errorf("read blob store %s: %w", name, err)
+	}
+	return s, nil
+}
+
+// UpdateBlobStoreConfig replaces the configuration of a storage backend.
+func (db *DB) UpdateBlobStoreConfig(
+	ctx context.Context,
+	id int64,
+	config []byte,
+) error {
+	tag, err := db.pool.Exec(ctx, `UPDATE blob_stores SET config = $2 WHERE id = $1`, id, config)
+	if err != nil {
+		return fmt.Errorf("update blob store %d: %w", id, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("blob store %d: %w", id, ErrNotFound)
+	}
+	return nil
+}
+
+// DeleteBlobStore removes a storage backend; the schema refuses while a repository uses it or a blob is recorded in it.
+func (db *DB) DeleteBlobStore(
+	ctx context.Context,
+	id int64,
+) error {
+	tag, err := db.pool.Exec(ctx, `DELETE FROM blob_stores WHERE id = $1`, id)
+	if err != nil {
+		return fmt.Errorf("delete blob store %d: %w", id, Conflict(err))
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("blob store %d: %w", id, ErrNotFound)
+	}
+	return nil
+}
+
 // BlobStores lists the storage backends by name.
 func (db *DB) BlobStores(
 	ctx context.Context,
@@ -191,6 +239,23 @@ func (db *DB) DeleteRepository(
 	}
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("repository %d: %w", id, ErrNotFound)
+	}
+	return nil
+}
+
+// UpdateRepository replaces the settings that may change: remote, index max age, anonymous read and cleanup.
+func (db *DB) UpdateRepository(
+	ctx context.Context,
+	r Repository,
+) error {
+	tag, err := db.pool.Exec(ctx, `UPDATE repositories
+		SET remote_url = $2, metadata_max_age_seconds = $3, anonymous_read = $4, cleanup_unused_days = $5 WHERE id = $1`,
+		r.ID, nullable(r.RemoteURL), int(r.MetadataMaxAge/time.Second), r.AnonymousRead, nullable(r.CleanupUnusedDays))
+	if err != nil {
+		return fmt.Errorf("update repository %d: %w", r.ID, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("repository %d: %w", r.ID, ErrNotFound)
 	}
 	return nil
 }

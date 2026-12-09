@@ -32,6 +32,65 @@ func (a *API) CreateUser(
 	return CreateUser201JSONResponse{Username: req.Body.Username, Admin: isAdmin}, nil
 }
 
+func (a *API) GetUser(
+	ctx context.Context,
+	req GetUserRequestObject,
+) (GetUserResponseObject, error) {
+	u, err := a.auth.UserByName(ctx, req.Username)
+	if err != nil {
+		return nil, err
+	}
+	return GetUser200JSONResponse{Username: u.Username, Admin: u.Admin}, nil
+}
+
+func (a *API) UpdateUser(
+	ctx context.Context,
+	req UpdateUserRequestObject,
+) (UpdateUserResponseObject, error) {
+	u, err := a.admin.UpdateUser(ctx, req.Username, req.Body.Admin, req.Body.Password)
+	if err != nil {
+		return nil, err
+	}
+	return UpdateUser200JSONResponse{Username: u.Username, Admin: u.Admin}, nil
+}
+
+func (a *API) DeleteUser(
+	ctx context.Context,
+	req DeleteUserRequestObject,
+) (DeleteUserResponseObject, error) {
+	if err := a.admin.DeleteUser(ctx, req.Username); err != nil {
+		return nil, err
+	}
+	return DeleteUser204Response{}, nil
+}
+
+// ListTokens lists the caller's own tokens, never another user's.
+func (a *API) ListTokens(
+	ctx context.Context,
+	_ ListTokensRequestObject,
+) (ListTokensResponseObject, error) {
+	tokens, err := a.auth.Tokens(ctx, principal(ctx).UserID)
+	if err != nil {
+		return nil, err
+	}
+	views := make(ListTokens200JSONResponse, len(tokens))
+	for i, t := range tokens {
+		views[i] = TokenInfo{Name: t.Name, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt}
+	}
+	return views, nil
+}
+
+// RevokeToken revokes one of the caller's own tokens.
+func (a *API) RevokeToken(
+	ctx context.Context,
+	req RevokeTokenRequestObject,
+) (RevokeTokenResponseObject, error) {
+	if err := a.auth.RevokeToken(ctx, principal(ctx).UserID, req.Token); err != nil {
+		return nil, err
+	}
+	return RevokeToken204Response{}, nil
+}
+
 // CreateToken issues a token to the caller, never to another user.
 func (a *API) CreateToken(
 	ctx context.Context,

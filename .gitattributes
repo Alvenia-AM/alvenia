@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: EUPL-1.2
+# Generated from api/openapi.yaml and kept in Git for go get; collapsed in pull request diffs.
+*.gen.go linguist-generated=true

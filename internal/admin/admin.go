@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/alvenia-am/alvenia/internal/auth"
 	"github.com/alvenia-am/alvenia/internal/core"
@@ -44,6 +45,16 @@ func ValidName(
 
 // minPassword is the shortest password a user may be given.
 const minPassword = 12
+
+// checkPassword counts characters, not bytes, as the contract's minLength does.
+func checkPassword(
+	password string,
+) error {
+	if utf8.RuneCountInString(password) < minPassword {
+		return Invalid("password must have at least %d characters", minPassword)
+	}
+	return nil
+}
 
 // defaultMetadataMaxAge is how long a proxy trusts a cached index when the request sets none.
 const defaultMetadataMaxAge = 24 * time.Hour
@@ -108,6 +119,56 @@ type RepositorySpec struct {
 	AnonymousRead     bool
 	CleanupUnusedDays int
 	Members           []string
+}
+
+// RepositorySettings is what may change on a repository; MetadataMaxAge is nil for the default.
+type RepositorySettings struct {
+	Type              string
+	RemoteURL         string
+	MetadataMaxAge    *time.Duration
+	AnonymousRead     bool
+	CleanupUnusedDays int
+}
+
+// UpdateRepository replaces the settings of the repository called name, checked by the rules of its creation;
+// its name, format, type, blob store and members stay as they are.
+func (a *Admin) UpdateRepository(
+	ctx context.Context,
+	name string,
+	settings RepositorySettings,
+) (meta.Repository, error) {
+	current, err := a.db.RepositoryByName(ctx, name)
+	if err != nil {
+		return meta.Repository{}, err
+	}
+	if settings.Type != string(current.Type) {
+		return meta.Repository{}, Invalid("repository %s is %s and its type never changes", name, current.Type)
+	}
+	spec := RepositorySpec{
+		Name:              current.Name,
+		Format:            current.Format,
+		Type:              string(current.Type),
+		RemoteURL:         settings.RemoteURL,
+		MetadataMaxAge:    settings.MetadataMaxAge,
+		AnonymousRead:     settings.AnonymousRead,
+		CleanupUnusedDays: settings.CleanupUnusedDays,
+	}
+	if current.Type != meta.Group {
+		store, err := a.db.BlobStore(ctx, current.BlobStoreID)
+		if err != nil {
+			return meta.Repository{}, err
+		}
+		spec.BlobStore = store.Name
+	}
+	repo, err := a.repository(ctx, spec)
+	if err != nil {
+		return meta.Repository{}, err
+	}
+	repo.ID = current.ID
+	if err := a.db.UpdateRepository(ctx, repo); err != nil {
+		return meta.Repository{}, err
+	}
+	return repo, nil
 }
 
 // CreateRepository checks spec, then creates the repository and, for a group, its members.
@@ -269,11 +330,46 @@ func (a *Admin) CreateUser(
 	if !ValidName(username) {
 		return Invalid("username %q must match %s", username, NamePattern)
 	}
-	if len(password) < minPassword {
-		return Invalid("password must have at least %d characters", minPassword)
+	if err := checkPassword(password); err != nil {
+		return err
 	}
 	_, err := a.auth.CreateUser(ctx, username, password, isAdmin)
 	return err
+}
+
+// UpdateUser sets whether the user called username is an administrator and, when password is given, replaces it.
+func (a *Admin) UpdateUser(
+	ctx context.Context,
+	username string,
+	isAdmin bool,
+	password *string,
+) (auth.Principal, error) {
+	if password != nil {
+		if err := checkPassword(*password); err != nil {
+			return auth.Principal{}, err
+		}
+	}
+	user, err := a.auth.UserByName(ctx, username)
+	if err != nil {
+		return auth.Principal{}, err
+	}
+	if err := a.auth.UpdateUser(ctx, user.UserID, isAdmin, password); err != nil {
+		return auth.Principal{}, err
+	}
+	user.Admin = isAdmin
+	return user, nil
+}
+
+// DeleteUser removes the user called username, with their tokens and permissions.
+func (a *Admin) DeleteUser(
+	ctx context.Context,
+	username string,
+) error {
+	user, err := a.auth.UserByName(ctx, username)
+	if err != nil {
+		return err
+	}
+	return a.auth.DeleteUser(ctx, user.UserID)
 }
 
 // IssueToken checks the name and the expiry, then issues a token to the caller and returns its value.
@@ -390,6 +486,31 @@ func (a *Admin) Grant(
 		return err
 	}
 	return a.auth.Grant(ctx, user.UserID, repo.ID, p)
+}
+
+// Permissions lists who holds a permission on the repository called name.
+func (a *Admin) Permissions(
+	ctx context.Context,
+	name string,
+) ([]auth.UserPermission, error) {
+	repo, err := a.db.RepositoryByName(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return a.auth.Permissions(ctx, repo.ID)
+}
+
+// Permission returns the permission of a user on a repository, both named, or meta.ErrNotFound.
+func (a *Admin) Permission(
+	ctx context.Context,
+	repository string,
+	username string,
+) (auth.Permission, error) {
+	repo, user, err := a.subjects(ctx, repository, username)
+	if err != nil {
+		return "", err
+	}
+	return a.auth.Permission(ctx, user.UserID, repo.ID)
 }
 
 // Revoke removes the permission of a user on a repository, both named.

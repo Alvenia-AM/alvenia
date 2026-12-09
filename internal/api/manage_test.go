@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: EUPL-1.2
+
+package api_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/alvenia-am/alvenia/internal/core/coretest"
+)
+
+func TestABlobStoreIsReadChangedAndDeleted(t *testing.T) {
+	env := newEnv(t)
+	ctx := context.Background()
+	call(t, env, http.MethodPost, "/api/v1/blob-stores", `{"name": "s3", "type": "s3", "config": {"endpoint": "s3.example.org", "bucket": "b", "prefix": "p/", "region": "us", "access_key": "id", "secret_key": "TOPSECRET", "insecure": true}}`, http.StatusCreated)
+	if body := call(t, env, http.MethodGet, "/api/v1/blob-stores/s3", "", http.StatusOK); strings.Contains(body, "TOPSECRET") || !strings.Contains(body, `"bucket":"b"`) {
+		t.Errorf("read = %s, want the bucket and no secret", body)
+	}
+
+	// Every setting is replaced, except the secret, kept when left out; where the data lives never moves.
+	call(t, env, http.MethodPut, "/api/v1/blob-stores/s3", `{"region": "eu", "access_key": "id2"}`, http.StatusOK)
+	stored := storedConfig(t, env, "s3")
+	want := map[string]any{"endpoint": "s3.example.org", "bucket": "b", "prefix": "p/", "region": "eu", "access_key": "id2", "secret_key": "TOPSECRET"}
+	if len(stored) != len(want) {
+		t.Errorf("stored = %v, want %v", stored, want)
+	}
+	for k, v := range want {
+		if stored[k] != v {
+			t.Errorf("stored %s = %v, want %v", k, stored[k], v)
+		}
+	}
+	call(t, env, http.MethodPut, "/api/v1/blob-stores/s3", `{"secret_key": "NEWSECRET"}`, http.StatusOK)
+	if got := storedConfig(t, env, "s3")["secret_key"]; got != "NEWSECRET" {
+		t.Errorf("secret after change = %v", got)
+	}
+	call(t, env, http.MethodPut, "/api/v1/blob-stores/s3", `{"bucket": "other"}`, http.StatusBadRequest)
+	call(t, env, http.MethodPut, "/api/v1/blob-stores/default", `{"region": "eu"}`, http.StatusBadRequest)
+	call(t, env, http.MethodPut, "/api/v1/blob-stores/nope", `{}`, http.StatusNotFound)
+
+	// A store in use, by a repository or by blobs a deleted repository left, stays.
+	call(t, env, http.MethodPost, "/api/v1/repositories", `{"name": "files", "format": "raw", "type": "hosted", "blob_store": "default"}`, http.StatusCreated)
+	call(t, env, http.MethodDelete, "/api/v1/blob-stores/default", "", http.StatusConflict)
+	call(t, env, http.MethodPost, "/api/v1/blob-stores", `{"name": "local", "type": "file", "config": {"path": "`+t.TempDir()+`"}}`, http.StatusCreated)
+	call(t, env, http.MethodPost, "/api/v1/repositories", `{"name": "tmp", "format": "raw", "type": "hosted", "blob_store": "local"}`, http.StatusCreated)
+	if r := env.Do(t, http.MethodPut, "/repository/tmp/file", strings.NewReader("x"), nil); r.Status != http.StatusCreated {
+		t.Fatalf("upload = %d", r.Status)
+	}
+	call(t, env, http.MethodDelete, "/api/v1/repositories/tmp", "", http.StatusNoContent)
+	call(t, env, http.MethodDelete, "/api/v1/blob-stores/local", "", http.StatusConflict)
+
+	call(t, env, http.MethodDelete, "/api/v1/blob-stores/s3", "", http.StatusNoContent)
+	call(t, env, http.MethodGet, "/api/v1/blob-stores/s3", "", http.StatusNotFound)
+	if _, err := env.DB.BlobStoreByName(ctx, "s3"); err == nil {
+		t.Error("the deleted store is still recorded")
+	}
+}
+
+func storedConfig(
+	t *testing.T,
+	env *coretest.Env,
+	name string,
+) map[string]any {
+	t.Helper()
+	s, err := env.DB.BlobStoreByName(context.Background(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config map[string]any
+	if err := json.Unmarshal(s.Config, &config); err != nil {
+		t.Fatal(err)
+	}
+	return config
+}
+
+func TestARepositoryChangesItsSettingsButNotWhatItIs(t *testing.T) {
+	env := newEnv(t)
+	call(t, env, http.MethodPost, "/api/v1/repositories", `{"name": "files", "format": "raw", "type": "hosted", "blob_store": "default"}`, http.StatusCreated)
+	call(t, env, http.MethodPost, "/api/v1/repositories", `{"name": "mirror", "format": "raw", "type": "proxy", "blob_store": "default", "remote_url": "https://example.org/"}`, http.StatusCreated)
+	call(t, env, http.MethodPost, "/api/v1/repositories", `{"name": "all", "format": "raw", "type": "group", "members": ["files", "mirror"]}`, http.StatusCreated)
+
+	var v repositoryView
+	read := func(body string) repositoryView {
+		t.Helper()
+		var r repositoryView
+		if err := json.Unmarshal([]byte(body), &r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	v = read(call(t, env, http.MethodPut, "/api/v1/repositories/files", `{"type": "hosted", "anonymous_read": true, "cleanup_unused_days": 30}`, http.StatusOK))
+	if !v.AnonymousRead || v.CleanupUnusedDays != 30 || v.BlobStore != "default" {
+		t.Errorf("hosted after update = %+v", v)
+	}
+	// A setting left out goes back to its default.
+	v = read(call(t, env, http.MethodPut, "/api/v1/repositories/files", `{"type": "hosted"}`, http.StatusOK))
+	if v.AnonymousRead || v.CleanupUnusedDays != 0 {
+		t.Errorf("hosted after reset = %+v", v)
+	}
+	v = read(call(t, env, http.MethodPut, "/api/v1/repositories/mirror", `{"type": "proxy", "remote_url": "https://example.com/", "metadata_max_age_seconds": 120}`, http.StatusOK))
+	if v.RemoteURL != "https://example.com/" || v.MetadataMaxAgeSeconds != 120 {
+		t.Errorf("proxy after update = %+v", v)
+	}
+	v = read(call(t, env, http.MethodPut, "/api/v1/repositories/all", `{"type": "group", "anonymous_read": true}`, http.StatusOK))
+	if !v.AnonymousRead || strings.Join(v.Members, ",") != "files,mirror" {
+		t.Errorf("group after update = %+v, its members must stay", v)
+	}
+
+	for name, body := range map[string]string{
+		"another type":     `{"type": "proxy", "remote_url": "https://example.org/"}`,
+		"its blob store":   `{"type": "hosted", "blob_store": "default"}`,
+		"its name":         `{"type": "hosted", "name": "renamed"}`,
+		"a bad cleanup":    `{"type": "hosted", "cleanup_unused_days": 36501}`,
+		"no type":          `{"anonymous_read": true}`,
+		"group membership": `{"type": "group", "members": ["files"]}`,
+	} {
+		path := "/api/v1/repositories/files"
+		if strings.Contains(body, "group") {
+			path = "/api/v1/repositories/all"
+		}
+		if r := env.Do(t, http.MethodPut, path, strings.NewReader(body), http.Header{"Content-Type": {"application/json"}}); r.Status != http.StatusBadRequest {
+			t.Errorf("changing %s = %d %s, want 400", name, r.Status, r.Body)
+		}
+	}
+	call(t, env, http.MethodPut, "/api/v1/repositories/mirror", `{"type": "proxy", "remote_url": "ftp://example.org/"}`, http.StatusBadRequest)
+	call(t, env, http.MethodPut, "/api/v1/repositories/nope", `{"type": "hosted"}`, http.StatusNotFound)
+}
+
+func TestPermissionsAreListedAndRead(t *testing.T) {
+	env := newEnv(t)
+	call(t, env, http.MethodPost, "/api/v1/repositories", `{"name": "files", "format": "raw", "type": "hosted", "blob_store": "default"}`, http.StatusCreated)
+	for _, u := range []string{"ops", "dev"} {
+		call(t, env, http.MethodPost, "/api/v1/users", `{"username": "`+u+`", "password": "a-long-password"}`, http.StatusCreated)
+	}
+	call(t, env, http.MethodPut, "/api/v1/repositories/files/permissions/dev", `{"permission": "read"}`, http.StatusNoContent)
+	call(t, env, http.MethodPut, "/api/v1/repositories/files/permissions/ops", `{"permission": "write"}`, http.StatusNoContent)
+
+	if got := call(t, env, http.MethodGet, "/api/v1/repositories/files/permissions", "", http.StatusOK); got != `[{"permission":"read","username":"dev"},{"permission":"write","username":"ops"}]`+"\n" {
+		t.Errorf("list = %s", got)
+	}
+	if got := call(t, env, http.MethodGet, "/api/v1/repositories/files/permissions/ops", "", http.StatusOK); !strings.Contains(got, `"permission":"write"`) {
+		t.Errorf("ops = %s", got)
+	}
+	call(t, env, http.MethodDelete, "/api/v1/repositories/files/permissions/dev", "", http.StatusNoContent)
+	call(t, env, http.MethodGet, "/api/v1/repositories/files/permissions/dev", "", http.StatusNotFound)
+	call(t, env, http.MethodGet, "/api/v1/repositories/nope/permissions", "", http.StatusNotFound)
+	call(t, env, http.MethodGet, "/api/v1/repositories/files/permissions/nobody", "", http.StatusNotFound)
+}
+
+func TestAUserIsReadChangedAndDeleted(t *testing.T) {
+	env := newEnv(t)
+	call(t, env, http.MethodPost, "/api/v1/users", `{"username": "dev", "password": "dev-password-long"}`, http.StatusCreated)
+	if got := call(t, env, http.MethodGet, "/api/v1/users/dev", "", http.StatusOK); !strings.Contains(got, `"admin":false`) {
+		t.Errorf("dev = %s", got)
+	}
+	if got := call(t, env, http.MethodPut, "/api/v1/users/dev", `{"admin": true}`, http.StatusOK); !strings.Contains(got, `"admin":true`) {
+		t.Errorf("dev promoted = %s", got)
+	}
+	call(t, env, http.MethodPut, "/api/v1/users/dev", `{"admin": false, "password": "short"}`, http.StatusBadRequest)
+	call(t, env, http.MethodPut, "/api/v1/users/dev", `{"admin": false, "password": "dev-new-password"}`, http.StatusOK)
+
+	env.User, env.Password = "dev", "dev-password-long"
+	call(t, env, http.MethodGet, "/api/v1/me/tokens", "", http.StatusUnauthorized)
+	env.Password = "dev-new-password"
+	call(t, env, http.MethodGet, "/api/v1/me/tokens", "", http.StatusOK)
+	call(t, env, http.MethodPost, "/api/v1/me/tokens", `{"name": "ci"}`, http.StatusCreated)
+	// Managing is for administrators only.
+	call(t, env, http.MethodGet, "/api/v1/users/admin", "", http.StatusForbidden)
+	call(t, env, http.MethodPut, "/api/v1/users/dev", `{"admin": true}`, http.StatusForbidden)
+	call(t, env, http.MethodDelete, "/api/v1/blob-stores/default", "", http.StatusForbidden)
+	call(t, env, http.MethodPut, "/api/v1/repositories/files", `{"type": "hosted"}`, http.StatusForbidden)
+	call(t, env, http.MethodGet, "/api/v1/repositories/files/permissions", "", http.StatusForbidden)
+
+	// A user holding a token and a permission is deleted with them.
+	env.User, env.Password = "admin", coretest.AdminPassword
+	call(t, env, http.MethodPost, "/api/v1/repositories", `{"name": "files", "format": "raw", "type": "hosted", "blob_store": "default"}`, http.StatusCreated)
+	call(t, env, http.MethodPut, "/api/v1/repositories/files/permissions/dev", `{"permission": "read"}`, http.StatusNoContent)
+	call(t, env, http.MethodDelete, "/api/v1/users/dev", "", http.StatusNoContent)
+	if got := call(t, env, http.MethodGet, "/api/v1/repositories/files/permissions", "", http.StatusOK); got != "[]\n" {
+		t.Errorf("permissions after deleting their holder = %s", got)
+	}
+	call(t, env, http.MethodGet, "/api/v1/users/dev", "", http.StatusNotFound)
+	call(t, env, http.MethodDelete, "/api/v1/users/dev", "", http.StatusNotFound)
+
+	// The only administrator keeps the role and cannot be deleted, until another one exists.
+	call(t, env, http.MethodPut, "/api/v1/users/admin", `{"admin": false}`, http.StatusConflict)
+	call(t, env, http.MethodDelete, "/api/v1/users/admin", "", http.StatusConflict)
+	call(t, env, http.MethodPost, "/api/v1/users", `{"username": "root", "password": "root-password-long", "admin": true}`, http.StatusCreated)
+	call(t, env, http.MethodPut, "/api/v1/users/admin", `{"admin": false}`, http.StatusOK)
+}
+
+func TestTokensAreListedAndRevokedByTheirOwner(t *testing.T) {
+	env := newEnv(t)
+	call(t, env, http.MethodPost, "/api/v1/users", `{"username": "dev", "password": "dev-password-long"}`, http.StatusCreated)
+	env.User, env.Password = "dev", "dev-password-long"
+	var ci struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal([]byte(call(t, env, http.MethodPost, "/api/v1/me/tokens", `{"name": "ci"}`, http.StatusCreated)), &ci); err != nil {
+		t.Fatal(err)
+	}
+	call(t, env, http.MethodPost, "/api/v1/me/tokens", `{"name": "cd"}`, http.StatusCreated)
+
+	listed := call(t, env, http.MethodGet, "/api/v1/me/tokens", "", http.StatusOK)
+	var tokens []struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal([]byte(listed), &tokens); err != nil {
+		t.Fatal(err)
+	}
+	if len(tokens) != 2 || tokens[0].Name != "cd" || tokens[1].Name != "ci" || strings.Contains(listed, ci.Token) {
+		t.Errorf("list = %s, want cd and ci without their values", listed)
+	}
+
+	env.User, env.Password = "admin", coretest.AdminPassword
+	if got := call(t, env, http.MethodGet, "/api/v1/me/tokens", "", http.StatusOK); got != "[]\n" {
+		t.Errorf("the admin sees %s, want only their own tokens", got)
+	}
+	call(t, env, http.MethodDelete, "/api/v1/me/tokens/ci", "", http.StatusNotFound)
+
+	env.User, env.Password = "dev", "dev-password-long"
+	call(t, env, http.MethodDelete, "/api/v1/me/tokens/ci", "", http.StatusNoContent)
+	call(t, env, http.MethodDelete, "/api/v1/me/tokens/ci", "", http.StatusNotFound)
+	env.User = ""
+	if r := env.Do(t, http.MethodGet, "/api/v1/me/tokens", nil, http.Header{"Authorization": {"Bearer " + ci.Token}}); r.Status != http.StatusUnauthorized {
+		t.Errorf("revoked token = %d, want 401", r.Status)
+	}
+}

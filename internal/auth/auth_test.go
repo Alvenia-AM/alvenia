@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/alvenia-am/alvenia/internal/auth"
+	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/core/coretest"
 	"github.com/alvenia-am/alvenia/internal/format/raw"
 	"github.com/alvenia-am/alvenia/internal/meta"
@@ -310,6 +311,67 @@ func TestTheCallerKnowsWhatItAuthenticatedWith(t *testing.T) {
 	}
 	if p, err := w.env.Auth.Authenticate(httptest.NewRequest(http.MethodGet, "/", nil)); err != nil || p != (auth.Principal{}) {
 		t.Errorf("no credentials = %+v, %v, want the anonymous zero value", p, err)
+	}
+}
+
+func TestANewPasswordEndsTheSessionsButKeepsTheTokens(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	session, err := w.env.Auth.Login(ctx, "dev", "dev-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := w.env.Auth.CreateToken(ctx, w.userID, "ci", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	password := "another-password"
+	if err := w.env.Auth.UpdateUser(ctx, w.userID, false, &password); err != nil {
+		t.Fatal(err)
+	}
+	for name, sign := range map[string]func(*http.Request){
+		"old password": func(r *http.Request) { r.SetBasicAuth("dev", "dev-password") },
+		"session":      func(r *http.Request) { r.Header.Set("Cookie", auth.SessionCookie+"="+session) },
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		sign(r)
+		if _, err := w.env.Auth.Authenticate(r); !errors.Is(err, core.ErrUnauthenticated) {
+			t.Errorf("%s after the change = %v, want refused", name, err)
+		}
+	}
+	for name, sign := range map[string]func(*http.Request){
+		"new password": func(r *http.Request) { r.SetBasicAuth("dev", password) },
+		"token":        func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+token) },
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		sign(r)
+		if p, err := w.env.Auth.Authenticate(r); err != nil || p.Username != "dev" {
+			t.Errorf("%s after the change = %+v, %v", name, p, err)
+		}
+	}
+}
+
+func TestTheLastAdministratorStays(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	admin, err := w.env.Auth.UserByName(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.env.Auth.UpdateUser(ctx, admin.UserID, false, nil); !errors.Is(err, meta.ErrConflict) {
+		t.Errorf("demote the only administrator = %v, want ErrConflict", err)
+	}
+	if err := w.env.Auth.DeleteUser(ctx, admin.UserID); !errors.Is(err, meta.ErrConflict) {
+		t.Errorf("delete the only administrator = %v, want ErrConflict", err)
+	}
+	if err := w.env.Auth.UpdateUser(ctx, w.userID, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.env.Auth.UpdateUser(ctx, admin.UserID, false, nil); err != nil {
+		t.Errorf("demote one of two administrators = %v", err)
+	}
+	if err := w.env.Auth.DeleteUser(ctx, w.userID); !errors.Is(err, meta.ErrConflict) {
+		t.Errorf("delete the administrator left = %v, want ErrConflict", err)
 	}
 }
 

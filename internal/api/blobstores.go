@@ -102,3 +102,89 @@ func (a *API) CreateBlobStore(
 	}
 	return CreateBlobStore201JSONResponse(v), nil
 }
+
+func (a *API) GetBlobStore(
+	ctx context.Context,
+	req GetBlobStoreRequestObject,
+) (GetBlobStoreResponseObject, error) {
+	s, err := a.db.BlobStoreByName(ctx, req.Name)
+	if err != nil {
+		return nil, err
+	}
+	v, err := newBlobStore(s)
+	if err != nil {
+		return nil, err
+	}
+	return GetBlobStore200JSONResponse(v), nil
+}
+
+// UpdateBlobStore replaces the settings of an S3 store; the keys saying where its data lives are never touched.
+func (a *API) UpdateBlobStore(
+	ctx context.Context,
+	req UpdateBlobStoreRequestObject,
+) (UpdateBlobStoreResponseObject, error) {
+	s, err := a.db.BlobStoreByName(ctx, req.Name)
+	if err != nil {
+		return nil, err
+	}
+	if s.Type != string(S3) {
+		return nil, admin.Invalid("blob store %s is a %s store: only an s3 store has settings that may change", s.Name, s.Type)
+	}
+	// A map rather than blob.S3Config: the stored keys round-trip untouched, and no secret goes through a struct.
+	var config map[string]any
+	if err := json.Unmarshal(s.Config, &config); err != nil {
+		return nil, err
+	}
+	if config == nil {
+		config = map[string]any{}
+	}
+	body := req.Body
+	replace(config, "region", body.Region)
+	replace(config, "access_key", body.AccessKey)
+	replace(config, "insecure", body.Insecure)
+	replace(config, "spool_dir", body.SpoolDir)
+	if body.SecretKey != nil {
+		config["secret_key"] = *body.SecretKey
+	}
+	if s.Config, err = json.Marshal(config); err != nil {
+		return nil, err
+	}
+	if _, err := blob.Open(s.Type, s.Config); err != nil {
+		return nil, admin.Invalid("%v", err)
+	}
+	if err := a.db.UpdateBlobStoreConfig(ctx, s.ID, s.Config); err != nil {
+		return nil, err
+	}
+	v, err := newBlobStore(s)
+	if err != nil {
+		return nil, err
+	}
+	return UpdateBlobStore200JSONResponse(v), nil
+}
+
+// replace sets key to what v points to, or removes it when the setting was left out.
+func replace[T any](
+	config map[string]any,
+	key string,
+	v *T,
+) {
+	if v == nil {
+		delete(config, key)
+		return
+	}
+	config[key] = *v
+}
+
+func (a *API) DeleteBlobStore(
+	ctx context.Context,
+	req DeleteBlobStoreRequestObject,
+) (DeleteBlobStoreResponseObject, error) {
+	s, err := a.db.BlobStoreByName(ctx, req.Name)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.db.DeleteBlobStore(ctx, s.ID); err != nil {
+		return nil, err
+	}
+	return DeleteBlobStore204Response{}, nil
+}

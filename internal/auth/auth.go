@@ -242,6 +242,131 @@ func (s *Service) Revoke(
 	return nil
 }
 
+// UserPermission is the permission one user holds on a repository.
+type UserPermission struct {
+	Username   string
+	Permission Permission
+}
+
+// Permissions lists the users holding a permission on a repository, by name.
+func (s *Service) Permissions(
+	ctx context.Context,
+	repositoryID int64,
+) ([]UserPermission, error) {
+	rows, err := s.pool.Query(ctx, `SELECT u.username, p.permission FROM repository_permissions p JOIN users u ON u.id = p.user_id
+		WHERE p.repository_id = $1 ORDER BY u.username`, repositoryID)
+	if err != nil {
+		return nil, fmt.Errorf("list permissions on repository %d: %w", repositoryID, err)
+	}
+	perms, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (UserPermission, error) {
+		var p UserPermission
+		err := row.Scan(&p.Username, &p.Permission)
+		return p, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list permissions on repository %d: %w", repositoryID, err)
+	}
+	return perms, nil
+}
+
+// Permission returns the permission of a user on a repository, or meta.ErrNotFound when they hold none.
+func (s *Service) Permission(
+	ctx context.Context,
+	userID int64,
+	repositoryID int64,
+) (Permission, error) {
+	var p Permission
+	err := s.pool.QueryRow(ctx, `SELECT permission FROM repository_permissions WHERE user_id = $1 AND repository_id = $2`,
+		userID, repositoryID).Scan(&p)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("permission of user %d on repository %d: %w", userID, repositoryID, meta.ErrNotFound)
+	}
+	if err != nil {
+		return "", fmt.Errorf("read permission of user %d on repository %d: %w", userID, repositoryID, err)
+	}
+	return p, nil
+}
+
+// UpdateUser sets whether a user is an administrator and, when password is given, replaces it and ends their
+// web sessions. The last administrator cannot lose the role.
+func (s *Service) UpdateUser(
+	ctx context.Context,
+	userID int64,
+	admin bool,
+	password *string,
+) error {
+	var hash *string
+	if password != nil {
+		h, err := HashPassword(*password)
+		if err != nil {
+			return err
+		}
+		hash = &h
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if !admin {
+			if err := keepAnAdministrator(ctx, tx, userID); err != nil {
+				return err
+			}
+		}
+		tag, err := tx.Exec(ctx, `UPDATE users SET admin = $2, password_hash = coalesce($3, password_hash) WHERE id = $1`, userID, admin, hash)
+		if err != nil {
+			return fmt.Errorf("update user %d: %w", userID, err)
+		}
+		if tag.RowsAffected() == 0 {
+			return fmt.Errorf("user %d: %w", userID, meta.ErrNotFound)
+		}
+		if hash == nil {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM tokens WHERE user_id = $1 AND kind = $2`, userID, SessionToken); err != nil {
+			return fmt.Errorf("end the sessions of user %d: %w", userID, err)
+		}
+		return nil
+	})
+}
+
+// DeleteUser removes a user with their tokens and permissions; the last administrator cannot be deleted.
+func (s *Service) DeleteUser(
+	ctx context.Context,
+	userID int64,
+) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := keepAnAdministrator(ctx, tx, userID); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, userID)
+		if err != nil {
+			return fmt.Errorf("delete user %d: %w", userID, err)
+		}
+		if tag.RowsAffected() == 0 {
+			return fmt.Errorf("user %d: %w", userID, meta.ErrNotFound)
+		}
+		return nil
+	})
+}
+
+// keepAnAdministrator refuses when userID is the only administrator left. It locks the administrators' rows, in a
+// stable order so that two transactions wait for each other rather than deadlock, and cannot both remove the last two.
+func keepAnAdministrator(
+	ctx context.Context,
+	tx pgx.Tx,
+	userID int64,
+) error {
+	rows, err := tx.Query(ctx, `SELECT id FROM users WHERE admin ORDER BY id FOR UPDATE`)
+	if err != nil {
+		return fmt.Errorf("lock the administrators: %w", err)
+	}
+	admins, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return fmt.Errorf("lock the administrators: %w", err)
+	}
+	if len(admins) == 1 && admins[0] == userID {
+		return fmt.Errorf("user %d is the last administrator: %w", userID, meta.ErrConflict)
+	}
+	return nil
+}
+
 // Users lists the users by name.
 func (s *Service) Users(
 	ctx context.Context,

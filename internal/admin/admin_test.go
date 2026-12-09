@@ -130,6 +130,10 @@ func TestUsersAndPermissions(t *testing.T) {
 	if err := a.CreateUser(ctx, "dev", "short", false); !errors.Is(err, ErrInvalid) {
 		t.Errorf("short password = %v, want ErrInvalid", err)
 	}
+	// Eleven characters but 22 bytes: the length is counted in characters, as the contract's minLength.
+	if err := a.CreateUser(ctx, "dev", "ééééééééééé", false); !errors.Is(err, ErrInvalid) {
+		t.Errorf("eleven accented characters = %v, want ErrInvalid", err)
+	}
 	if err := a.CreateUser(ctx, "Dev!", "long-enough-password", false); !errors.Is(err, ErrInvalid) {
 		t.Errorf("bad username = %v, want ErrInvalid", err)
 	}
