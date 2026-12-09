@@ -80,6 +80,21 @@ func (e GroupRepositoryCreateType) Valid() bool {
 	}
 }
 
+// Defines values for GroupRepositoryUpdateType.
+const (
+	GroupRepositoryUpdateTypeGroup GroupRepositoryUpdateType = "group"
+)
+
+// Valid indicates whether the value is a known member of the GroupRepositoryUpdateType enum.
+func (e GroupRepositoryUpdateType) Valid() bool {
+	switch e {
+	case GroupRepositoryUpdateTypeGroup:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HostedRepositoryCreateType.
 const (
 	HostedRepositoryCreateTypeHosted HostedRepositoryCreateType = "hosted"
@@ -89,6 +104,21 @@ const (
 func (e HostedRepositoryCreateType) Valid() bool {
 	switch e {
 	case HostedRepositoryCreateTypeHosted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HostedRepositoryUpdateType.
+const (
+	HostedRepositoryUpdateTypeHosted HostedRepositoryUpdateType = "hosted"
+)
+
+// Valid indicates whether the value is a known member of the HostedRepositoryUpdateType enum.
+func (e HostedRepositoryUpdateType) Valid() bool {
+	switch e {
+	case HostedRepositoryUpdateTypeHosted:
 		return true
 	default:
 		return false
@@ -137,6 +167,21 @@ const (
 func (e ProxyRepositoryCreateType) Valid() bool {
 	switch e {
 	case ProxyRepositoryCreateTypeProxy:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProxyRepositoryUpdateType.
+const (
+	ProxyRepositoryUpdateTypeProxy ProxyRepositoryUpdateType = "proxy"
+)
+
+// Valid indicates whether the value is a known member of the ProxyRepositoryUpdateType enum.
+func (e ProxyRepositoryUpdateType) Valid() bool {
+	switch e {
+	case ProxyRepositoryUpdateTypeProxy:
 		return true
 	default:
 		return false
@@ -233,6 +278,16 @@ type GroupRepositoryCreate struct {
 // GroupRepositoryCreateType defines model for GroupRepositoryCreate.Type.
 type GroupRepositoryCreateType string
 
+// GroupRepositoryUpdate defines model for GroupRepositoryUpdate.
+type GroupRepositoryUpdate struct {
+	// AnonymousRead Clients without credentials may read the repository.
+	AnonymousRead *AnonymousRead            `json:"anonymous_read,omitempty"`
+	Type          GroupRepositoryUpdateType `json:"type"`
+}
+
+// GroupRepositoryUpdateType defines model for GroupRepositoryUpdate.Type.
+type GroupRepositoryUpdateType string
+
 // HostedRepositoryCreate defines model for HostedRepositoryCreate.
 type HostedRepositoryCreate struct {
 	// AnonymousRead Clients without credentials may read the repository.
@@ -252,6 +307,19 @@ type HostedRepositoryCreate struct {
 
 // HostedRepositoryCreateType defines model for HostedRepositoryCreate.Type.
 type HostedRepositoryCreateType string
+
+// HostedRepositoryUpdate defines model for HostedRepositoryUpdate.
+type HostedRepositoryUpdate struct {
+	// AnonymousRead Clients without credentials may read the repository.
+	AnonymousRead *AnonymousRead `json:"anonymous_read,omitempty"`
+
+	// CleanupUnusedDays Assets not downloaded for this many days are deleted; none are when absent or 0.
+	CleanupUnusedDays *CleanupUnusedDays         `json:"cleanup_unused_days,omitempty"`
+	Type              HostedRepositoryUpdateType `json:"type"`
+}
+
+// HostedRepositoryUpdateType defines model for HostedRepositoryUpdate.Type.
+type HostedRepositoryUpdateType string
 
 // MetadataMaxAgeSeconds How long a proxy trusts a cached index before asking its remote again, a year at most.
 type MetadataMaxAgeSeconds = int
@@ -309,6 +377,25 @@ type ProxyRepositoryCreate struct {
 // ProxyRepositoryCreateType defines model for ProxyRepositoryCreate.Type.
 type ProxyRepositoryCreateType string
 
+// ProxyRepositoryUpdate defines model for ProxyRepositoryUpdate.
+type ProxyRepositoryUpdate struct {
+	// AnonymousRead Clients without credentials may read the repository.
+	AnonymousRead *AnonymousRead `json:"anonymous_read,omitempty"`
+
+	// CleanupUnusedDays Assets not downloaded for this many days are deleted; none are when absent or 0.
+	CleanupUnusedDays *CleanupUnusedDays `json:"cleanup_unused_days,omitempty"`
+
+	// MetadataMaxAgeSeconds How long a proxy trusts a cached index before asking its remote again, a year at most.
+	MetadataMaxAgeSeconds *MetadataMaxAgeSeconds `json:"metadata_max_age_seconds,omitempty"`
+
+	// RemoteUrl The remote a proxy serves, over HTTP or HTTPS.
+	RemoteUrl RemoteUrl                 `json:"remote_url"`
+	Type      ProxyRepositoryUpdateType `json:"type"`
+}
+
+// ProxyRepositoryUpdateType defines model for ProxyRepositoryUpdate.Type.
+type ProxyRepositoryUpdateType string
+
 // RemoteUrl The remote a proxy serves, over HTTP or HTTPS.
 type RemoteUrl = string
 
@@ -349,6 +436,11 @@ type RepositoryCreate struct {
 // RepositoryType defines model for RepositoryType.
 type RepositoryType string
 
+// RepositoryUpdate The settings of a repository that may change; its type must be the one it has.
+type RepositoryUpdate struct {
+	union json.RawMessage
+}
+
 // S3BlobStore defines model for S3BlobStore.
 type S3BlobStore struct {
 	Config S3BlobStoreConfig `json:"config"`
@@ -381,6 +473,21 @@ type S3BlobStoreConfig struct {
 	SpoolDir *string `json:"spool_dir,omitempty"`
 }
 
+// S3BlobStoreSettings The settings of an S3 blob store that may change; where its data lives may not.
+type S3BlobStoreSettings struct {
+	AccessKey *string `json:"access_key,omitempty"`
+
+	// Insecure Plain HTTP instead of HTTPS.
+	Insecure *bool   `json:"insecure,omitempty"`
+	Region   *string `json:"region,omitempty"`
+
+	// SecretKey Kept when left out.
+	SecretKey *string `json:"secret_key,omitempty"`
+
+	// SpoolDir Holds uploads while they are hashed; the system temporary directory when absent.
+	SpoolDir *string `json:"spool_dir,omitempty"`
+}
+
 // Token defines model for Token.
 type Token struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
@@ -395,6 +502,17 @@ type Token struct {
 // TokenCreate defines model for TokenCreate.
 type TokenCreate struct {
 	// ExpiresAt In the future; the token never expires when absent.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+
+	// Name A repository, user, blob store or token name, safe in a URL path segment.
+	Name Name `json:"name"`
+}
+
+// TokenInfo defines model for TokenInfo.
+type TokenInfo struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// ExpiresAt Absent when the token never expires.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 
 	// Name A repository, user, blob store or token name, safe in a URL path segment.
@@ -418,8 +536,30 @@ type UserCreate struct {
 	Username Name `json:"username"`
 }
 
+// UserPermission defines model for UserPermission.
+type UserPermission struct {
+	Permission Permission `json:"permission"`
+
+	// Username A repository, user, blob store or token name, safe in a URL path segment.
+	Username Name `json:"username"`
+}
+
+// UserUpdate defines model for UserUpdate.
+type UserUpdate struct {
+	Admin bool `json:"admin"`
+
+	// Password A new password; the current one is kept when left out.
+	Password *string `json:"password,omitempty"`
+}
+
+// BlobStoreName A repository, user, blob store or token name, safe in a URL path segment.
+type BlobStoreName = Name
+
 // RepositoryName A repository, user, blob store or token name, safe in a URL path segment.
 type RepositoryName = Name
+
+// TokenName A repository, user, blob store or token name, safe in a URL path segment.
+type TokenName = Name
 
 // Username A repository, user, blob store or token name, safe in a URL path segment.
 type Username = Name
@@ -445,11 +585,17 @@ type Unauthenticated = Problem
 // CreateBlobStoreJSONRequestBody defines body for CreateBlobStore for application/json ContentType.
 type CreateBlobStoreJSONRequestBody = BlobStore
 
+// UpdateBlobStoreJSONRequestBody defines body for UpdateBlobStore for application/json ContentType.
+type UpdateBlobStoreJSONRequestBody = S3BlobStoreSettings
+
 // CreateTokenJSONRequestBody defines body for CreateToken for application/json ContentType.
 type CreateTokenJSONRequestBody = TokenCreate
 
 // CreateRepositoryJSONRequestBody defines body for CreateRepository for application/json ContentType.
 type CreateRepositoryJSONRequestBody = RepositoryCreate
+
+// UpdateRepositoryJSONRequestBody defines body for UpdateRepository for application/json ContentType.
+type UpdateRepositoryJSONRequestBody = RepositoryUpdate
 
 // SetGroupMembersJSONRequestBody defines body for SetGroupMembers for application/json ContentType.
 type SetGroupMembersJSONRequestBody = GroupMembers
@@ -459,6 +605,9 @@ type GrantPermissionJSONRequestBody = PermissionGrant
 
 // CreateUserJSONRequestBody defines body for CreateUser for application/json ContentType.
 type CreateUserJSONRequestBody = UserCreate
+
+// UpdateUserJSONRequestBody defines body for UpdateUser for application/json ContentType.
+type UpdateUserJSONRequestBody = UserUpdate
 
 // AsFileBlobStore returns the union data inside the BlobStore as a FileBlobStore
 func (t BlobStore) AsFileBlobStore() (FileBlobStore, error) {
@@ -698,6 +847,143 @@ func (t *RepositoryCreate) UnmarshalJSON(b []byte) error {
 	return err
 }
 
+// AsHostedRepositoryUpdate returns the union data inside the RepositoryUpdate as a HostedRepositoryUpdate
+func (t RepositoryUpdate) AsHostedRepositoryUpdate() (HostedRepositoryUpdate, error) {
+	var body HostedRepositoryUpdate
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromHostedRepositoryUpdate overwrites any union data inside the RepositoryUpdate as the provided HostedRepositoryUpdate
+func (t *RepositoryUpdate) FromHostedRepositoryUpdate(v HostedRepositoryUpdate) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"hosted"}`))
+	t.union = b
+	return err
+}
+
+// MergeHostedRepositoryUpdate performs a merge with any union data inside the RepositoryUpdate, using the provided HostedRepositoryUpdate
+func (t *RepositoryUpdate) MergeHostedRepositoryUpdate(v HostedRepositoryUpdate) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"hosted"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsProxyRepositoryUpdate returns the union data inside the RepositoryUpdate as a ProxyRepositoryUpdate
+func (t RepositoryUpdate) AsProxyRepositoryUpdate() (ProxyRepositoryUpdate, error) {
+	var body ProxyRepositoryUpdate
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromProxyRepositoryUpdate overwrites any union data inside the RepositoryUpdate as the provided ProxyRepositoryUpdate
+func (t *RepositoryUpdate) FromProxyRepositoryUpdate(v ProxyRepositoryUpdate) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"proxy"}`))
+	t.union = b
+	return err
+}
+
+// MergeProxyRepositoryUpdate performs a merge with any union data inside the RepositoryUpdate, using the provided ProxyRepositoryUpdate
+func (t *RepositoryUpdate) MergeProxyRepositoryUpdate(v ProxyRepositoryUpdate) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"proxy"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsGroupRepositoryUpdate returns the union data inside the RepositoryUpdate as a GroupRepositoryUpdate
+func (t RepositoryUpdate) AsGroupRepositoryUpdate() (GroupRepositoryUpdate, error) {
+	var body GroupRepositoryUpdate
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromGroupRepositoryUpdate overwrites any union data inside the RepositoryUpdate as the provided GroupRepositoryUpdate
+func (t *RepositoryUpdate) FromGroupRepositoryUpdate(v GroupRepositoryUpdate) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"group"}`))
+	t.union = b
+	return err
+}
+
+// MergeGroupRepositoryUpdate performs a merge with any union data inside the RepositoryUpdate, using the provided GroupRepositoryUpdate
+func (t *RepositoryUpdate) MergeGroupRepositoryUpdate(v GroupRepositoryUpdate) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"group"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t RepositoryUpdate) Discriminator() (string, error) {
+	var discriminator struct {
+		Discriminator string `json:"type"`
+	}
+	err := runtime.JSONUnmarshal(t.union, &discriminator)
+	return discriminator.Discriminator, err
+}
+
+func (t RepositoryUpdate) ValueByDiscriminator() (any, error) {
+	discriminator, err := t.Discriminator()
+	if err != nil {
+		return nil, err
+	}
+	switch discriminator {
+	case "group":
+		return t.AsGroupRepositoryUpdate()
+	case "hosted":
+		return t.AsHostedRepositoryUpdate()
+	case "proxy":
+		return t.AsProxyRepositoryUpdate()
+	default:
+		return nil, errors.New("unknown discriminator value: " + discriminator)
+	}
+}
+
+func (t RepositoryUpdate) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *RepositoryUpdate) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// ListBlobStores List the blob stores.
@@ -706,9 +992,24 @@ type ServerInterface interface {
 	// CreateBlobStore Create a blob store.
 	// (POST /blob-stores)
 	CreateBlobStore(w http.ResponseWriter, r *http.Request)
+	// DeleteBlobStore Delete a blob store.
+	// (DELETE /blob-stores/{name})
+	DeleteBlobStore(w http.ResponseWriter, r *http.Request, name BlobStoreName)
+	// GetBlobStore Read a blob store.
+	// (GET /blob-stores/{name})
+	GetBlobStore(w http.ResponseWriter, r *http.Request, name BlobStoreName)
+	// UpdateBlobStore Change the settings of an S3 blob store.
+	// (PUT /blob-stores/{name})
+	UpdateBlobStore(w http.ResponseWriter, r *http.Request, name BlobStoreName)
+	// ListTokens List the unexpired tokens the caller issued, never their values.
+	// (GET /me/tokens)
+	ListTokens(w http.ResponseWriter, r *http.Request)
 	// CreateToken Issue a token to the caller.
 	// (POST /me/tokens)
 	CreateToken(w http.ResponseWriter, r *http.Request)
+	// RevokeToken Revoke a token the caller issued.
+	// (DELETE /me/tokens/{token})
+	RevokeToken(w http.ResponseWriter, r *http.Request, token TokenName)
 	// GetOpenAPI This contract, as JSON.
 	// (GET /openapi.json)
 	GetOpenAPI(w http.ResponseWriter, r *http.Request)
@@ -724,12 +1025,21 @@ type ServerInterface interface {
 	// GetRepository Read a repository.
 	// (GET /repositories/{name})
 	GetRepository(w http.ResponseWriter, r *http.Request, name RepositoryName)
+	// UpdateRepository Change the settings of a repository.
+	// (PUT /repositories/{name})
+	UpdateRepository(w http.ResponseWriter, r *http.Request, name RepositoryName)
 	// SetGroupMembers Replace the members of a group, in the order they are tried.
 	// (PUT /repositories/{name}/members)
 	SetGroupMembers(w http.ResponseWriter, r *http.Request, name RepositoryName)
+	// ListPermissions List the users with a permission on a repository.
+	// (GET /repositories/{name}/permissions)
+	ListPermissions(w http.ResponseWriter, r *http.Request, name RepositoryName)
 	// RevokePermission Take a user's permission on a repository away.
 	// (DELETE /repositories/{name}/permissions/{username})
 	RevokePermission(w http.ResponseWriter, r *http.Request, name RepositoryName, username Username)
+	// GetPermission Read the permission of a user on a repository.
+	// (GET /repositories/{name}/permissions/{username})
+	GetPermission(w http.ResponseWriter, r *http.Request, name RepositoryName, username Username)
 	// GrantPermission Give a user a permission on a repository, replacing the one they had.
 	// (PUT /repositories/{name}/permissions/{username})
 	GrantPermission(w http.ResponseWriter, r *http.Request, name RepositoryName, username Username)
@@ -739,6 +1049,15 @@ type ServerInterface interface {
 	// CreateUser Create a user.
 	// (POST /users)
 	CreateUser(w http.ResponseWriter, r *http.Request)
+	// DeleteUser Delete a user, with their tokens and permissions.
+	// (DELETE /users/{username})
+	DeleteUser(w http.ResponseWriter, r *http.Request, username Username)
+	// GetUser Read a user.
+	// (GET /users/{username})
+	GetUser(w http.ResponseWriter, r *http.Request, username Username)
+	// UpdateUser Change whether a user is an administrator, and optionally their password.
+	// (PUT /users/{username})
+	UpdateUser(w http.ResponseWriter, r *http.Request, username Username)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -778,11 +1097,129 @@ func (siw *ServerInterfaceWrapper) CreateBlobStore(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// DeleteBlobStore operation middleware
+func (siw *ServerInterfaceWrapper) DeleteBlobStore(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name BlobStoreName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteBlobStore(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBlobStore operation middleware
+func (siw *ServerInterfaceWrapper) GetBlobStore(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name BlobStoreName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBlobStore(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateBlobStore operation middleware
+func (siw *ServerInterfaceWrapper) UpdateBlobStore(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name BlobStoreName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateBlobStore(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListTokens operation middleware
+func (siw *ServerInterfaceWrapper) ListTokens(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListTokens(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CreateToken operation middleware
 func (siw *ServerInterfaceWrapper) CreateToken(w http.ResponseWriter, r *http.Request) {
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateToken(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevokeToken operation middleware
+func (siw *ServerInterfaceWrapper) RevokeToken(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "token" -------------
+	var token TokenName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "token", r.PathValue("token"), &token, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokeToken(w, r, token)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -886,6 +1323,32 @@ func (siw *ServerInterfaceWrapper) GetRepository(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// UpdateRepository operation middleware
+func (siw *ServerInterfaceWrapper) UpdateRepository(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name RepositoryName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateRepository(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SetGroupMembers operation middleware
 func (siw *ServerInterfaceWrapper) SetGroupMembers(w http.ResponseWriter, r *http.Request) {
 
@@ -903,6 +1366,32 @@ func (siw *ServerInterfaceWrapper) SetGroupMembers(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetGroupMembers(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListPermissions operation middleware
+func (siw *ServerInterfaceWrapper) ListPermissions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name RepositoryName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListPermissions(w, r, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -938,6 +1427,41 @@ func (siw *ServerInterfaceWrapper) RevokePermission(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RevokePermission(w, r, name, username)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetPermission operation middleware
+func (siw *ServerInterfaceWrapper) GetPermission(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name RepositoryName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "username" -------------
+	var username Username
+
+	err = runtime.BindStyledParameterWithOptions("simple", "username", r.PathValue("username"), &username, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "username", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPermission(w, r, name, username)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1001,6 +1525,84 @@ func (siw *ServerInterfaceWrapper) CreateUser(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateUser(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteUser operation middleware
+func (siw *ServerInterfaceWrapper) DeleteUser(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "username" -------------
+	var username Username
+
+	err = runtime.BindStyledParameterWithOptions("simple", "username", r.PathValue("username"), &username, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "username", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteUser(w, r, username)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetUser operation middleware
+func (siw *ServerInterfaceWrapper) GetUser(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "username" -------------
+	var username Username
+
+	err = runtime.BindStyledParameterWithOptions("simple", "username", r.PathValue("username"), &username, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "username", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetUser(w, r, username)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateUser operation middleware
+func (siw *ServerInterfaceWrapper) UpdateUser(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "username" -------------
+	var username Username
+
+	err = runtime.BindStyledParameterWithOptions("simple", "username", r.PathValue("username"), &username, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "username", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateUser(w, r, username)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1133,16 +1735,27 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/openapi.json", wrapper.GetOpenAPI)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/blob-stores", wrapper.ListBlobStores)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/blob-stores", wrapper.CreateBlobStore)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/blob-stores/{name}", wrapper.DeleteBlobStore)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/blob-stores/{name}", wrapper.GetBlobStore)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/blob-stores/{name}", wrapper.UpdateBlobStore)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/repositories", wrapper.ListRepositories)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/repositories", wrapper.CreateRepository)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/repositories/{name}", wrapper.DeleteRepository)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/repositories/{name}", wrapper.GetRepository)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/repositories/{name}", wrapper.UpdateRepository)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/repositories/{name}/members", wrapper.SetGroupMembers)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/repositories/{name}/permissions", wrapper.ListPermissions)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/repositories/{name}/permissions/{username}", wrapper.RevokePermission)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/repositories/{name}/permissions/{username}", wrapper.GetPermission)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/repositories/{name}/permissions/{username}", wrapper.GrantPermission)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/users", wrapper.ListUsers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/users", wrapper.CreateUser)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/users/{username}", wrapper.DeleteUser)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/users/{username}", wrapper.GetUser)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/users/{username}", wrapper.UpdateUser)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/tokens", wrapper.ListTokens)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/tokens", wrapper.CreateToken)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/me/tokens/{token}", wrapper.RevokeToken)
 
 	return m
 }
@@ -1347,6 +1960,380 @@ func (response CreateBlobStore413ApplicationProblemPlusJSONResponse) VisitCreate
 	return err
 }
 
+type DeleteBlobStoreRequestObject struct {
+	Name BlobStoreName `json:"name"`
+}
+
+type DeleteBlobStoreResponseObject interface {
+	VisitDeleteBlobStoreResponse(w http.ResponseWriter) error
+}
+
+type DeleteBlobStore204Response struct {
+}
+
+func (response DeleteBlobStore204Response) VisitDeleteBlobStoreResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteBlobStore400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteBlobStore400ApplicationProblemPlusJSONResponse) VisitDeleteBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteBlobStore401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteBlobStore401ApplicationProblemPlusJSONResponse) VisitDeleteBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteBlobStore403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteBlobStore403ApplicationProblemPlusJSONResponse) VisitDeleteBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteBlobStore404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteBlobStore404ApplicationProblemPlusJSONResponse) VisitDeleteBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteBlobStore409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteBlobStore409ApplicationProblemPlusJSONResponse) VisitDeleteBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBlobStoreRequestObject struct {
+	Name BlobStoreName `json:"name"`
+}
+
+type GetBlobStoreResponseObject interface {
+	VisitGetBlobStoreResponse(w http.ResponseWriter) error
+}
+
+type GetBlobStore200JSONResponse BlobStore
+
+func (t GetBlobStore200JSONResponse) MarshalJSON() ([]byte, error) {
+	return BlobStore(t).MarshalJSON()
+}
+
+func (t *GetBlobStore200JSONResponse) UnmarshalJSON(b []byte) error {
+	return (*BlobStore)(t).UnmarshalJSON(b)
+}
+
+func (response GetBlobStore200JSONResponse) VisitGetBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBlobStore400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response GetBlobStore400ApplicationProblemPlusJSONResponse) VisitGetBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBlobStore401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response GetBlobStore401ApplicationProblemPlusJSONResponse) VisitGetBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBlobStore403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response GetBlobStore403ApplicationProblemPlusJSONResponse) VisitGetBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBlobStore404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetBlobStore404ApplicationProblemPlusJSONResponse) VisitGetBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateBlobStoreRequestObject struct {
+	Name BlobStoreName `json:"name"`
+	Body *UpdateBlobStoreJSONRequestBody
+}
+
+type UpdateBlobStoreResponseObject interface {
+	VisitUpdateBlobStoreResponse(w http.ResponseWriter) error
+}
+
+type UpdateBlobStore200JSONResponse BlobStore
+
+func (t UpdateBlobStore200JSONResponse) MarshalJSON() ([]byte, error) {
+	return BlobStore(t).MarshalJSON()
+}
+
+func (t *UpdateBlobStore200JSONResponse) UnmarshalJSON(b []byte) error {
+	return (*BlobStore)(t).UnmarshalJSON(b)
+}
+
+func (response UpdateBlobStore200JSONResponse) VisitUpdateBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateBlobStore400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateBlobStore400ApplicationProblemPlusJSONResponse) VisitUpdateBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateBlobStore401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateBlobStore401ApplicationProblemPlusJSONResponse) VisitUpdateBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateBlobStore403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateBlobStore403ApplicationProblemPlusJSONResponse) VisitUpdateBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateBlobStore404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateBlobStore404ApplicationProblemPlusJSONResponse) VisitUpdateBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateBlobStore413ApplicationProblemPlusJSONResponse struct {
+	TooLargeApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateBlobStore413ApplicationProblemPlusJSONResponse) VisitUpdateBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.TooLargeApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTokensRequestObject struct {
+}
+
+type ListTokensResponseObject interface {
+	VisitListTokensResponse(w http.ResponseWriter) error
+}
+
+type ListTokens200JSONResponse []TokenInfo
+
+func (response ListTokens200JSONResponse) VisitListTokensResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTokens401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response ListTokens401ApplicationProblemPlusJSONResponse) VisitListTokensResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateTokenRequestObject struct {
 	Body *CreateTokenJSONRequestBody
 }
@@ -1454,6 +2441,79 @@ func (response CreateToken413ApplicationProblemPlusJSONResponse) VisitCreateToke
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeTokenRequestObject struct {
+	Token TokenName `json:"token"`
+}
+
+type RevokeTokenResponseObject interface {
+	VisitRevokeTokenResponse(w http.ResponseWriter) error
+}
+
+type RevokeToken204Response struct {
+}
+
+func (response RevokeToken204Response) VisitRevokeTokenResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RevokeToken400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response RevokeToken400ApplicationProblemPlusJSONResponse) VisitRevokeTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeToken401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response RevokeToken401ApplicationProblemPlusJSONResponse) VisitRevokeTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeToken404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response RevokeToken404ApplicationProblemPlusJSONResponse) VisitRevokeTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -1877,6 +2937,118 @@ func (response GetRepository404ApplicationProblemPlusJSONResponse) VisitGetRepos
 	return err
 }
 
+type UpdateRepositoryRequestObject struct {
+	Name RepositoryName `json:"name"`
+	Body *UpdateRepositoryJSONRequestBody
+}
+
+type UpdateRepositoryResponseObject interface {
+	VisitUpdateRepositoryResponse(w http.ResponseWriter) error
+}
+
+type UpdateRepository200JSONResponse Repository
+
+func (response UpdateRepository200JSONResponse) VisitUpdateRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRepository400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateRepository400ApplicationProblemPlusJSONResponse) VisitUpdateRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRepository401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateRepository401ApplicationProblemPlusJSONResponse) VisitUpdateRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRepository403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateRepository403ApplicationProblemPlusJSONResponse) VisitUpdateRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRepository404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateRepository404ApplicationProblemPlusJSONResponse) VisitUpdateRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRepository413ApplicationProblemPlusJSONResponse struct {
+	TooLargeApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateRepository413ApplicationProblemPlusJSONResponse) VisitUpdateRepositoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.TooLargeApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SetGroupMembersRequestObject struct {
 	Name RepositoryName `json:"name"`
 	Body *SetGroupMembersJSONRequestBody
@@ -1989,6 +3161,101 @@ func (response SetGroupMembers413ApplicationProblemPlusJSONResponse) VisitSetGro
 	return err
 }
 
+type ListPermissionsRequestObject struct {
+	Name RepositoryName `json:"name"`
+}
+
+type ListPermissionsResponseObject interface {
+	VisitListPermissionsResponse(w http.ResponseWriter) error
+}
+
+type ListPermissions200JSONResponse []UserPermission
+
+func (response ListPermissions200JSONResponse) VisitListPermissionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPermissions400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response ListPermissions400ApplicationProblemPlusJSONResponse) VisitListPermissionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPermissions401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response ListPermissions401ApplicationProblemPlusJSONResponse) VisitListPermissionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPermissions403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response ListPermissions403ApplicationProblemPlusJSONResponse) VisitListPermissionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPermissions404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ListPermissions404ApplicationProblemPlusJSONResponse) VisitListPermissionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RevokePermissionRequestObject struct {
 	Name     RepositoryName `json:"name"`
 	Username Username       `json:"username"`
@@ -2068,6 +3335,102 @@ type RevokePermission404ApplicationProblemPlusJSONResponse struct {
 }
 
 func (response RevokePermission404ApplicationProblemPlusJSONResponse) VisitRevokePermissionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPermissionRequestObject struct {
+	Name     RepositoryName `json:"name"`
+	Username Username       `json:"username"`
+}
+
+type GetPermissionResponseObject interface {
+	VisitGetPermissionResponse(w http.ResponseWriter) error
+}
+
+type GetPermission200JSONResponse UserPermission
+
+func (response GetPermission200JSONResponse) VisitGetPermissionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPermission400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response GetPermission400ApplicationProblemPlusJSONResponse) VisitGetPermissionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPermission401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response GetPermission401ApplicationProblemPlusJSONResponse) VisitGetPermissionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPermission403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response GetPermission403ApplicationProblemPlusJSONResponse) VisitGetPermissionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPermission404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetPermission404ApplicationProblemPlusJSONResponse) VisitGetPermissionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
@@ -2359,6 +3722,334 @@ func (response CreateUser413ApplicationProblemPlusJSONResponse) VisitCreateUserR
 	return err
 }
 
+type DeleteUserRequestObject struct {
+	Username Username `json:"username"`
+}
+
+type DeleteUserResponseObject interface {
+	VisitDeleteUserResponse(w http.ResponseWriter) error
+}
+
+type DeleteUser204Response struct {
+}
+
+func (response DeleteUser204Response) VisitDeleteUserResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteUser400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteUser400ApplicationProblemPlusJSONResponse) VisitDeleteUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteUser401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteUser401ApplicationProblemPlusJSONResponse) VisitDeleteUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteUser403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteUser403ApplicationProblemPlusJSONResponse) VisitDeleteUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteUser404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteUser404ApplicationProblemPlusJSONResponse) VisitDeleteUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteUser409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteUser409ApplicationProblemPlusJSONResponse) VisitDeleteUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetUserRequestObject struct {
+	Username Username `json:"username"`
+}
+
+type GetUserResponseObject interface {
+	VisitGetUserResponse(w http.ResponseWriter) error
+}
+
+type GetUser200JSONResponse User
+
+func (response GetUser200JSONResponse) VisitGetUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetUser400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response GetUser400ApplicationProblemPlusJSONResponse) VisitGetUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetUser401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response GetUser401ApplicationProblemPlusJSONResponse) VisitGetUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetUser403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response GetUser403ApplicationProblemPlusJSONResponse) VisitGetUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetUser404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetUser404ApplicationProblemPlusJSONResponse) VisitGetUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateUserRequestObject struct {
+	Username Username `json:"username"`
+	Body     *UpdateUserJSONRequestBody
+}
+
+type UpdateUserResponseObject interface {
+	VisitUpdateUserResponse(w http.ResponseWriter) error
+}
+
+type UpdateUser200JSONResponse User
+
+func (response UpdateUser200JSONResponse) VisitUpdateUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateUser400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateUser400ApplicationProblemPlusJSONResponse) VisitUpdateUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateUser401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateUser401ApplicationProblemPlusJSONResponse) VisitUpdateUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateUser403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateUser403ApplicationProblemPlusJSONResponse) VisitUpdateUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateUser404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateUser404ApplicationProblemPlusJSONResponse) VisitUpdateUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateUser409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateUser409ApplicationProblemPlusJSONResponse) VisitUpdateUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateUser413ApplicationProblemPlusJSONResponse struct {
+	TooLargeApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateUser413ApplicationProblemPlusJSONResponse) VisitUpdateUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.TooLargeApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// ListBlobStores List the blob stores.
@@ -2367,9 +4058,24 @@ type StrictServerInterface interface {
 	// CreateBlobStore Create a blob store.
 	// (POST /blob-stores)
 	CreateBlobStore(ctx context.Context, request CreateBlobStoreRequestObject) (CreateBlobStoreResponseObject, error)
+	// DeleteBlobStore Delete a blob store.
+	// (DELETE /blob-stores/{name})
+	DeleteBlobStore(ctx context.Context, request DeleteBlobStoreRequestObject) (DeleteBlobStoreResponseObject, error)
+	// GetBlobStore Read a blob store.
+	// (GET /blob-stores/{name})
+	GetBlobStore(ctx context.Context, request GetBlobStoreRequestObject) (GetBlobStoreResponseObject, error)
+	// UpdateBlobStore Change the settings of an S3 blob store.
+	// (PUT /blob-stores/{name})
+	UpdateBlobStore(ctx context.Context, request UpdateBlobStoreRequestObject) (UpdateBlobStoreResponseObject, error)
+	// ListTokens List the unexpired tokens the caller issued, never their values.
+	// (GET /me/tokens)
+	ListTokens(ctx context.Context, request ListTokensRequestObject) (ListTokensResponseObject, error)
 	// CreateToken Issue a token to the caller.
 	// (POST /me/tokens)
 	CreateToken(ctx context.Context, request CreateTokenRequestObject) (CreateTokenResponseObject, error)
+	// RevokeToken Revoke a token the caller issued.
+	// (DELETE /me/tokens/{token})
+	RevokeToken(ctx context.Context, request RevokeTokenRequestObject) (RevokeTokenResponseObject, error)
 	// GetOpenAPI This contract, as JSON.
 	// (GET /openapi.json)
 	GetOpenAPI(ctx context.Context, request GetOpenAPIRequestObject) (GetOpenAPIResponseObject, error)
@@ -2385,12 +4091,21 @@ type StrictServerInterface interface {
 	// GetRepository Read a repository.
 	// (GET /repositories/{name})
 	GetRepository(ctx context.Context, request GetRepositoryRequestObject) (GetRepositoryResponseObject, error)
+	// UpdateRepository Change the settings of a repository.
+	// (PUT /repositories/{name})
+	UpdateRepository(ctx context.Context, request UpdateRepositoryRequestObject) (UpdateRepositoryResponseObject, error)
 	// SetGroupMembers Replace the members of a group, in the order they are tried.
 	// (PUT /repositories/{name}/members)
 	SetGroupMembers(ctx context.Context, request SetGroupMembersRequestObject) (SetGroupMembersResponseObject, error)
+	// ListPermissions List the users with a permission on a repository.
+	// (GET /repositories/{name}/permissions)
+	ListPermissions(ctx context.Context, request ListPermissionsRequestObject) (ListPermissionsResponseObject, error)
 	// RevokePermission Take a user's permission on a repository away.
 	// (DELETE /repositories/{name}/permissions/{username})
 	RevokePermission(ctx context.Context, request RevokePermissionRequestObject) (RevokePermissionResponseObject, error)
+	// GetPermission Read the permission of a user on a repository.
+	// (GET /repositories/{name}/permissions/{username})
+	GetPermission(ctx context.Context, request GetPermissionRequestObject) (GetPermissionResponseObject, error)
 	// GrantPermission Give a user a permission on a repository, replacing the one they had.
 	// (PUT /repositories/{name}/permissions/{username})
 	GrantPermission(ctx context.Context, request GrantPermissionRequestObject) (GrantPermissionResponseObject, error)
@@ -2400,6 +4115,15 @@ type StrictServerInterface interface {
 	// CreateUser Create a user.
 	// (POST /users)
 	CreateUser(ctx context.Context, request CreateUserRequestObject) (CreateUserResponseObject, error)
+	// DeleteUser Delete a user, with their tokens and permissions.
+	// (DELETE /users/{username})
+	DeleteUser(ctx context.Context, request DeleteUserRequestObject) (DeleteUserResponseObject, error)
+	// GetUser Read a user.
+	// (GET /users/{username})
+	GetUser(ctx context.Context, request GetUserRequestObject) (GetUserResponseObject, error)
+	// UpdateUser Change whether a user is an administrator, and optionally their password.
+	// (PUT /users/{username})
+	UpdateUser(ctx context.Context, request UpdateUserRequestObject) (UpdateUserResponseObject, error)
 }
 
 // StrictHandlerFunc and StrictMiddlewareFunc are type aliases rather than
@@ -2499,6 +4223,115 @@ func (sh *strictHandler) CreateBlobStore(w http.ResponseWriter, r *http.Request)
 	}
 }
 
+// DeleteBlobStore operation middleware
+func (sh *strictHandler) DeleteBlobStore(w http.ResponseWriter, r *http.Request, name BlobStoreName) {
+	var request DeleteBlobStoreRequestObject
+
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteBlobStore(ctx, request.(DeleteBlobStoreRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteBlobStore")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteBlobStoreResponseObject); ok {
+		if err := validResponse.VisitDeleteBlobStoreResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetBlobStore operation middleware
+func (sh *strictHandler) GetBlobStore(w http.ResponseWriter, r *http.Request, name BlobStoreName) {
+	var request GetBlobStoreRequestObject
+
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetBlobStore(ctx, request.(GetBlobStoreRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBlobStore")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBlobStoreResponseObject); ok {
+		if err := validResponse.VisitGetBlobStoreResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateBlobStore operation middleware
+func (sh *strictHandler) UpdateBlobStore(w http.ResponseWriter, r *http.Request, name BlobStoreName) {
+	var request UpdateBlobStoreRequestObject
+
+	request.Name = name
+
+	var body UpdateBlobStoreJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateBlobStore(ctx, request.(UpdateBlobStoreRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateBlobStore")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateBlobStoreResponseObject); ok {
+		if err := validResponse.VisitUpdateBlobStoreResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListTokens operation middleware
+func (sh *strictHandler) ListTokens(w http.ResponseWriter, r *http.Request) {
+	var request ListTokensRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListTokens(ctx, request.(ListTokensRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListTokens")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListTokensResponseObject); ok {
+		if err := validResponse.VisitListTokensResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // CreateToken operation middleware
 func (sh *strictHandler) CreateToken(w http.ResponseWriter, r *http.Request) {
 	var request CreateTokenRequestObject
@@ -2523,6 +4356,32 @@ func (sh *strictHandler) CreateToken(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateTokenResponseObject); ok {
 		if err := validResponse.VisitCreateTokenResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeToken operation middleware
+func (sh *strictHandler) RevokeToken(w http.ResponseWriter, r *http.Request, token TokenName) {
+	var request RevokeTokenRequestObject
+
+	request.Token = token
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RevokeToken(ctx, request.(RevokeTokenRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeToken")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RevokeTokenResponseObject); ok {
+		if err := validResponse.VisitRevokeTokenResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -2661,6 +4520,39 @@ func (sh *strictHandler) GetRepository(w http.ResponseWriter, r *http.Request, n
 	}
 }
 
+// UpdateRepository operation middleware
+func (sh *strictHandler) UpdateRepository(w http.ResponseWriter, r *http.Request, name RepositoryName) {
+	var request UpdateRepositoryRequestObject
+
+	request.Name = name
+
+	var body UpdateRepositoryJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateRepository(ctx, request.(UpdateRepositoryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateRepository")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateRepositoryResponseObject); ok {
+		if err := validResponse.VisitUpdateRepositoryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // SetGroupMembers operation middleware
 func (sh *strictHandler) SetGroupMembers(w http.ResponseWriter, r *http.Request, name RepositoryName) {
 	var request SetGroupMembersRequestObject
@@ -2694,6 +4586,32 @@ func (sh *strictHandler) SetGroupMembers(w http.ResponseWriter, r *http.Request,
 	}
 }
 
+// ListPermissions operation middleware
+func (sh *strictHandler) ListPermissions(w http.ResponseWriter, r *http.Request, name RepositoryName) {
+	var request ListPermissionsRequestObject
+
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListPermissions(ctx, request.(ListPermissionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListPermissions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListPermissionsResponseObject); ok {
+		if err := validResponse.VisitListPermissionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // RevokePermission operation middleware
 func (sh *strictHandler) RevokePermission(w http.ResponseWriter, r *http.Request, name RepositoryName, username Username) {
 	var request RevokePermissionRequestObject
@@ -2714,6 +4632,33 @@ func (sh *strictHandler) RevokePermission(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RevokePermissionResponseObject); ok {
 		if err := validResponse.VisitRevokePermissionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetPermission operation middleware
+func (sh *strictHandler) GetPermission(w http.ResponseWriter, r *http.Request, name RepositoryName, username Username) {
+	var request GetPermissionRequestObject
+
+	request.Name = name
+	request.Username = username
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetPermission(ctx, request.(GetPermissionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPermission")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetPermissionResponseObject); ok {
+		if err := validResponse.VisitGetPermissionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -2810,66 +4755,165 @@ func (sh *strictHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// DeleteUser operation middleware
+func (sh *strictHandler) DeleteUser(w http.ResponseWriter, r *http.Request, username Username) {
+	var request DeleteUserRequestObject
+
+	request.Username = username
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteUser(ctx, request.(DeleteUserRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteUser")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteUserResponseObject); ok {
+		if err := validResponse.VisitDeleteUserResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetUser operation middleware
+func (sh *strictHandler) GetUser(w http.ResponseWriter, r *http.Request, username Username) {
+	var request GetUserRequestObject
+
+	request.Username = username
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetUser(ctx, request.(GetUserRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetUser")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetUserResponseObject); ok {
+		if err := validResponse.VisitGetUserResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateUser operation middleware
+func (sh *strictHandler) UpdateUser(w http.ResponseWriter, r *http.Request, username Username) {
+	var request UpdateUserRequestObject
+
+	request.Username = username
+
+	var body UpdateUserJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateUser(ctx, request.(UpdateUserRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateUser")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateUserResponseObject); ok {
+		if err := validResponse.VisitUpdateUserResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // Base64 encoded, compressed with deflate, json marshaled OpenAPI spec.
 // Stored as a slice of fixed-width chunks rather than one concatenated
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"7Fzdc9s2Ev9XMLjOtJ1DJDlOc1fl4cZxm8Q3SePxx+Qh9TkQuRJRkwALgJZ5Hv3vNwvwUyQlOY7dXidP",
-	"sUkCu9jP3y7WuaWBSlIlQVpDp7c05ZonYEG7304gVUZYpfNfeAL4REg6pSm3EWVUumf+H0Y1/J4JDSGd",
-	"Wp0BoyaIIOG45hsNczqlfxvXpMb+rRm7fVcrRs8NaDlMJCtf35PQCtebVEkD7oSHSs5jEVj8OVDSgnQ/",
-	"8jSNRcCtUHKcajWLIfn7b0ZJfLcbvWO/ypMMwQRapLgdndKzCAiehQhDLL8CyYjSxEZAgojLBZCgYMqQ",
-	"pbCRf5NpDdISY7mFEV0x+krpmQhDkI/NesDjGDRJeE6ksiRUxEbCMMIN4QT1RJaRwrPhWy4JDxMhhbGa",
-	"W6XxpO5QnFh1BZIsI9BAOEm5MUulQ1xYatid80he81iEj31K5AGMRXYSHs+VTiBE5mca+BWeVGcxvCAh",
-	"WC5iYnhuyDISQeR4/kXZVyqTj8r0gbOpkOjKZ5Fdp49QgdcG3AhjHYdnSr3legGPLdaZCnMCNwFAaMge",
-	"eSdeOnbOJc9sBNIicXhUuR1qCJEwjw3hGkgijBFy4QxVK7kYUUYj4GEREj98+PDkoMFrmwebp0Cn1Fgt",
-	"5AKpIb2CCXx/IJXME5WZE+DulCHMeRZbOp3z2ECHt1jgMZzHqMySoMEr+p8GHrrwUCsd2S24mCkVA5co",
-	"35exmp1apcHTbNvNLFYzYvAtI8IaF37EItNO4CSEFGToJCLda9z9haNqINBgL68gd+4O16CJAX2Nnsto",
-	"KJBMIiT6PdJNeJqiWKa3dC5iGNLVKxFDzS+jZn/oy9P9+rsVo6lWKWhb5CovhRWjSsL7OZ1+3Gwhbaor",
-	"tvnrFuWLFaOHKOksPZeZgfAnnpseQRsD1hQxcyljxUMIydyFfhdlZE5CnnsrDCEGC+ELIpUE92QZgSR8",
-	"ZjALKE0mKOKE34gkS+h0//kPkwmjGGjd75PKCIS0sADtMkbriOhXYSiQOR4fe9EJMJUlpo1HzhvnYrHN",
-	"zVoUDv2SVZnDd8nPJdu3FCSe46O3lAvW8awmDvhYYhD3ESuZrVep2W8Q2I4MDqtD3UESDpdMb3tiWyg0",
-	"BC7wRip2HoNOgt5lGLouRjavxiLGOBUK+RbkAvfc23ZKR7r3VEon3DbFpvnS2cc1yKeUUZkm6JEquAJN",
-	"GU3zVPQIldHXWmXpO0hmRbS7g1ySepWwkJi7KZxyrXlOGc2k+D2DI78DArx1IZR0+uTg2K9B66GT+R3P",
-	"wcsQfamLGL3pFO2AvmJ0Xqlio6P4r1asKba2RVXHEGCImvuAi6jRU2BESPdM6RAcesxdmLBa+PD7ZZVw",
-	"PydeoF529uJChJU7b9L4G2UshH+sytHDL00ZVHeRT+CzxWXm0sVlWOSLTUu7CeYzjO0+OoycpD9biQ0h",
-	"9enxHVgecsvf8ZuDBZxCoGRoWgDpn8+fYYprO8kbtSSxkgssILS6yYnVmbEIzwMeRBASIUO4ITOYK6wy",
-	"zBVGZQQxGhJlgfAFF5IRTnLgmnBLEoUAuZlZ937Yfz7ZnlzLAnkdXNXIjDkwzhpwy5V9rgpCoTFi+BzQ",
-	"rTk5P3lLMNoTA4sEpGMp5daCxl3/85E/+e/kyY8Xxb+jyycXtxP2fH/1De0J6segXcJRsqlPZ+qMLrWw",
-	"QC82LnutubR39Km0RXQjNq+/7CS8+lWf0ZSovit2SUBrpV1RevLqkPz47Id/EP/NDAwRXqAthn0l193r",
-	"Q8QtsYoESmN6f1FiMJfIPQrWCHwjEYJxDwKeGRj1acJYbjPTKBQaBmSFjaEfWGjgRkmSRpobqHKB26uX",
-	"TOm63Z38orJc5ZZcCRnijk5cRGC9i1uWRsJnKrPTWczl1XbPLzzdH6Q67IDibvKvQXtXhOBD42XCby75",
-	"Ai5NHR037dAfUu+YBXycvMx0vG3FifvyXMd9ycMF5y+RO1oc9ZlWzcaAK/m4X6QL57uGEYUe/Obs7Jgo",
-	"/+/pqOZjSjMt2gE4sjY1/5qOx33uVxu2C4R/oNV2ekQ+dGHNyYkDZaM/1rIHsC9qqniJwang9QEh7/+5",
-	"m21eUFrjWdEQyYacwyGOoOg5ZQYY0RBzK64BE2Cd63qSzm6OvGb9jA57cTc3DCMrl57dd74vNRcQh5jl",
-	"XXvdFC2sZv9qW3/KFywDEu2vMlmJkAdWDVQqrIiNw43Lnkx532bXAC/bul5DzGxe1S8u1zVbs81utVFK",
-	"hw2WkIw2e3EP0dQ63V9vGN2zkjL7X7Ch1eXujjAqCMAY7OH29K8ZnWXBFbiQvrFRxSjIMFVC2q6nYmRB",
-	"dTLCZUhSpS0Rc8Jlzkooe7rvAosIYGtHjFEhDQSZhlZx2Ns9P465kD6rC2ks9srVvM7u3S55qmEubron",
-	"OM5sWUJijzsnXvzkCvJe/K1hUdQ9nVd1yxxfVwCjvP3q7FYUaO9lnFedGJMqFV+GQnc5faMw8GUpNpfd",
-	"hVQMdZ6MuImwpewCeW4sJMRCkirNdd5oXjYazdsDfaX2ylT6jPQMi9wuGIKbVGgwl9y2hBFyC0+sSKBL",
-	"/Y6OV5LtKYScHhgxkVpKomSckwg0tFDfoFKGnNWRGzz/Z1U5bRG1z3Hk0dA8s5kuMl/RTXA3McXSdX1+",
-	"aTH3yaJPBnjB34OH8XK44SkNb8waEwF3ZqNazAoSQyx9Xu1Zcr0egHpiSmlEA+7ejHZPexTxpaRQkewK",
-	"woelTAubn+Ju/owzbkTQh7vKTV04R0BVbo3W5dhxInDLK1pYMLl8AlyD7tvWm64wJoOQzPIC0DnPYcRY",
-	"ri327vzsQHx92Sbmd12jtnLZYq76I0CgpNU8sGUSOoivQQpOTn4+PSMHx0fTZnNHGLIACdpd4cy1Sogo",
-	"8plxow746WtVYOfRr/JX+bNPFCkU16izzJJPC7DvU5AHx0efiHRX4I0bXUZA2Ah0MUXxbS1Y8p1LYi9R",
-	"pN9jhapk2QYSRQfRkO9eOiF8PyJ4uk/ORD8RrWLfUpQ1L98aUuq7HLVIQFqSAJdlB8uPeGQGE19niMMf",
-	"UGul/WVlcSdfDEMY8l3ZcvueFffB2If7NHSN/2n0q6SMxiIAafwAkJPJXKCl0J/Pj98+2Rs9rYeBqido",
-	"uVmScKy06UHNIgoc60ZZaRXNZ47ablQNCZd8UVQzvvlGy88Pjo8oo9egfQOT7o0mowmSUylIngo6pfuj",
-	"vdHEdwUi5zBjLM6fuOLc/b7wuKkS+1FIp/StMLYCbIauTSM9nUw2jD50Rx52Knhbd+TtqndgRqNqUBuG",
-	"nohSd32CZ5O9IWLVMcbroxxu3f72dfU806qlVpQYsW22nMr4wmCMa0oda4pUmR65+zDfHCsoBnxeqjC/",
-	"k8x3FHU7FBfIbU3Zew9FeJNO/YyHxz+GxDC3RGW20O9ku57KeaxHtAdc8eP2FdUsHy7Y24FENQTVtjhv",
-	"K4Q3hDZscCtGxwmMfRBGkqX9dXVQZrgKdAZQtLTczJvnakQOZO7HtnDCx+XDItCrpWTVRKDQdXpA+Mow",
-	"E1ls6ZeTdQGXUjnlxtjBEdZAjDlDq2wRES4VJhs8WJ+neMT+MF7SRMOP7Cf+WAM+4sT21RFKbOC6SAUK",
-	"/Hixumi6yJEzy9LSrGqghqaroBmXTlJkzlGpsN70+LoCSPdNjesYt1fjBS0SqiDz16yfrcy24FrCOkP/",
-	"LuGmu5L89+n7X5pySsDyQky6MfaxEUU050MeBUc0rjV2BBLNs/yZkESTr6Yams+3YomGOB4mTHZbpo8b",
-	"K5v63qLf/GvU7IEPa0O5/Ua27vPjW3SSlUcQMfRdfZzAHG/d6vZegxLCC17cnTWuzrpp/ie3+ZoRtyzp",
-	"WZeyXxT+6bX9bPuKakT/7ubR0rYXSUvbri/gpiuEdaOgm4PMUCLcpJvJVy+/t95basQL9l1dlrX+Smrg",
-	"qq3+ZLz2V1SriwGfHzfuw+9JgdE067GqU7CtCd+HSVwtEjslrcc053rs4a8Uwe6Rr04gjXngE8lnDF3c",
-	"La+N65E+M74tW8lr6a5ttCdwra6gMSW4S6byi8K/cMQ641fQaBVX4iFKrmWjJX/IaMa2rqj+tHMwLrkB",
-	"0zUNf/m4tD7QulNo6rEttxrCrzGkNsbX4ro0RpytGzRGhj/HPCj/OEbJ4n464tuCie8lbKqIz02Z0x66",
-	"FEZKuxbBju8/U/XrGOrr0myud92ZH8YxG/ewj1zjekUOK+5rXdtT13rB9HT5hpqH5RU85oryArh+iL0y",
-	"d8vq04+bTqRjnorx9Z5LGQWd7mA+aI9aZrn1fyNV3vL5a0nXo3dhpbg3bHbuV2x9Pz8Ux4rJYKzhHABa",
-	"62L51nuJk/CrBqJp0Gqu6iF2bsrlzUvcUfs/POhb2GomNr53LcTVxep/AwA=",
+	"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",
+	"aarhYSQZtP/nka6BrW6T4HnqMZlfzf9/AA==",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

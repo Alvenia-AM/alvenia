@@ -189,6 +189,90 @@ func repositorySpec(
 	}
 }
 
+func (a *API) UpdateRepository(
+	ctx context.Context,
+	req UpdateRepositoryRequestObject,
+) (UpdateRepositoryResponseObject, error) {
+	settings, err := repositorySettings(*req.Body)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := a.admin.UpdateRepository(ctx, req.Name, settings); err != nil {
+		return nil, err
+	}
+	v, err := a.repository(ctx, req.Name)
+	if err != nil {
+		return nil, err
+	}
+	return UpdateRepository200JSONResponse(v), nil
+}
+
+// repositorySettings reads the new settings from the generated variant the type selects.
+func repositorySettings(
+	body RepositoryUpdate,
+) (admin.RepositorySettings, error) {
+	v, err := body.ValueByDiscriminator()
+	if err != nil {
+		return admin.RepositorySettings{}, admin.Invalid("%v", err)
+	}
+	switch r := v.(type) {
+	case HostedRepositoryUpdate:
+		return admin.RepositorySettings{
+			Type:              string(r.Type),
+			AnonymousRead:     value(r.AnonymousRead),
+			CleanupUnusedDays: value(r.CleanupUnusedDays),
+		}, nil
+	case ProxyRepositoryUpdate:
+		settings := admin.RepositorySettings{
+			Type:              string(r.Type),
+			RemoteURL:         r.RemoteUrl,
+			AnonymousRead:     value(r.AnonymousRead),
+			CleanupUnusedDays: value(r.CleanupUnusedDays),
+		}
+		if r.MetadataMaxAgeSeconds != nil {
+			age, err := admin.MetadataMaxAge(*r.MetadataMaxAgeSeconds, time.Second)
+			if err != nil {
+				return admin.RepositorySettings{}, err
+			}
+			settings.MetadataMaxAge = &age
+		}
+		return settings, nil
+	case GroupRepositoryUpdate:
+		return admin.RepositorySettings{
+			Type:          string(r.Type),
+			AnonymousRead: value(r.AnonymousRead),
+		}, nil
+	default:
+		return admin.RepositorySettings{}, admin.Invalid("type must be hosted, proxy or group")
+	}
+}
+
+func (a *API) ListPermissions(
+	ctx context.Context,
+	req ListPermissionsRequestObject,
+) (ListPermissionsResponseObject, error) {
+	perms, err := a.admin.Permissions(ctx, req.Name)
+	if err != nil {
+		return nil, err
+	}
+	views := make(ListPermissions200JSONResponse, len(perms))
+	for i, p := range perms {
+		views[i] = UserPermission{Username: p.Username, Permission: Permission(p.Permission)}
+	}
+	return views, nil
+}
+
+func (a *API) GetPermission(
+	ctx context.Context,
+	req GetPermissionRequestObject,
+) (GetPermissionResponseObject, error) {
+	p, err := a.admin.Permission(ctx, req.Name, req.Username)
+	if err != nil {
+		return nil, err
+	}
+	return GetPermission200JSONResponse{Username: req.Username, Permission: Permission(p)}, nil
+}
+
 // value is what p points to, the zero value when the optional field was left out.
 func value[T any](
 	p *T,

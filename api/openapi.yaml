@@ -88,6 +88,74 @@ paths:
           $ref: "#/components/responses/Conflict"
         "413":
           $ref: "#/components/responses/TooLarge"
+  /blob-stores/{name}:
+    parameters:
+      - $ref: "#/components/parameters/BlobStoreName"
+    get:
+      operationId: getBlobStore
+      summary: Read a blob store.
+      tags: [blob-stores]
+      responses:
+        "200":
+          description: The blob store, its secrets left out.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlobStore"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: updateBlobStore
+      summary: Change the settings of an S3 blob store.
+      description: Only its credentials and access settings change; where its data lives (endpoint, bucket, prefix) never does, and a file store, whose only setting is its path, is refused with 400. Every setting is replaced, except the secret key, kept when left out since it is never served.
+      tags: [blob-stores]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/S3BlobStoreSettings"
+      responses:
+        "200":
+          description: The blob store, its secrets left out.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlobStore"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+    delete:
+      operationId: deleteBlobStore
+      summary: Delete a blob store.
+      description: Refused while a repository uses it or it still holds blobs.
+      tags: [blob-stores]
+      responses:
+        "204":
+          description: Deleted.
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /repositories:
     get:
       operationId: listRepositories
@@ -173,6 +241,34 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+    put:
+      operationId: updateRepository
+      summary: Change the settings of a repository.
+      description: Every setting its type takes is replaced. Its name, format, type and blob store never change; a group's members change through setGroupMembers.
+      tags: [repositories]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RepositoryUpdate"
+      responses:
+        "200":
+          description: The repository.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Repository"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/TooLarge"
   /repositories/{name}/members:
     parameters:
       - $ref: "#/components/parameters/RepositoryName"
@@ -203,10 +299,53 @@ paths:
           $ref: "#/components/responses/NotFound"
         "413":
           $ref: "#/components/responses/TooLarge"
+  /repositories/{name}/permissions:
+    parameters:
+      - $ref: "#/components/parameters/RepositoryName"
+    get:
+      operationId: listPermissions
+      summary: List the users with a permission on a repository.
+      tags: [repositories]
+      responses:
+        "200":
+          description: The permissions, by user name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/UserPermission"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /repositories/{name}/permissions/{username}:
     parameters:
       - $ref: "#/components/parameters/RepositoryName"
       - $ref: "#/components/parameters/Username"
+    get:
+      operationId: getPermission
+      summary: Read the permission of a user on a repository.
+      tags: [repositories]
+      responses:
+        "200":
+          description: The permission.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserPermission"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     put:
       operationId: grantPermission
       summary: Give a user a permission on a repository, replacing the one they had.
@@ -290,7 +429,95 @@ paths:
           $ref: "#/components/responses/Conflict"
         "413":
           $ref: "#/components/responses/TooLarge"
+  /users/{username}:
+    parameters:
+      - $ref: "#/components/parameters/Username"
+    get:
+      operationId: getUser
+      summary: Read a user.
+      tags: [users]
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: updateUser
+      summary: Change whether a user is an administrator, and optionally their password.
+      description: A new password ends the user's web sessions. The last administrator cannot lose the role.
+      tags: [users]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserUpdate"
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+    delete:
+      operationId: deleteUser
+      summary: Delete a user, with their tokens and permissions.
+      description: The last administrator cannot be deleted.
+      tags: [users]
+      responses:
+        "204":
+          description: Deleted.
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /me/tokens:
+    get:
+      operationId: listTokens
+      summary: List the unexpired tokens the caller issued, never their values.
+      tags: [users]
+      security:
+        - basic: []
+        - bearer: []
+      responses:
+        "200":
+          description: The tokens, by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/TokenInfo"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
     post:
       operationId: createToken
       summary: Issue a token to the caller.
@@ -321,6 +548,25 @@ paths:
           $ref: "#/components/responses/Conflict"
         "413":
           $ref: "#/components/responses/TooLarge"
+  /me/tokens/{token}:
+    parameters:
+      - $ref: "#/components/parameters/TokenName"
+    delete:
+      operationId: revokeToken
+      summary: Revoke a token the caller issued.
+      tags: [users]
+      security:
+        - basic: []
+        - bearer: []
+      responses:
+        "204":
+          description: Revoked.
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
 components:
   securitySchemes:
     basic:
@@ -340,6 +586,18 @@ components:
         $ref: "#/components/schemas/Name"
     Username:
       name: username
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/Name"
+    BlobStoreName:
+      name: name
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/Name"
+    TokenName:
+      name: token
       in: path
       required: true
       schema:
@@ -480,6 +738,26 @@ components:
         spool_dir:
           type: string
           description: Holds uploads while they are hashed; the system temporary directory when absent.
+    S3BlobStoreSettings:
+      type: object
+      additionalProperties: false
+      description: The settings of an S3 blob store that may change; where its data lives may not.
+      properties:
+        region:
+          type: string
+        access_key:
+          type: string
+        secret_key:
+          type: string
+          format: password
+          description: Kept when left out.
+        insecure:
+          type: boolean
+          default: false
+          description: Plain HTTP instead of HTTPS.
+        spool_dir:
+          type: string
+          description: Holds uploads while they are hashed; the system temporary directory when absent.
     Format:
       type: string
       enum: [raw, maven2, npm, docker, pypi]
@@ -587,6 +865,56 @@ components:
           description: Repositories of the same format, in the order they are tried.
         anonymous_read:
           $ref: "#/components/schemas/AnonymousRead"
+    RepositoryUpdate:
+      description: The settings of a repository that may change; its type must be the one it has.
+      oneOf:
+        - $ref: "#/components/schemas/HostedRepositoryUpdate"
+        - $ref: "#/components/schemas/ProxyRepositoryUpdate"
+        - $ref: "#/components/schemas/GroupRepositoryUpdate"
+      discriminator:
+        propertyName: type
+        mapping:
+          hosted: "#/components/schemas/HostedRepositoryUpdate"
+          proxy: "#/components/schemas/ProxyRepositoryUpdate"
+          group: "#/components/schemas/GroupRepositoryUpdate"
+    HostedRepositoryUpdate:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [hosted]
+        anonymous_read:
+          $ref: "#/components/schemas/AnonymousRead"
+        cleanup_unused_days:
+          $ref: "#/components/schemas/CleanupUnusedDays"
+    ProxyRepositoryUpdate:
+      type: object
+      additionalProperties: false
+      required: [type, remote_url]
+      properties:
+        type:
+          type: string
+          enum: [proxy]
+        remote_url:
+          $ref: "#/components/schemas/RemoteUrl"
+        metadata_max_age_seconds:
+          $ref: "#/components/schemas/MetadataMaxAgeSeconds"
+        anonymous_read:
+          $ref: "#/components/schemas/AnonymousRead"
+        cleanup_unused_days:
+          $ref: "#/components/schemas/CleanupUnusedDays"
+    GroupRepositoryUpdate:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [group]
+        anonymous_read:
+          $ref: "#/components/schemas/AnonymousRead"
     AnonymousRead:
       type: boolean
       default: false
@@ -649,6 +977,39 @@ components:
         admin:
           type: boolean
           default: false
+    UserUpdate:
+      type: object
+      additionalProperties: false
+      required: [admin]
+      properties:
+        admin:
+          type: boolean
+        password:
+          type: string
+          format: password
+          minLength: 12
+          description: A new password; the current one is kept when left out.
+    UserPermission:
+      type: object
+      required: [username, permission]
+      properties:
+        username:
+          $ref: "#/components/schemas/Name"
+        permission:
+          $ref: "#/components/schemas/Permission"
+    TokenInfo:
+      type: object
+      required: [name, created_at]
+      properties:
+        name:
+          $ref: "#/components/schemas/Name"
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+          description: Absent when the token never expires.
     TokenCreate:
       type: object
       additionalProperties: false
