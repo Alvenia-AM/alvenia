@@ -7,6 +7,16 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 ### Added
 
 - API routes to read, change and delete blob stores, to change repositories, to read the permissions on a repository, to read, change and delete users, and for each user to list and revoke their own tokens. Where data lives (a blob store's location, a repository's blob store) never changes; the last administrator cannot be deleted or demoted; a new password ends the user's web sessions.
+- The API tells what each repository holds (files and their size) and each blob store (distinct blobs and their size).
+- Web administration in sections, with a side menu: repositories, blob stores and users each have a filterable list, a step-by-step creation, and a page to change or delete one, applying the same rules as the API. A refused deletion names what still depends on the object.
+
+### Changed
+
+- Deleting a repository that belongs to groups is no longer refused: it leaves them, their other members keeping their order.
+
+### Security
+
+- A file blob store, like the spool directory of an S3 one, is set only inside `ALVENIA_BLOB_ROOT` (by default `/data/blobs`, a volume the image now declares), so an administrator can no longer make Alvenia write anywhere on the server; existing stores elsewhere keep working.
 
 ## [0.1.0-rc.1] - 2026-12-08
 

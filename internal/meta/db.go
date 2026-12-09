@@ -227,15 +227,15 @@ func (db *DB) Repositories(
 	return repos, nil
 }
 
-// DeleteRepository removes a repository with its components and assets; its blobs wait for the orphan purge.
-// The schema refuses to delete a repository that is still a group member.
+// DeleteRepository removes a repository with its components and assets, and takes it out of the groups it
+// belongs to; its blobs wait for the orphan purge.
 func (db *DB) DeleteRepository(
 	ctx context.Context,
 	id int64,
 ) error {
 	tag, err := db.pool.Exec(ctx, `DELETE FROM repositories WHERE id = $1`, id)
 	if err != nil {
-		return fmt.Errorf("delete repository %d: %w", id, Conflict(err))
+		return fmt.Errorf("delete repository %d: %w", id, err)
 	}
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("repository %d: %w", id, ErrNotFound)
@@ -300,6 +300,39 @@ func (db *DB) GroupMembers(
 		return nil, fmt.Errorf("read members of group %d: %w", groupID, err)
 	}
 	return members, nil
+}
+
+// GroupsOf names the groups the repository memberID belongs to.
+func (db *DB) GroupsOf(
+	ctx context.Context,
+	memberID int64,
+) ([]string, error) {
+	return db.names(ctx, `SELECT r.name FROM group_members g JOIN repositories r ON r.id = g.group_id
+		WHERE g.member_id = $1 ORDER BY r.name`, memberID)
+}
+
+// RepositoriesIn names the repositories storing their files in the blob store storeID.
+func (db *DB) RepositoriesIn(
+	ctx context.Context,
+	storeID int64,
+) ([]string, error) {
+	return db.names(ctx, `SELECT name FROM repositories WHERE blob_store_id = $1 ORDER BY name`, storeID)
+}
+
+func (db *DB) names(
+	ctx context.Context,
+	query string,
+	id int64,
+) ([]string, error) {
+	rows, err := db.pool.Query(ctx, query, id)
+	if err != nil {
+		return nil, fmt.Errorf("read names: %w", err)
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("read names: %w", err)
+	}
+	return names, nil
 }
 
 // GroupMemberNames returns the member names of every group, by group ID, in resolution order.

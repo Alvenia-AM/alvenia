@@ -1,0 +1,102 @@
+{{/*
+SPDX-License-Identifier: EUPL-1.2
+*/ -}}
+{{define "title"}}Create repository - Administration - Alvenia{{end}}
+{{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="Breadcrumb"><li class="breadcrumb-item">Administration</li><li class="breadcrumb-item"><a href="/admin/repositories">Repositories</a></li></ol>{{end}}
+{{define "admin-title"}}Create repository{{end}}
+{{define "admin-actions"}}<a class="btn btn-ghost-secondary" href="/admin/repositories">Cancel</a>{{end}}
+{{define "admin-body"}}
+{{with .Data}}
+<ul class="steps steps-counter mb-4">
+	<li class="step-item{{if not .Format}} active{{end}}">{{if .Format}}<a href="/admin/create/repository">Format</a>{{else}}Format{{end}}</li>
+	<li class="step-item{{if and .Format (not .Type)}} active{{end}}">{{if .Type}}<a href="/admin/create/repository?format={{.Format}}">Type</a>{{else}}Type{{end}}</li>
+	<li class="step-item{{if .Type}} active{{end}}">Settings</li>
+</ul>
+
+{{if not .Format}}
+<h3>Select the format</h3>
+<div class="row row-cards">
+	{{range .Formats}}
+	<div class="col-6 col-sm-4 col-lg-3">
+		<a class="card card-link card-link-pop text-center" href="/admin/create/repository?format={{.}}">
+			<div class="card-body">
+				<span class="avatar avatar-lg bg-primary-lt mb-2">{{template "icon" (formatIcon .)}}</span>
+				<div class="fw-bold">{{.}}</div>
+			</div>
+		</a>
+	</div>
+	{{end}}
+</div>
+
+{{else if not .Type}}
+<h3>Select the type of the {{.Format}} repository</h3>
+<div class="row row-cards">
+	{{range types}}
+	<div class="col-md-4">
+		<a class="card card-link card-link-pop h-100" href="/admin/create/repository?format={{$.Data.Format}}&amp;type={{.Name}}">
+			<div class="card-body">
+				<span class="avatar bg-{{.Color}}-lt mb-2">{{template "icon" .Icon}}</span>
+				<div class="fw-bold text-capitalize">{{.Name}}</div>
+				<div class="text-secondary small">{{.Summary}}</div>
+			</div>
+		</a>
+	</div>
+	{{end}}
+</div>
+{{if not .BlobStores}}
+<div class="alert alert-warning mt-4" role="alert">Hosted and proxy repositories store their files in a blob store: <a href="/admin/create/blob-store">create one</a> first.</div>
+{{else}}{{with .Starter}}
+<form class="card mt-4" id="quick-start" method="post" action="/admin/starter">
+	<input type="hidden" name="format" value="{{$.Data.Format}}">
+	<div class="card-body">
+		<h3 class="card-title">{{template "icon" "rocket"}} Or all three at once</h3>
+		<p class="text-secondary">A hosted repository <strong>{{.Hosted}}</strong> for what you publish, a proxy <strong>{{.Proxy}}</strong> of the public registry, and a group <strong>{{.Group}}</strong> of both: the URL to give your clients.</p>
+		<div class="row g-2 align-items-end">
+			<div class="col-md-4"><label class="form-label" for="starter-blob-store">Blob store</label><select class="form-select" id="starter-blob-store" name="blob_store">{{range $.Data.BlobStores}}<option>{{.Name}}</option>{{end}}</select></div>
+			<div class="col-md-auto"><button type="submit" class="btn btn-outline-primary">{{template "icon" "rocket"}} Create the three repositories</button></div>
+		</div>
+	</div>
+</form>
+{{end}}{{end}}
+
+{{else}}
+{{if and (ne .Type "group") (not .BlobStores)}}
+<div class="alert alert-warning" role="alert">A {{.Type}} repository stores its files in a blob store: <a href="/admin/create/blob-store">create one</a> first.</div>
+{{end}}
+<form class="card" method="post" action="/admin/repositories">
+	<input type="hidden" name="format" value="{{.Format}}">
+	<input type="hidden" name="type" value="{{.Type}}">
+	<div class="card-header">
+		<h3 class="card-title"><span class="text-secondary me-1">{{template "icon" (formatIcon .Format)}}</span>{{.Format}} {{template "type-badge" .Type}}</h3>
+	</div>
+	<div class="card-body">
+		<div class="row g-3">
+			<div class="col-md-6"><label class="form-label required">Name <input class="form-control" name="name" value="{{.Form.Get "name"}}" required autocomplete="off" placeholder="releases"></label><div class="form-hint">Lowercase letters, digits, dots, dashes and underscores; it becomes part of the URL.</div></div>
+			{{if ne .Type "group"}}
+			<div class="col-md-6"><label class="form-label required">Blob store <select class="form-select" name="blob_store">{{range .BlobStores}}<option{{if eq .Name ($.Data.Form.Get "blob_store")}} selected{{end}}>{{.Name}}</option>{{end}}</select></label><div class="form-hint">Where its files are stored; it cannot change later.</div></div>
+			{{end}}
+			{{if eq .Type "proxy"}}
+			<div class="col-md-6"><label class="form-label required">Remote URL <input class="form-control" name="remote_url" type="url" value="{{.Form.Get "remote_url"}}" required placeholder="https://repo1.maven.org/maven2/"></label></div>
+			<div class="col-md-6">
+				<label class="form-label" for="metadata_max_age">Index max age</label>
+				<div class="input-group">
+					<input class="form-control" id="metadata_max_age" name="metadata_max_age" type="number" min="0" value="{{with .Form.Get "metadata_max_age"}}{{.}}{{else}}{{$.Data.Age.Value}}{{end}}">
+					<select class="form-select" name="metadata_max_age_unit" aria-label="Unit">{{template "age-units" (or (.Form.Get "metadata_max_age_unit") .Age.Unit)}}</select>
+				</div>
+				<div class="form-hint">How long an index fetched from the remote is trusted before it is fetched again.</div>
+			</div>
+			{{end}}
+			{{if eq .Type "group"}}
+			<div class="col-12"><label class="form-label required">Members, in order <input class="form-control" name="members" value="{{.Form.Get "members"}}" required placeholder="{{range $i, $c := .Candidates}}{{if $i}}, {{end}}{{$c}}{{end}}"></label><div class="form-hint">Repository names separated by commas, tried in this order.{{with .Candidates}} {{$.Data.Format}} repositories: {{range $i, $c := .}}{{if $i}}, {{end}}<code>{{$c}}</code>{{end}}.{{end}}</div></div>
+			{{end}}
+			<div class="col-12"><label class="form-check"><input class="form-check-input" name="anonymous_read" type="checkbox"{{if .Form.Get "anonymous_read"}} checked{{end}}> <span class="form-check-label">Anonymous read: clients without credentials may download from it</span></label></div>
+		</div>
+	</div>
+	<div class="card-footer d-flex">
+		<a class="btn btn-ghost-secondary" href="/admin/create/repository?format={{.Format}}">{{template "icon" "arrow-left"}} Back</a>
+		<button type="submit" class="btn btn-primary ms-auto">{{template "icon" "plus"}} Create</button>
+	</div>
+</form>
+{{end}}
+{{end}}
+{{end}}

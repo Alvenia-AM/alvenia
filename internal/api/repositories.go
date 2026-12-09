@@ -233,18 +233,21 @@ func repositorySettings(
 		return admin.RepositorySettings{}, admin.Invalid("%v", err)
 	}
 	switch r := v.(type) {
+	// A PUT replaces every setting: a cleanup left out is none, not the stored one.
 	case HostedRepositoryUpdate:
+		days := value(r.CleanupUnusedDays)
 		return admin.RepositorySettings{
 			Type:              string(r.Type),
 			AnonymousRead:     value(r.AnonymousRead),
-			CleanupUnusedDays: value(r.CleanupUnusedDays),
+			CleanupUnusedDays: &days,
 		}, nil
 	case ProxyRepositoryUpdate:
+		days := value(r.CleanupUnusedDays)
 		settings := admin.RepositorySettings{
 			Type:              string(r.Type),
 			RemoteURL:         r.RemoteUrl,
 			AnonymousRead:     value(r.AnonymousRead),
-			CleanupUnusedDays: value(r.CleanupUnusedDays),
+			CleanupUnusedDays: &days,
 		}
 		if r.MetadataMaxAgeSeconds != nil {
 			age, err := admin.MetadataMaxAge(*r.MetadataMaxAgeSeconds, time.Second)

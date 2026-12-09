@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +27,7 @@ func TestABlobStoreIsCreatedOnlyWithAValidNameAndConfiguration(t *testing.T) {
 		"a bad name":           {Name: "Bad Name", Type: "file", Config: []byte(`{"path": "` + dir + `"}`)},
 		"no path":              {Name: "nopath", Type: "file", Config: []byte(`{}`)},
 		"an s3 without bucket": {Name: "nobucket", Type: "s3", Config: []byte(`{"endpoint": "s3.example.org"}`)},
+		"an unknown type":      {Name: "tape", Type: "tape", Config: []byte(`{}`)},
 	} {
 		if _, err := a.CreateBlobStore(ctx, spec); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s = %v, want ErrInvalid", name, err)
@@ -32,6 +35,65 @@ func TestABlobStoreIsCreatedOnlyWithAValidNameAndConfiguration(t *testing.T) {
 	}
 	if _, err := a.CreateBlobStore(ctx, meta.BlobStore{Name: "disk", Type: "file", Config: []byte(`{"path": "` + dir + `"}`)}); !errors.Is(err, meta.ErrConflict) {
 		t.Errorf("a taken name = %v, want ErrConflict", err)
+	}
+}
+
+func TestAFileBlobStoreStaysInTheBlobRoot(t *testing.T) {
+	a := newAdmin(t)
+	ctx := context.Background()
+	root := filepath.Clean(os.TempDir())
+	dir := t.TempDir()
+	for name, path := range map[string]string{
+		"elsewhere":        "/etc/alvenia",
+		"out by dots":      root + "/../etc",
+		"relative and out": "a/../../etc",
+		"just the parent":  "..",
+		"a sibling prefix": root + "-other/blobs",
+	} {
+		if _, err := a.CreateBlobStore(ctx, meta.BlobStore{Name: "out", Type: "file", Config: []byte(`{"path": "` + path + `"}`)}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "blob root") {
+			t.Errorf("%s (%s) = %v, want ErrInvalid naming the blob root", name, path, err)
+		}
+	}
+	// A relative path is taken from the root, and the stored path is clean and absolute.
+	rel, err := filepath.Rel(root, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := a.CreateBlobStore(ctx, meta.BlobStore{Name: "inside", Type: "file", Config: []byte(`{"path": "` + rel + `/./blobs"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"path":"` + filepath.Join(dir, "blobs") + `"}`; string(s.Config) != want {
+		t.Errorf("stored = %s, want %s", s.Config, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "blobs")); err != nil {
+		t.Errorf("the directory was not created under the root: %v", err)
+	}
+
+	// The spool directory of an S3 store, where uploads are written, keeps to the same root.
+	if _, err := a.CreateBlobStore(ctx, meta.BlobStore{Name: "spooled", Type: "s3", Config: []byte(`{"endpoint": "s3.example.org", "bucket": "b", "spool_dir": "/etc"}`)}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "blob root") {
+		t.Errorf("an s3 spool outside the root = %v, want ErrInvalid", err)
+	}
+	spooled, err := a.CreateBlobStore(ctx, meta.BlobStore{Name: "spooled", Type: "s3", Config: []byte(`{"endpoint": "s3.example.org", "bucket": "b", "spool_dir": "` + rel + `/spool"}`)})
+	if err != nil || !strings.Contains(string(spooled.Config), `"spool_dir":"`+filepath.Join(dir, "spool")+`"`) {
+		t.Errorf("an s3 spool inside the root = %s, %v, want it stored absolute", spooled.Config, err)
+	}
+	if _, err := a.CreateBlobStore(ctx, meta.BlobStore{Name: "cased", Type: "s3", Config: []byte(`{"endpoint": "s3.example.org", "bucket": "b", "Spool_Dir": "/etc"}`)}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a spool key in another case = %v, want ErrInvalid", err)
+	}
+	empty := ""
+	if s, err := a.UpdateS3BlobStore(ctx, "spooled", S3Settings{SpoolDir: &empty}); err != nil || strings.Contains(string(s.Config), "spool_dir") {
+		t.Errorf("an emptied spool = %s, %v, want none rather than the blob root", s.Config, err)
+	}
+	outside := "/etc"
+	if _, err := a.UpdateS3BlobStore(ctx, "spooled", S3Settings{SpoolDir: &outside}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("changing the spool to outside the root = %v, want ErrInvalid", err)
+	}
+
+	// Without a root, nothing passes, rather than everything.
+	rootless := New(a.db, a.auth, a.svc, "")
+	if _, err := rootless.CreateBlobStore(ctx, meta.BlobStore{Name: "anywhere", Type: "file", Config: []byte(`{"path": "` + dir + `/x"}`)}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "no blob root") {
+		t.Errorf("without a root = %v, want ErrInvalid", err)
 	}
 }
 
@@ -77,7 +139,7 @@ func TestAnS3BlobStoreChangesItsSettingsButNotWhereItsDataLives(t *testing.T) {
 	}
 }
 
-func TestABlobStoreOrARepositoryIsDeletedOnlyOnceNothingDependsOnIt(t *testing.T) {
+func TestABlobStoreIsDeletedOnlyOnceNothingDependsOnItAndARepositoryLeavesItsGroups(t *testing.T) {
 	a := newAdmin(t)
 	ctx := context.Background()
 	if _, err := a.CreateRepository(ctx, RepositorySpec{Name: "all", Format: "raw", Type: "group", Members: []string{"files"}}); err != nil {
@@ -86,13 +148,15 @@ func TestABlobStoreOrARepositoryIsDeletedOnlyOnceNothingDependsOnIt(t *testing.T
 	if err := a.DeleteBlobStore(ctx, "default"); !errors.Is(err, meta.ErrConflict) || !strings.Contains(err.Error(), "used by files") {
 		t.Errorf("a blob store a repository uses = %v, want ErrConflict naming files", err)
 	}
-	if err := a.DeleteRepository(ctx, "files"); !errors.Is(err, meta.ErrConflict) || !strings.Contains(err.Error(), "member of all") {
-		t.Errorf("a group member = %v, want ErrConflict naming the group all", err)
+	if err := a.DeleteRepository(ctx, "files"); err != nil {
+		t.Fatalf("delete a group member = %v", err)
 	}
-	for _, name := range []string{"all", "files"} {
-		if err := a.DeleteRepository(ctx, name); err != nil {
-			t.Fatalf("delete %s = %v", name, err)
-		}
+	group, _ := a.db.RepositoryByName(ctx, "all")
+	if members, _ := a.db.GroupMembers(ctx, group.ID); len(members) != 0 {
+		t.Errorf("the group still holds %+v", members)
+	}
+	if err := a.DeleteRepository(ctx, "all"); err != nil {
+		t.Fatal(err)
 	}
 	if err := a.DeleteRepository(ctx, "files"); !errors.Is(err, meta.ErrNotFound) {
 		t.Errorf("delete again = %v, want ErrNotFound", err)

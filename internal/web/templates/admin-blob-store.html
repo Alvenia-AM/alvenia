@@ -1,0 +1,63 @@
+{{/*
+SPDX-License-Identifier: EUPL-1.2
+*/ -}}
+{{define "title"}}{{.Data.Name}} - Blob stores - Administration - Alvenia{{end}}
+{{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="Breadcrumb"><li class="breadcrumb-item">Administration</li><li class="breadcrumb-item"><a href="/admin/blob-stores">Blob stores</a></li></ol>{{end}}
+{{define "admin-title"}}{{.Data.Name}} {{template "store-type" .Data.Type}}{{end}}
+{{define "admin-body"}}
+{{with .Data}}
+<div class="row row-cards">
+	<div class="col-lg-8">
+		<div class="card mb-4">
+			<div class="card-header"><h3 class="card-title">Overview</h3></div>
+			<div class="card-body">
+				<dl class="row mb-0">
+					{{with .S3}}
+					<dt class="col-sm-4">Endpoint</dt><dd class="col-sm-8"><code>{{.Endpoint}}</code></dd>
+					<dt class="col-sm-4">Bucket</dt><dd class="col-sm-8"><code>{{.Bucket}}</code></dd>
+					{{if .Prefix}}<dt class="col-sm-4">Prefix</dt><dd class="col-sm-8"><code>{{.Prefix}}</code></dd>{{end}}
+					{{else}}
+					<dt class="col-sm-4">Path</dt><dd class="col-sm-8"><code>{{.Path}}</code></dd>
+					{{end}}
+					<dt class="col-sm-4">Holds</dt><dd class="col-sm-8">{{count .Usage.Count "blob"}}, {{size .Usage.Bytes}}</dd>
+					<dt class="col-sm-4">Used by</dt><dd class="col-sm-8">{{range $i, $u := .Users}}{{if $i}}, {{end}}<a href="/admin/repositories/{{$u}}">{{$u}}</a>{{else}}<span class="text-secondary">no repository</span>{{end}}</dd>
+				</dl>
+			</div>
+		</div>
+
+		{{with .S3}}
+		<form class="card mb-4" method="post" action="/admin/blob-stores/{{$.Data.Name}}">
+			<div class="card-header"><h3 class="card-title">Settings</h3></div>
+			<div class="card-body">
+				<div class="row g-3">
+					<div class="col-md-6"><label class="form-label">Region <input class="form-control" name="region" value="{{.Region}}"></label></div>
+					<div class="col-md-6"><label class="form-label">Access key <input class="form-control" name="access_key" value="{{.AccessKey}}" autocomplete="off"></label></div>
+					<div class="col-md-6"><label class="form-label">Secret key <input class="form-control" name="secret_key" type="password" autocomplete="new-password" placeholder="Unchanged"></label><div class="form-hint">Left empty, the stored one is kept.</div></div>
+					<div class="col-md-6"><label class="form-label">Spool directory <input class="form-control" name="spool_dir" value="{{.SpoolDir}}" placeholder="System temporary directory"></label></div>
+					<div class="col-12"><label class="form-check"><input class="form-check-input" name="insecure" type="checkbox"{{if .Insecure}} checked{{end}}> <span class="form-check-label">Plain HTTP instead of HTTPS</span></label></div>
+				</div>
+				<p class="text-secondary small mt-3 mb-0">Where the data lives (endpoint, bucket, prefix) never changes.</p>
+			</div>
+			<div class="card-footer text-end">
+				<button type="submit" class="btn btn-primary">Save</button>
+			</div>
+		</form>
+		{{else}}
+		<div class="card mb-4"><div class="card-body text-secondary">{{template "icon" "info-circle"}} A file store has no setting that may change: its path says where its data lives.</div></div>
+		{{end}}
+	</div>
+
+	<div class="col-lg-4">
+		<div class="card border-danger">
+			<div class="card-header"><h3 class="card-title text-danger">Delete the blob store</h3></div>
+			<div class="card-body">
+				<p class="text-secondary">A blob store that repositories use, or that still holds blobs, is kept: the refusal says why. This cannot be undone.</p>
+				<form method="post" action="/admin/blob-stores/{{.Name}}/delete" data-confirm="Delete the blob store {{.Name}}? This cannot be undone.">
+					<button type="submit" class="btn btn-danger">{{template "icon" "trash"}} Delete {{.Name}}</button>
+				</form>
+			</div>
+		</div>
+	</div>
+</div>
+{{end}}
+{{end}}

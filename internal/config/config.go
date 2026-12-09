@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -23,15 +24,26 @@ type Config struct {
 	// ProxyAllowNetworks are the internal networks the proxy may reach, such as a remote on the company
 	// network; every other loopback, private or link-local address is refused.
 	ProxyAllowNetworks []netip.Prefix
+	// BlobRoot is the directory a file blob store must be created in, the volume of the image.
+	BlobRoot string
 }
 
 const defaultListen = ":8081"
+
+// DefaultBlobRoot is the volume the image declares for the file blob stores.
+const DefaultBlobRoot = "/data/blobs"
 
 // Load reads the configuration through getenv, os.Getenv in production.
 func Load(
 	getenv func(string) string,
 ) (Config, error) {
-	cfg := Config{Listen: defaultListen, WorkerInterval: time.Hour}
+	cfg := Config{Listen: defaultListen, WorkerInterval: time.Hour, BlobRoot: DefaultBlobRoot}
+	if v := getenv("ALVENIA_BLOB_ROOT"); v != "" {
+		if !filepath.IsAbs(v) {
+			return Config{}, fmt.Errorf("ALVENIA_BLOB_ROOT %q must be an absolute path", v)
+		}
+		cfg.BlobRoot = filepath.Clean(v)
+	}
 	if v := getenv("ALVENIA_WORKER_INTERVAL"); v != "" {
 		d, err := time.ParseDuration(v)
 		if err != nil || d <= 0 {

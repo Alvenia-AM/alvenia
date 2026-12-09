@@ -1,0 +1,74 @@
+{{/*
+SPDX-License-Identifier: EUPL-1.2
+*/ -}}
+{{define "title"}}Repositories - Administration - Alvenia{{end}}
+{{define "admin-title"}}Repositories{{end}}
+{{define "admin-subtitle"}}Hosted, proxy and group repositories, one format each.{{end}}
+{{define "admin-actions"}}<a class="btn btn-primary" href="/admin/create/repository">{{template "icon" "plus"}} Create repository</a>{{end}}
+{{define "admin-body"}}
+{{with .Data}}
+<div class="card">
+	<div class="card-header">
+		<form class="row g-2 align-items-center w-100" method="get" action="/admin/repositories" role="search">
+			<div class="col-md">
+				<label class="visually-hidden" for="filter-q">Name</label>
+				<input class="form-control" id="filter-q" name="q" value="{{.Query}}" placeholder="Filter by name" autocomplete="off">
+			</div>
+			<div class="col-md-auto">
+				<label class="visually-hidden" for="filter-type">Type</label>
+				<select class="form-select" id="filter-type" name="type">
+					<option value="">All types</option>
+					{{range types}}<option value="{{.Name}}"{{if eq (print .Name) $.Data.Type}} selected{{end}}>{{.Name}}</option>{{end}}
+				</select>
+			</div>
+			<div class="col-md-auto">
+				<label class="visually-hidden" for="filter-format">Format</label>
+				<select class="form-select" id="filter-format" name="format">
+					<option value="">All formats</option>
+					{{range .Formats}}<option{{if eq . $.Data.Format}} selected{{end}}>{{.}}</option>{{end}}
+				</select>
+			</div>
+			<div class="col-md-auto">
+				<button type="submit" class="btn btn-outline-primary">{{template "icon" "search"}} Filter</button>
+				{{if or .Query .Type .Format}}<a class="btn btn-ghost-secondary" href="/admin/repositories">Reset</a>{{end}}
+			</div>
+		</form>
+	</div>
+	{{if .Rows}}
+	<div class="table-responsive">
+		<table class="table card-table table-vcenter">
+			<thead>
+				<tr><th>Name</th><th>Type</th><th>Format</th><th>Blob store</th><th class="text-end">Files</th><th class="text-end">Size</th><th class="w-1"><span class="visually-hidden">Open</span></th></tr>
+			</thead>
+			<tbody>
+				{{range .Rows}}
+				<tr>
+					<td><a class="fw-bold" href="/admin/repositories/{{.Name}}">{{.Name}}</a></td>
+					<td>{{template "type-badge" .Type}}</td>
+					<td><span class="text-secondary me-1">{{template "icon" (formatIcon .Format)}}</span>{{.Format}}</td>
+					<td class="text-secondary">{{.BlobStore}}</td>
+					<td class="text-end">{{with .Usage}}{{.Count}}{{end}}</td>
+					<td class="text-end">{{with .Usage}}{{size .Bytes}}{{end}}</td>
+					<td><a class="btn btn-ghost-secondary btn-icon btn-sm" href="/admin/repositories/{{.Name}}" aria-label="Open {{.Name}}">{{template "icon" "chevron-right"}}</a></td>
+				</tr>
+				{{end}}
+			</tbody>
+		</table>
+	</div>
+	<div class="card-footer text-secondary">Showing {{len .Rows}} of {{.Total}} repositories.</div>
+	{{else}}
+	<div class="empty">
+		<div class="empty-icon">{{template "icon" "server"}}</div>
+		{{if .Total}}
+		<p class="empty-title">No repository matches</p>
+		<p class="empty-subtitle text-secondary"><a href="/admin/repositories">Reset the filters</a> to see all {{.Total}}.</p>
+		{{else}}
+		<p class="empty-title">No repository yet</p>
+		<p class="empty-subtitle text-secondary">Create one; for an ecosystem such as Maven, the creation also offers its hosted, proxy and group repositories at once.</p>
+		<div class="empty-action"><a class="btn btn-primary" href="/admin/create/repository">{{template "icon" "plus"}} Create repository</a></div>
+		{{end}}
+	</div>
+	{{end}}
+</div>
+{{end}}
+{{end}}

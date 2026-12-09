@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: EUPL-1.2
+
+package web
+
+import (
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/alvenia-am/alvenia/internal/admin"
+)
+
+// MaxAge is the longest index max age the rules accept.
+const MaxAge = admin.MaxMetadataMaxAge
+
+func TestAnAgeIsShownInTheLargestUnitHoldingItWhole(t *testing.T) {
+	for d, want := range map[time.Duration]ageField{
+		48 * time.Hour:   {2, "days"},
+		36 * time.Hour:   {36, "hours"},
+		90 * time.Minute: {90, "minutes"},
+		61 * time.Second: {61, "seconds"},
+		0:                {0, "days"},
+	} {
+		if got := newAgeField(d); got != want {
+			t.Errorf("%v = %+v, want %+v", d, got, want)
+		}
+	}
+}
+
+func TestAnAgeSavedUnchangedStaysTheSame(t *testing.T) {
+	// The API sets the age in whole seconds, so every age a page shows is one of these.
+	for _, d := range []time.Duration{0, time.Second, 61 * time.Second, 90 * time.Minute, 36 * time.Hour, 48 * time.Hour, MaxAge} {
+		f := newAgeField(d)
+		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(url.Values{"metadata_max_age": {strconv.Itoa(f.Value)}, "metadata_max_age_unit": {f.Unit}}.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		got, err := formAge(r)
+		if err != nil || got == nil || *got != d {
+			t.Errorf("%v shown as %+v reads back as %v, %v", d, f, got, err)
+		}
+	}
+}
+
+func TestAPageBelongsToItsSection(t *testing.T) {
+	for page, want := range map[string][2]string{
+		"admin-repository-new": {"admin", "repositories"},
+		"admin-blob-store":     {"admin", "blob-stores"},
+		"admin-users":          {"admin", "users"},
+		"browse":               {"repositories", ""},
+		"guide":                {"guide", ""},
+	} {
+		if got := [2]string{section(page), adminSections[page]}; got != want {
+			t.Errorf("%s = %v, want %v", page, got, want)
+		}
+	}
+	for _, entry := range adminMenu {
+		if !slices.Contains(slices.Collect(maps.Values(adminSections)), entry.Key) {
+			t.Errorf("no page belongs to the menu entry %s", entry.Key)
+		}
+	}
+}
+
+func TestACountIsSingularForOne(t *testing.T) {
+	for n, want := range map[int64]string{0: "0 files", 1: "1 file", 2: "2 files"} {
+		if got := count(n, "file"); got != want {
+			t.Errorf("count(%d) = %q, want %q", n, got, want)
+		}
+	}
+}

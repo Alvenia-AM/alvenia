@@ -23,6 +23,19 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Listen != ":8081" {
 		t.Errorf("Listen = %q, want :8081", cfg.Listen)
 	}
+	if cfg.BlobRoot != "/data/blobs" {
+		t.Errorf("BlobRoot = %q, want the volume of the image", cfg.BlobRoot)
+	}
+}
+
+func TestLoadReadsAnAbsoluteBlobRoot(t *testing.T) {
+	cfg, err := Load(env(map[string]string{"ALVENIA_DATABASE_URL": "postgres://db/alvenia", "ALVENIA_BLOB_ROOT": "/srv/blobs/"}))
+	if err != nil || cfg.BlobRoot != "/srv/blobs" {
+		t.Errorf("BlobRoot = %q, %v, want /srv/blobs", cfg.BlobRoot, err)
+	}
+	if _, err := Load(env(map[string]string{"ALVENIA_DATABASE_URL": "postgres://db/alvenia", "ALVENIA_BLOB_ROOT": "blobs"})); err == nil {
+		t.Error("a relative blob root is accepted")
+	}
 }
 
 func TestLoadReadsTheEnvironment(t *testing.T) {

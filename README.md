@@ -43,12 +43,13 @@ docker run -d -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia 
 | `healthcheck`  | exits 0 when the local `serve` answers, the image's health check  |
 | `version`      | prints the version                                                |
 
-| Variable                       | Default | Meaning                                                                  |
-|--------------------------------|---------|--------------------------------------------------------------------------|
-| `ALVENIA_DATABASE_URL`         |         | PostgreSQL connection string, required                                   |
-| `ALVENIA_LISTEN`               | `:8081` | address `serve` binds                                                    |
-| `ALVENIA_WORKER_INTERVAL`      | `1h`    | time between two cleanup passes of `worker`                              |
-| `ALVENIA_PROXY_ALLOW_NETWORKS` |         | internal networks proxies may reach, such as `10.0.0.0/8,192.168.1.0/24` |
+| Variable                       | Default       | Meaning                                                                  |
+|--------------------------------|---------------|--------------------------------------------------------------------------|
+| `ALVENIA_DATABASE_URL`         |               | PostgreSQL connection string, required                                   |
+| `ALVENIA_LISTEN`               | `:8081`       | address `serve` binds                                                    |
+| `ALVENIA_WORKER_INTERVAL`      | `1h`          | time between two cleanup passes of `worker`                              |
+| `ALVENIA_PROXY_ALLOW_NETWORKS` |               | internal networks proxies may reach, such as `10.0.0.0/8,192.168.1.0/24` |
+| `ALVENIA_BLOB_ROOT`            | `/data/blobs` | directory every file blob store is created in, the volume of the image   |
 
 Several `serve` instances can share the database and an S3 blob store. Docker uploads in progress are held by the instance that started them, so `/v2/` needs sticky sessions behind a load balancer. The home and folder pages refresh themselves through a WebSocket on `/ws`, fed by every instance through PostgreSQL notifications: a reverse proxy must pass the `Upgrade` and `Connection` headers there, as `docker/dev-stack/nginx/default.conf.template` does.
 
@@ -74,13 +75,13 @@ curl -u admin -H 'Content-Type: application/json' -d '{"name":"maven-public","fo
 
 An S3 blob store takes `{"endpoint", "region", "bucket", "prefix", "access_key", "secret_key", "insecure"}`; its secret key is never returned. A repository also takes `anonymous_read` (anyone may download), `metadata_max_age_seconds` (how long a proxy trusts a cached index, 86400 by default) and `cleanup_unused_days` (the worker deletes assets unused for that long).
 
-Blob stores, repositories, users and permissions are also read, changed and deleted through the API, and each user lists and revokes their own tokens under `/api/v1/me/tokens`. What says where data lives never changes: the path of a file blob store, the endpoint, bucket and prefix of an S3 one, and the blob store of a repository; only an S3 store's credentials and access settings do. A repository's name, format and type stay too. A blob store still used by a repository or holding blobs cannot be deleted, and the last administrator can neither be deleted nor lose the role.
+Blob stores, repositories, users and permissions are also read, changed and deleted through the API, and each user lists and revokes their own tokens under `/api/v1/me/tokens`. What says where data lives never changes: the path of a file blob store, the endpoint, bucket and prefix of an S3 one, and the blob store of a repository; only an S3 store's credentials and access settings do. A repository's name, format and type stay too. A deleted repository leaves the groups it belongs to. A blob store still used by a repository or holding blobs cannot be deleted, and the last administrator can neither be deleted nor lose the role.
 
 A proxy never connects to a loopback, private or link-local address, even when its remote redirects there, so a compromised remote cannot make Alvenia read the internal network. A remote, or an HTTP proxy, hosted on that network is allowed with `ALVENIA_PROXY_ALLOW_NETWORKS`.
 
 The API is described by its OpenAPI 3.1 contract, [`api/openapi.yaml`](api/openapi.yaml), from which the server is generated: a running Alvenia serves it at `/api/v1/openapi.json` and renders it at `/api/v1/docs`, and each release carries it. Errors are problem details ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)), served as `application/problem+json`. Go programs can use the client generated from the same contract, `github.com/alvenia-am/alvenia/api/client`.
 
-Clients authenticate with HTTP Basic, the password or a token (`alv_...`) as password, or with `Authorization: Bearer <token>`. The web interface at `/` lists the repositories you may read, browses them, searches files by path and shows each repository's client setup; `/guide` explains how Alvenia works, `/tokens` lets each user issue and revoke their tokens, and administrators set up a hosted, proxy and group trio per ecosystem in one click from `/admin/`.
+Clients authenticate with HTTP Basic, the password or a token (`alv_...`) as password, or with `Authorization: Bearer <token>`. The web interface at `/` lists the repositories you may read, browses them, searches files by path and shows each repository's client setup; `/guide` explains how Alvenia works, `/tokens` lets each user issue and revoke their tokens, and `/admin/` gives administrators one section per kind of object (repositories, blob stores, users), each with a filterable list, a step-by-step creation and a page to change or delete one, applying the same rules as the API; a hosted, proxy and group trio per ecosystem is set up in one click.
 
 ## Configuring the clients
 

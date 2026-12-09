@@ -201,10 +201,14 @@ func TestDeletingARepository(t *testing.T) {
 	env := newEnv(t)
 	call(t, env, http.MethodPost, "/api/v1/repositories", `{"name": "a", "format": "raw", "type": "hosted", "blob_store": "default"}`, http.StatusCreated)
 	call(t, env, http.MethodPost, "/api/v1/repositories", `{"name": "all", "format": "raw", "type": "group", "members": ["a"]}`, http.StatusCreated)
-	call(t, env, http.MethodDelete, "/api/v1/repositories/a", "", http.StatusConflict)
-	call(t, env, http.MethodDelete, "/api/v1/repositories/all", "", http.StatusNoContent)
+	// A member leaves its groups with it.
 	call(t, env, http.MethodDelete, "/api/v1/repositories/a", "", http.StatusNoContent)
 	call(t, env, http.MethodGet, "/api/v1/repositories/a", "", http.StatusNotFound)
+	if got := call(t, env, http.MethodGet, "/api/v1/repositories/all", "", http.StatusOK); !strings.Contains(got, `"members":[]`) {
+		t.Errorf("group after deleting its member = %s, want no member", got)
+	}
+	call(t, env, http.MethodDelete, "/api/v1/repositories/all", "", http.StatusNoContent)
+	call(t, env, http.MethodDelete, "/api/v1/repositories/all", "", http.StatusNotFound)
 }
 
 func TestPermissionsOpenAndCloseARepository(t *testing.T) {
