@@ -90,7 +90,8 @@ func putManifest(
 		paths = append(paths, manifestPath(rt.Image, rt.Ref))
 	}
 	for _, p := range paths {
-		if _, err := svc.Put(r.Context(), repo, p, ct, component, bytes.NewReader(body)); err != nil {
+		manifest := core.Upload{Path: p, ContentType: ct, Component: component}
+		if _, err := svc.Store(r.Context(), repo, manifest, bytes.NewReader(body)); err != nil {
 			svc.WriteError(w, r, err)
 			return
 		}

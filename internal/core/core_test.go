@@ -5,10 +5,12 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,7 +42,7 @@ func (testFormat) Handler(
 	svc *Service,
 ) http.Handler {
 	return svc.FileHandler(repo, func(w http.ResponseWriter, r *http.Request, path string) {
-		if _, err := svc.Put(r.Context(), repo, path, r.Header.Get("Content-Type"), nil, r.Body); err != nil {
+		if _, err := svc.Store(r.Context(), repo, Upload{Path: path, ContentType: r.Header.Get("Content-Type")}, r.Body); err != nil {
 			svc.WriteError(w, r, err)
 			return
 		}
@@ -192,7 +194,7 @@ func (f *fixture) put(
 	body string,
 ) {
 	t.Helper()
-	if _, err := f.svc.Put(context.Background(), repo, path, "text/plain", nil, strings.NewReader(body)); err != nil {
+	if _, err := f.svc.Store(context.Background(), repo, Upload{Path: path, ContentType: "text/plain"}, strings.NewReader(body)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -260,7 +262,7 @@ func TestContentNotMatchingItsDigestIsNotRecorded(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	hosted := f.repo(t, meta.Repository{Name: "hosted", Type: meta.Hosted})
-	if _, err := f.svc.PutDigest(ctx, hosted, "pkg/a.bin", "", nil, strings.NewReader("hello"), "00"); !errors.Is(err, ErrDigestMismatch) {
+	if _, err := f.svc.Store(ctx, hosted, Upload{Path: "pkg/a.bin", Digest: "00"}, strings.NewReader("hello")); !errors.Is(err, ErrDigestMismatch) {
 		t.Fatalf("a wrong digest = %v, want ErrDigestMismatch", err)
 	}
 	if _, err := f.get(t, hosted, "pkg/a.bin"); !errors.Is(err, ErrNotFound) {
@@ -268,7 +270,7 @@ func TestContentNotMatchingItsDigestIsNotRecorded(t *testing.T) {
 	}
 	// The SHA-256 of "hello".
 	right := blob.Digest("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
-	if _, err := f.svc.PutDigest(ctx, hosted, "pkg/a.bin", "", nil, strings.NewReader("hello"), right); err != nil {
+	if _, err := f.svc.Store(ctx, hosted, Upload{Path: "pkg/a.bin", Digest: right}, strings.NewReader("hello")); err != nil {
 		t.Errorf("the right digest = %v", err)
 	}
 }
@@ -279,8 +281,8 @@ func TestOnlyHostedRepositoriesAcceptUploads(t *testing.T) {
 	proxy := f.repo(t, meta.Repository{Name: "proxy", Type: meta.Proxy, RemoteURL: "http://127.0.0.1:1"})
 	group := f.group(t, "group")
 	for _, repo := range []meta.Repository{proxy, group} {
-		if _, err := f.svc.Put(ctx, repo, "x", "", nil, strings.NewReader("x")); !errors.Is(err, ErrReadOnly) {
-			t.Errorf("Put to %s = %v, want ErrReadOnly", repo.Type, err)
+		if _, err := f.svc.Store(ctx, repo, Upload{Path: "x"}, strings.NewReader("x")); !errors.Is(err, ErrReadOnly) {
+			t.Errorf("Store to %s = %v, want ErrReadOnly", repo.Type, err)
 		}
 	}
 	if err := f.svc.Delete(ctx, group, "x"); !errors.Is(err, ErrReadOnly) {
@@ -444,6 +446,97 @@ func TestNestedGroupsResolveAndACycleEnds(t *testing.T) {
 	}
 	if _, err := f.get(t, outer, "file"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Get through a cycle = %v, want ErrNotFound", err)
+	}
+}
+
+func TestAnIndexedAssetKeepsItsAttributesUntilReplaced(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	hosted := f.repo(t, meta.Repository{Name: "hosted", Type: meta.Hosted})
+	proxy := f.repo(t, meta.Repository{Name: "proxy", Type: meta.Proxy, RemoteURL: "http://127.0.0.1:1"})
+	if _, err := f.svc.Store(ctx, proxy, Upload{Path: "a", Attributes: []byte(`{}`)}, strings.NewReader("a")); !errors.Is(err, ErrReadOnly) {
+		t.Errorf("Store to a proxy = %v, want ErrReadOnly", err)
+	}
+	if _, err := f.svc.Store(ctx, hosted, Upload{Path: "a", Attributes: []byte(`{"name": "a"}`)}, strings.NewReader("a")); err != nil {
+		t.Fatal(err)
+	}
+	f.put(t, hosted, "b", "b")
+	assets, err := f.svc.AssetsUnder(ctx, hosted, "")
+	if err != nil || len(assets) != 2 {
+		t.Fatalf("AssetsUnder = %v, %v; want a and b", assets, err)
+	}
+	if string(assets[0].Attributes) != `{"name": "a"}` || assets[1].Attributes != nil {
+		t.Errorf("attributes = %s, %s; want a's JSON and none for b", assets[0].Attributes, assets[1].Attributes)
+	}
+	// Replaced by a plain Put, the asset no longer says what its former content said.
+	f.put(t, hosted, "a", "a2")
+	if a, err := f.db.Asset(ctx, hosted.ID, "a"); err != nil || a.Attributes != nil {
+		t.Errorf("attributes after a plain Put = %s, %v; want none", a.Attributes, err)
+	}
+}
+
+func TestANewUploadNeverReplacesAnAssetEvenRacing(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	hosted := f.repo(t, meta.Repository{Name: "hosted", Type: meta.Hosted})
+	var wg sync.WaitGroup
+	var stored, refused atomic.Int32
+	for i := range 8 {
+		wg.Go(func() {
+			_, err := f.svc.Store(ctx, hosted, Upload{Path: "v1", New: true}, strings.NewReader(strconv.Itoa(i)))
+			switch {
+			case err == nil:
+				stored.Add(1)
+			case errors.Is(err, ErrExists):
+				refused.Add(1)
+			default:
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if stored.Load() != 1 || refused.Load() != 7 {
+		t.Errorf("8 racing new uploads: %d stored, %d refused; want 1 and 7", stored.Load(), refused.Load())
+	}
+	// A format passing ErrExists to WriteError answers 409.
+	w := httptest.NewRecorder()
+	f.svc.WriteError(w, httptest.NewRequest(http.MethodPut, "/", nil), fmt.Errorf("v1: %w", ErrExists))
+	if w.Code != http.StatusConflict {
+		t.Errorf("WriteError(ErrExists) = %d, want 409", w.Code)
+	}
+}
+
+func TestLeavesFlattenNestedGroupsInOrderEachOnce(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	a := f.repo(t, meta.Repository{Name: "a", Type: meta.Hosted})
+	b := f.repo(t, meta.Repository{Name: "b", Type: meta.Proxy, RemoteURL: "http://127.0.0.1:1"})
+	c := f.repo(t, meta.Repository{Name: "c", Type: meta.Hosted})
+	inner := f.group(t, "inner", b, a)
+	outer := f.group(t, "outer", a, inner, c)
+	names := func(repo meta.Repository) []string {
+		t.Helper()
+		leaves, err := f.svc.Leaves(ctx, repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, l := range leaves {
+			out = append(out, l.Name)
+		}
+		return out
+	}
+	if got := names(outer); !slices.Equal(got, []string{"a", "b", "c"}) {
+		t.Errorf("leaves of outer = %v, want [a b c]", got)
+	}
+	if got := names(a); !slices.Equal(got, []string{"a"}) {
+		t.Errorf("leaves of a hosted repository = %v, want itself", got)
+	}
+	if err := f.db.SetGroupMembers(ctx, inner.ID, []int64{outer.ID, b.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(outer); !slices.Equal(got, []string{"a", "b", "c"}) {
+		t.Errorf("leaves through a cycle = %v, want [a b c]", got)
 	}
 }
 

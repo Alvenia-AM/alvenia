@@ -234,12 +234,15 @@ const qualifiedName = repositorySlug + ` || '/' || r.name`
 
 const repositoryColumns = `r.id, r.organization_id, ` + repositorySlug + `, r.name, r.format, r.type, coalesce(r.blob_store_id, 0), coalesce(r.remote_url, ''), r.metadata_max_age_seconds, r.anonymous_read, coalesce(r.cleanup_unused_days, 0), coalesce(r.max_upload_bytes, 0)`
 
+// scanRepository reads a row of repositoryColumns, then into extra the columns selected after them.
 func scanRepository(
 	row pgx.Row,
+	extra ...any,
 ) (Repository, error) {
 	var r Repository
 	var maxAge int
-	err := row.Scan(&r.ID, &r.OrganizationID, &r.Organization, &r.Name, &r.Format, &r.Type, &r.BlobStoreID, &r.RemoteURL, &maxAge, &r.AnonymousRead, &r.CleanupUnusedDays, &r.MaxUploadBytes)
+	fields := []any{&r.ID, &r.OrganizationID, &r.Organization, &r.Name, &r.Format, &r.Type, &r.BlobStoreID, &r.RemoteURL, &maxAge, &r.AnonymousRead, &r.CleanupUnusedDays, &r.MaxUploadBytes}
+	err := row.Scan(append(fields, extra...)...)
 	r.MetadataMaxAge = time.Duration(maxAge) * time.Second
 	return r, err
 }
@@ -469,6 +472,39 @@ func (db *DB) GroupMembers(
 	return members, nil
 }
 
+// GroupTree returns, in one query, the members of the group groupID and of every group nested in it, by group
+// and in order; a group listed in its own tree is read once, so a cycle ends.
+func (db *DB) GroupTree(
+	ctx context.Context,
+	groupID int64,
+) (map[int64][]Repository, error) {
+	rows, err := db.pool.Query(ctx, `WITH RECURSIVE tree (id) AS (
+			SELECT $1::bigint
+			UNION
+			SELECT g.member_id FROM group_members g JOIN tree t ON g.group_id = t.id
+		)
+		SELECT `+repositoryColumns+`, g.group_id
+		FROM group_members g JOIN repositories r ON r.id = g.member_id
+		WHERE g.group_id IN (SELECT id FROM tree) ORDER BY g.group_id, g.position`, groupID)
+	if err != nil {
+		return nil, fmt.Errorf("read the tree of group %d: %w", groupID, err)
+	}
+	defer rows.Close()
+	tree := map[int64][]Repository{}
+	for rows.Next() {
+		var group int64
+		member, err := scanRepository(rows, &group)
+		if err != nil {
+			return nil, fmt.Errorf("read the tree of group %d: %w", groupID, err)
+		}
+		tree[group] = append(tree[group], member)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the tree of group %d: %w", groupID, err)
+	}
+	return tree, nil
+}
+
 // GroupsOf names the groups the repository memberID belongs to.
 func (db *DB) GroupsOf(
 	ctx context.Context,
@@ -538,7 +574,7 @@ func (db *DB) GroupMemberNames(
 }
 
 const assetColumns = `id, repository_id, coalesce(component_id, 0), path, blob_digest, size, content_type, created_at, verified_at,
-	last_downloaded_at`
+	last_downloaded_at, attributes`
 
 // scanAsset reads a row of assetColumns.
 func scanAsset(
@@ -546,7 +582,7 @@ func scanAsset(
 ) (Asset, error) {
 	var a Asset
 	err := row.Scan(&a.ID, &a.RepositoryID, &a.ComponentID, &a.Path, &a.Digest, &a.Size, &a.ContentType, &a.CreatedAt, &a.VerifiedAt,
-		&a.LastDownloadedAt)
+		&a.LastDownloadedAt, &a.Attributes)
 	return a, err
 }
 
@@ -582,6 +618,27 @@ func (db *DB) AssetsUnder(
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list assets under %s: %w", prefix, err)
+	}
+	return assets, nil
+}
+
+// IndexedAssetsUnder returns the assets of a repository under prefix that carry attributes, the entries of
+// its format's index.
+func (db *DB) IndexedAssetsUnder(
+	ctx context.Context,
+	repositoryID int64,
+	prefix string,
+) ([]Asset, error) {
+	rows, err := db.pool.Query(ctx, `SELECT `+assetColumns+` FROM assets
+		WHERE repository_id = $1 AND left(path, length($2)) = $2 AND attributes IS NOT NULL ORDER BY path`, repositoryID, prefix)
+	if err != nil {
+		return nil, fmt.Errorf("list indexed assets under %s: %w", prefix, err)
+	}
+	assets, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Asset, error) {
+		return scanAsset(row)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list indexed assets under %s: %w", prefix, err)
 	}
 	return assets, nil
 }
@@ -669,6 +726,11 @@ type AssetInput struct {
 	ContentType string
 	// Component is nil for an asset outside any component, such as a raw file or an index.
 	Component *ComponentKey
+	// Attributes is the JSON the format's index says of the asset, nil when it says nothing; it replaces what
+	// the asset said before, as its content does.
+	Attributes json.RawMessage
+	// New refuses, with ErrConflict, a path that already holds an asset.
+	New bool
 }
 
 // SaveAsset records the blob in its store and creates or replaces the asset at its path.
@@ -695,13 +757,19 @@ func (db *DB) SaveAsset(
 			}
 			componentID = &id
 		}
-		saved, err := scanAsset(tx.QueryRow(ctx, `INSERT INTO assets (repository_id, component_id, path, blob_digest, size, content_type)
-			VALUES ($1, $2, $3, $4, $5, $6)
-			ON CONFLICT (repository_id, path) DO UPDATE SET component_id = EXCLUDED.component_id, blob_digest = EXCLUDED.blob_digest,
-				size = EXCLUDED.size, content_type = EXCLUDED.content_type, verified_at = now()
-			RETURNING `+assetColumns,
-			in.Repository.ID, componentID, in.Path, in.Blob.Digest, in.Blob.Size, in.ContentType,
+		onConflict := `DO UPDATE SET component_id = EXCLUDED.component_id, blob_digest = EXCLUDED.blob_digest,
+				size = EXCLUDED.size, content_type = EXCLUDED.content_type, attributes = EXCLUDED.attributes, verified_at = now()`
+		if in.New {
+			onConflict = `DO NOTHING`
+		}
+		saved, err := scanAsset(tx.QueryRow(ctx, `INSERT INTO assets (repository_id, component_id, path, blob_digest, size, content_type, attributes)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			ON CONFLICT (repository_id, path) `+onConflict+` RETURNING `+assetColumns,
+			in.Repository.ID, componentID, in.Path, in.Blob.Digest, in.Blob.Size, in.ContentType, in.Attributes,
 		))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("asset %s exists: %w", in.Path, ErrConflict)
+		}
 		if err != nil {
 			return err
 		}

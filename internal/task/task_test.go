@@ -99,7 +99,7 @@ func (f *fixture) put(
 	component *meta.ComponentKey,
 ) meta.Asset {
 	t.Helper()
-	a, err := f.svc.Put(context.Background(), f.repos[repo], path, "", component, strings.NewReader(content))
+	a, err := f.svc.Store(context.Background(), f.repos[repo], core.Upload{Path: path, Component: component}, strings.NewReader(content))
 	if err != nil {
 		t.Fatal(err)
 	}

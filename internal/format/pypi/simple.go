@@ -99,7 +99,8 @@ func writePage(
 			html.EscapeString(f.Path), f.Digest, html.EscapeString(path.Base(f.Path)))
 	}
 	b.WriteString("</body>\n</html>\n")
-	_, err = svc.Put(ctx, repo, pagePath(project), "text/html; charset=utf-8", nil, &b)
+	page := core.Upload{Path: pagePath(project), ContentType: "text/html; charset=utf-8"}
+	_, err = svc.Store(ctx, repo, page, &b)
 	return err
 }
 

@@ -66,7 +66,8 @@ func (Format) deploy(
 			return
 		}
 	}
-	if _, err := svc.Put(r.Context(), repo, p, contentType(p), c.Component, r.Body); err != nil {
+	file := core.Upload{Path: p, ContentType: contentType(p), Component: c.Component}
+	if _, err := svc.Store(r.Context(), repo, file, r.Body); err != nil {
 		svc.WriteError(w, r, err)
 		return
 	}
