@@ -17,6 +17,7 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 
 ### Changed
 
+- **Breaking:** `migrate` takes `--pre` or `--post`, nothing else. `--pre` applies the pre-migrations before a rollout, as `migrate` did; `--post` applies the post-migrations once it is over, and refuses while a pre-migration is missing or while a `serve` or `worker` of an older version has been seen in the last 90 seconds. Every instance records the schema it reads every 30 seconds; the dev stack runs `migrate --post` once `serve` and `worker` are healthy. See Upgrading in the README.
 - **Breaking:** every command but `healthcheck` and `version` needs the keys folder `ALVENIA_KEYS_DIR`, created once before the first `migrate` (see the README); `migrate` seals the values already in the database, which cannot be read again without that folder.
 - A deletion or a revocation in the web interface asks in a dialog of the page, its button named after the action, rather than in the browser's confirmation box.
 - The outcome of a form is a toast at the bottom right, with a bar showing the time left: 5 seconds for a success, 30 for an error, which was an alert in the page; a click closes it. The address no longer carries the confirmation (`?done=`), and a reload no longer shows it again.

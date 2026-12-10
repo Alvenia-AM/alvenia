@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/alvenia-am/alvenia/internal/auth"
@@ -33,19 +34,22 @@ func work(
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", cfg.Listen, err)
 	}
-	worker := task.New(meta.New(pool, keys), auth.New(pool, keys), logger)
+	db := meta.New(pool, keys)
+	worker := task.New(db, auth.New(pool, keys), logger)
 	worker.KeyMaxAge = cfg.KeyMaxAge
 
-	// The passes stop with the health endpoint too, before the pool closes under them.
+	// The passes and the heartbeat stop with the health endpoint too, before the pool closes under them.
 	ctx, stop := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
+	var running sync.WaitGroup
+	running.Go(func() {
 		worker.Run(ctx, cfg.WorkerInterval)
-		close(done)
-	}()
+	})
+	running.Go(func() {
+		announce(ctx, db, "worker", meta.HeartbeatEvery, logger)
+	})
 	err = serveOn(ctx, ln, workerHealth(worker), logger)
 	stop()
-	<-done
+	running.Wait()
 	return err
 }
 

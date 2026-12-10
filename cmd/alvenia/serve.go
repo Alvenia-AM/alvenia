@@ -21,6 +21,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/format/oci"
 	"github.com/alvenia-am/alvenia/internal/format/pypi"
 	"github.com/alvenia-am/alvenia/internal/format/raw"
+	"github.com/alvenia-am/alvenia/internal/meta"
 	"github.com/alvenia-am/alvenia/internal/server"
 )
 
@@ -80,10 +81,16 @@ func serveListener(
 		_ = ln.Close()
 		return err
 	}
+	gone := make(chan struct{})
+	go func() {
+		announce(live, meta.New(pool, keys), "serve", meta.HeartbeatEvery, logger)
+		close(gone)
+	}()
 	err = serveOn(ctx, ln, srv, logger)
 	stopLive()
-	// The pool closes after the live updates stop using their connection.
+	// The pool closes after the live updates and the heartbeat stop using their connection.
 	srv.Wait()
+	<-gone
 	return err
 }
 
