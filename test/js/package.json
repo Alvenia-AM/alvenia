@@ -1,0 +1,16 @@
+{
+  "name": "alvenia-web-tests",
+  "private": true,
+  "description": "Tests of the browser script of the web interface, run in a simulated DOM, with its coverage for SonarQube Cloud.",
+  "license": "EUPL-1.2",
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "test": "cd ../.. && node --test --experimental-test-coverage --test-coverage-include=internal/web/static/alvenia.js --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=test/js/lcov.info test/js/"
+  },
+  "devDependencies": {
+    "jsdom": "31.1.0"
+  }
+}
