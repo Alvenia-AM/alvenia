@@ -34,7 +34,7 @@ func (Format) Handler(
 	svc *core.Service,
 ) http.Handler {
 	return svc.FileHandler(repo, func(w http.ResponseWriter, r *http.Request, p string) {
-		if _, err := svc.Put(r.Context(), repo, p, contentType(r, p), nil, r.Body); err != nil {
+		if _, err := svc.Store(r.Context(), repo, core.Upload{Path: p, ContentType: contentType(r, p)}, r.Body); err != nil {
 			svc.WriteError(w, r, err)
 			return
 		}

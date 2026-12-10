@@ -6,6 +6,8 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 
 ### Added
 
+- Helm repositories, hosted, proxy and group: `helm repo add` reads `index.yaml`, a chart is uploaded by PUT at the name `helm package` gives it (`curl --upload-file`) and never changes once there. A hosted repository computes its index from the database, so a deleted or cleaned up chart leaves it at once; a proxy serves its remote's index with the charts under the remote made its own, cached; a group merges the indexes of its repositories, the first listing a version winning.
+
 - An upload limit per hosted repository, `max_upload_bytes` in the API and a readable size such as `500MiB` in the administration: past it, an upload is answered 413, a Docker layer being counted over all its chunks. Empty, the format's default applies (Docker 10 GiB, npm 256 MiB, PyPI 100 MiB, 1 GiB otherwise), and `ALVENIA_MAX_UPLOAD` caps every limit for a hosted offer.
 - API routes to read, change and delete blob stores, to change repositories, to read the permissions on a repository, to read, change and delete users, and for each user to list and revoke their own tokens. Where data lives (a blob store's location, a repository's blob store) never changes; the last administrator cannot be deleted or demoted; a new password ends the user's web sessions.
 - The API tells what each repository holds (files and their size) and each blob store (distinct blobs and their size).

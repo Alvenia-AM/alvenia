@@ -114,6 +114,8 @@ type Asset struct {
 	VerifiedAt   time.Time
 	// LastDownloadedAt is nil until the asset is first served; TouchDownload says how often it moves.
 	LastDownloadedAt *time.Time
+	// Attributes is the JSON the format's index says of the asset, nil when it says nothing.
+	Attributes json.RawMessage
 }
 
 // Stats sums what a set of repositories holds.

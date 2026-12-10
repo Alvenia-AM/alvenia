@@ -18,6 +18,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -50,6 +51,8 @@ var (
 	ErrTooLarge = errors.New("upload too large")
 	// ErrDigestMismatch means uploaded content is not the one its client announced.
 	ErrDigestMismatch = errors.New("content does not match its digest")
+	// ErrExists means an upload that must be new went to a path already holding an asset.
+	ErrExists = errors.New("already exists")
 )
 
 // Authorizer decides whether a request may read, or write when write is set, a repository.
@@ -166,6 +169,15 @@ func (s *Service) List(
 	prefix string,
 ) ([]meta.Entry, error) {
 	return s.db.Children(ctx, repo.ID, prefix)
+}
+
+// IndexedUnder returns the assets repo itself holds under prefix with attributes: the entries of its index.
+func (s *Service) IndexedUnder(
+	ctx context.Context,
+	repo meta.Repository,
+	prefix string,
+) ([]meta.Asset, error) {
+	return s.db.IndexedAssetsUnder(ctx, repo.ID, prefix)
 }
 
 // AssetsUnder returns the assets repo itself holds under prefix, at any depth.
@@ -327,66 +339,142 @@ func (s *Service) Exists(
 	return err == nil, err
 }
 
-// Put stores r as the asset at path of a hosted repository.
-func (s *Service) Put(
-	ctx context.Context,
-	repo meta.Repository,
-	path string,
-	contentType string,
-	component *meta.ComponentKey,
-	r io.Reader,
-) (meta.Asset, error) {
-	return s.PutDigest(ctx, repo, path, contentType, component, r, "")
+// Upload is an asset a format stores in a hosted repository.
+type Upload struct {
+	Path        string
+	ContentType string
+	// Component is nil for an asset outside any component, such as a raw file.
+	Component *meta.ComponentKey
+	// Attributes is the JSON the format's index says of the asset, which AssetsUnder returns with it.
+	Attributes json.RawMessage
+	// New refuses, with ErrExists, a path that already holds an asset: a released version never changes.
+	New bool
+	// Digest, when set, is the SHA-256 the content must have, else ErrDigestMismatch.
+	Digest blob.Digest
 }
 
-// PutDigest stores r like Put, and records it only when its SHA-256 is want, unless want is empty: the content
-// is read once, as it is stored. A mismatch returns ErrDigestMismatch and leaves an unrecorded blob, which the
-// worker reclaims.
-func (s *Service) PutDigest(
+// Store records r as the asset u describes in a hosted repository. The content is read once, as it is stored;
+// a refused one leaves an unrecorded blob, which the worker reclaims.
+func (s *Service) Store(
 	ctx context.Context,
 	repo meta.Repository,
-	path string,
-	contentType string,
-	component *meta.ComponentKey,
+	u Upload,
 	r io.Reader,
-	want blob.Digest,
 ) (meta.Asset, error) {
 	if repo.Type != meta.Hosted {
 		return meta.Asset{}, fmt.Errorf("write to %s repository %s: %w", repo.Type, repo.Name, ErrReadOnly)
 	}
-	return s.save(ctx, repo, path, contentType, component, r, want)
+	return s.save(ctx, repo, u, r)
+}
+
+// Leaves returns the hosted and proxy repositories repo stands for: repo itself, or the members of a group
+// in order, nested groups flattened and each repository once. A format merging an index reads each of them.
+func (s *Service) Leaves(
+	ctx context.Context,
+	repo meta.Repository,
+) ([]meta.Repository, error) {
+	if repo.Type != meta.Group {
+		return []meta.Repository{repo}, nil
+	}
+	tree, err := s.db.GroupTree(ctx, repo.ID)
+	if err != nil {
+		return nil, err
+	}
+	var leaves []meta.Repository
+	seen := map[int64]bool{}
+	var walk func(meta.Repository)
+	walk = func(r meta.Repository) {
+		if seen[r.ID] {
+			return
+		}
+		seen[r.ID] = true
+		if r.Type != meta.Group {
+			leaves = append(leaves, r)
+			return
+		}
+		for _, m := range tree[r.ID] {
+			walk(m)
+		}
+	}
+	walk(repo)
+	return leaves, nil
+}
+
+// EachLeaf calls read on each repository Leaves returns, in order, as a format merges their indexes. Like a
+// group serving a file, it fails only when no repository answered: a missing index (ErrNotFound) is no
+// answer and no failure, and another error is returned only when every repository failed or held nothing.
+func (s *Service) EachLeaf(
+	ctx context.Context,
+	repo meta.Repository,
+	read func(meta.Repository) error,
+) error {
+	leaves, err := s.Leaves(ctx, repo)
+	if err != nil {
+		return err
+	}
+	var failure error
+	answered := false
+	for _, leaf := range leaves {
+		readErr := read(leaf)
+		switch {
+		case readErr == nil:
+			answered = true
+		case errors.Is(readErr, ErrNotFound):
+		default:
+			s.logger.Warn("group member failed", "group", repo.Name, "member", leaf.Name, "error", readErr)
+			failure = readErr
+		}
+	}
+	if !answered && failure != nil {
+		return failure
+	}
+	return nil
 }
 
 func (s *Service) save(
 	ctx context.Context,
 	repo meta.Repository,
-	path string,
-	contentType string,
-	component *meta.ComponentKey,
+	u Upload,
 	r io.Reader,
-	want blob.Digest,
 ) (meta.Asset, error) {
+	// Refused before its content is read, so a republished version writes no blob; the insert refuses again
+	// what races past this check.
+	if u.New {
+		held, err := s.Exists(ctx, repo, u.Path)
+		if err != nil {
+			return meta.Asset{}, err
+		}
+		if held {
+			return meta.Asset{}, fmt.Errorf("%s in %s: %w", u.Path, repo.Name, ErrExists)
+		}
+	}
 	st, err := s.store(ctx, repo.BlobStoreID)
 	if err != nil {
 		return meta.Asset{}, err
 	}
 	info, err := st.Put(ctx, r)
 	if err != nil {
-		return meta.Asset{}, fmt.Errorf("store %s in %s: %w", path, repo.Name, err)
+		return meta.Asset{}, fmt.Errorf("store %s in %s: %w", u.Path, repo.Name, err)
 	}
-	if want != "" && info.Digest != want {
-		return meta.Asset{}, fmt.Errorf("%s in %s: %w", path, repo.Name, ErrDigestMismatch)
+	if u.Digest != "" && info.Digest != u.Digest {
+		return meta.Asset{}, fmt.Errorf("%s in %s: %w", u.Path, repo.Name, ErrDigestMismatch)
 	}
-	if contentType == "" {
-		contentType = "application/octet-stream"
+	if u.ContentType == "" {
+		u.ContentType = "application/octet-stream"
 	}
-	return s.db.SaveAsset(ctx, meta.AssetInput{
+	a, err := s.db.SaveAsset(ctx, meta.AssetInput{
 		Repository:  repo,
-		Path:        path,
+		Path:        u.Path,
 		Blob:        info,
-		ContentType: contentType,
-		Component:   component,
+		ContentType: u.ContentType,
+		Component:   u.Component,
+		Attributes:  u.Attributes,
+		New:         u.New,
 	})
+	if u.New && errors.Is(err, meta.ErrConflict) {
+		return meta.Asset{}, fmt.Errorf("%s in %s: %w", u.Path, repo.Name, ErrExists)
+	}
+	return a, err
 }
 
 // Delete removes the asset at path from a hosted repository or from a proxy's cache.

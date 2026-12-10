@@ -125,6 +125,8 @@ func (s *Service) WriteError(
 		http.Error(w, "remote repository failed", http.StatusBadGateway)
 	case errors.Is(err, ErrBadPath):
 		http.Error(w, err.Error(), http.StatusBadRequest)
+	case errors.Is(err, ErrExists):
+		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, ErrUnauthenticated):
 		w.Header().Set("WWW-Authenticate", `Basic realm="alvenia"`)
 		http.Error(w, "authentication required", http.StatusUnauthorized)
