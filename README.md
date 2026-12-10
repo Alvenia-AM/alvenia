@@ -53,6 +53,7 @@ docker run -d -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia 
 | `ALVENIA_PROXY_ALLOW_NETWORKS` |               | internal networks proxies may reach, such as `10.0.0.0/8,192.168.1.0/24` |
 | `ALVENIA_BLOB_ROOT`            | `/data/blobs` | holds a folder per organization for its file stores, the image's volume  |
 | `ALVENIA_FILE_BLOB_STORES`     | `true`        | allows file blob stores; `false` on a hosted offer storing all in S3     |
+| `ALVENIA_MAX_UPLOAD`           |               | ceiling of the upload limit of every repository, such as `2GiB`          |
 
 Several `serve` instances can share the database and an S3 blob store. Docker uploads in progress are held by the instance that started them, so `/v2/` needs sticky sessions behind a load balancer. The home and folder pages refresh themselves through a WebSocket on `/ws`, fed by every instance through PostgreSQL notifications: a reverse proxy must pass the `Upgrade` and `Connection` headers there, as `docker/dev-stack/nginx/default.conf.template` does.
 

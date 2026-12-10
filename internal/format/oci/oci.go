@@ -75,6 +75,11 @@ func (*Format) Name() string {
 	return Name
 }
 
+// MaxUpload bounds a layer, counted over every chunk of its upload.
+func (*Format) MaxUpload() int64 {
+	return 10 << 30
+}
+
 // Mutable is true for a manifest addressed by tag only.
 func (*Format) Mutable(
 	p string,

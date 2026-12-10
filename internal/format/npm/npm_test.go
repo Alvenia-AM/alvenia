@@ -84,6 +84,20 @@ func getPackument(
 	return p
 }
 
+func TestAPublicationPastTheLimitIsAnswered413AndABrokenOne400(t *testing.T) {
+	env := coretest.New(t, Format{})
+	env.Repository(t, meta.Repository{Name: "npm-small", Format: "npm", Type: meta.Hosted, MaxUploadBytes: 2048})
+	put := func(body string) int {
+		return env.Do(t, http.MethodPut, "/repository/default/npm-small/widget", strings.NewReader(body), nil).Status
+	}
+	if got := put(publishBody("widget", "1.0.0", strings.Repeat("x", 4096))); got != http.StatusRequestEntityTooLarge {
+		t.Errorf("a publication of 5 KiB = %d, want 413", got)
+	}
+	if got := put("{not json"); got != http.StatusBadRequest {
+		t.Errorf("a broken publication = %d, want 400", got)
+	}
+}
+
 func TestPublishingVersions(t *testing.T) {
 	env := coretest.New(t, Format{})
 	env.Repository(t, meta.Repository{Name: "npm-private", Format: "npm", Type: meta.Hosted})

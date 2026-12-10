@@ -100,7 +100,7 @@ func (s *Service) fetch(
 		case resp.StatusCode != http.StatusOK:
 			return nil, fmt.Errorf("%w: fetch %s: remote answered %s", ErrRemote, url, resp.Status)
 		}
-		return s.save(ctx, repo, path, resp.Header.Get("Content-Type"), nil, resp.Body)
+		return s.save(ctx, repo, path, resp.Header.Get("Content-Type"), nil, resp.Body, "")
 	})
 	if err != nil {
 		return meta.Asset{}, err

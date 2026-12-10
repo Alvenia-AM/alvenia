@@ -10,6 +10,7 @@ import (
 
 	"github.com/alvenia-am/alvenia/internal/admin"
 	"github.com/alvenia-am/alvenia/internal/auth"
+	"github.com/alvenia-am/alvenia/internal/bytesize"
 	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
@@ -113,6 +114,8 @@ type newRepositoryData struct {
 	// Candidates are the repositories of the format a group may take as members.
 	Candidates []string
 	Age        ageField
+	// UploadLimit is the default limit of an upload in the chosen format.
+	UploadLimit int64
 	// Form is what a refused form sent, shown again so nothing is typed twice.
 	Form url.Values
 }
@@ -147,6 +150,7 @@ func (a *Admin) loadNewRepository(
 		}
 	}
 	data.Age = newAgeField(admin.DefaultMetadataMaxAge)
+	data.UploadLimit = a.rules.UploadLimit(meta.Repository{Format: format})
 	return data, nil
 }
 
@@ -179,10 +183,28 @@ func (a *Admin) createRepository(
 	default:
 		spec.BlobStore = r.PostFormValue("blob_store")
 	}
+	if err == nil && spec.Type == string(meta.Hosted) {
+		spec.MaxUploadBytes, err = formUploadLimit(r)
+	}
 	if err == nil {
 		_, err = a.rules.CreateRepository(r.Context(), spec)
 	}
 	a.answer(w, r, err, repositoriesOf(r)+"/"+spec.Name, "created", "admin-repository-new", a.loadNewRepository)
+}
+
+// formUploadLimit reads the upload limit of a hosted repository, such as 500MiB; empty is the format's default.
+func formUploadLimit(
+	r *http.Request,
+) (int64, error) {
+	v := strings.TrimSpace(r.PostFormValue("max_upload"))
+	if v == "" {
+		return 0, nil
+	}
+	size, err := bytesize.Parse(v)
+	if err != nil {
+		return 0, admin.Invalid("maximum upload size %q: %v", v, err)
+	}
+	return size, nil
 }
 
 // repositoriesOf is the list of the repositories of the organization of r.
@@ -214,6 +236,8 @@ type repositoryData struct {
 	Levels []auth.Permission
 	// Users are the members a permission may be granted to: administrators may do anything already.
 	Users []string
+	// UploadLimit is the size an upload to a hosted repository may reach, its own limit or the default.
+	UploadLimit int64
 }
 
 // CleanupDays returns the cleanup set through the API as an int64, the type the count template function takes.
@@ -237,6 +261,7 @@ func (a *Admin) loadRepository(
 		URL:           baseURL(r) + core.Address(o.Slug, name),
 		Age:           newAgeField(repo.MetadataMaxAge),
 		Levels:        auth.Permissions,
+		UploadLimit:   a.rules.UploadLimit(repo),
 	}
 	if repo.Type == meta.Group {
 		members, err := a.ui.db.GroupMembers(ctx, repo.ID)
@@ -303,8 +328,16 @@ func (a *Admin) updateRepository(
 		RemoteURL:     strings.TrimSpace(r.PostFormValue("remote_url")),
 		AnonymousRead: r.PostFormValue("anonymous_read") == "on",
 	}
-	if repo.Type == meta.Proxy {
+	switch repo.Type {
+	case meta.Proxy:
 		settings.MetadataMaxAge, err = formAge(r)
+	case meta.Hosted:
+		// Only a form that shows the field changes the limit; one without it keeps the limit set.
+		if r.PostForm.Has("max_upload") {
+			var limit int64
+			limit, err = formUploadLimit(r)
+			settings.MaxUploadBytes = &limit
+		}
 	}
 	if err == nil {
 		_, err = a.rules.UpdateRepository(r.Context(), o.ID, name, settings)

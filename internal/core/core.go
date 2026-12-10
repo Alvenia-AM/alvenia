@@ -46,6 +46,10 @@ var (
 	ErrUnauthenticated = errors.New("authentication required")
 	// ErrForbidden means the authenticated user lacks the permission.
 	ErrForbidden = errors.New("forbidden")
+	// ErrTooLarge means an upload outgrew the limit of its repository.
+	ErrTooLarge = errors.New("upload too large")
+	// ErrDigestMismatch means uploaded content is not the one its client announced.
+	ErrDigestMismatch = errors.New("content does not match its digest")
 )
 
 // Authorizer decides whether a request may read, or write when write is set, a repository.
@@ -62,6 +66,15 @@ type Format interface {
 	// Handler serves the format's protocol for repo; request paths are relative to the repository.
 	Handler(repo meta.Repository, svc *Service) http.Handler
 }
+
+// UploadSizer is implemented by a format whose uploads usually differ from DefaultMaxUpload, such as Docker
+// layers or PyPI packages; it gives the limit of a repository that sets none.
+type UploadSizer interface {
+	MaxUpload() int64
+}
+
+// DefaultMaxUpload bounds an upload to a repository that sets no limit, in a format that gives none.
+const DefaultMaxUpload int64 = 1 << 30
 
 // Fetcher is implemented by a format whose remotes need more than a GET of <remote URL>/<path>,
 // such as authentication or content negotiation; it returns the remote's response as is.
@@ -88,6 +101,8 @@ type Service struct {
 	logger  *slog.Logger
 	formats map[string]Format
 	now     func() time.Time
+	// UploadCeiling caps the limit of every repository; zero leaves them as they are.
+	UploadCeiling int64
 
 	mu      sync.Mutex
 	stores  map[int64]blob.Store
@@ -115,6 +130,24 @@ func NewService(
 		now:     time.Now,
 		stores:  map[int64]blob.Store{},
 	}
+}
+
+// UploadLimit is the size an upload to repo may reach: its own limit, else its format's default, capped by the
+// instance's ceiling.
+func (s *Service) UploadLimit(
+	repo meta.Repository,
+) int64 {
+	limit := repo.MaxUploadBytes
+	if limit == 0 {
+		limit = DefaultMaxUpload
+		if sizer, ok := s.formats[repo.Format].(UploadSizer); ok {
+			limit = sizer.MaxUpload()
+		}
+	}
+	if s.UploadCeiling > 0 {
+		limit = min(limit, s.UploadCeiling)
+	}
+	return limit
 }
 
 // Formats returns the served formats.
@@ -303,10 +336,25 @@ func (s *Service) Put(
 	component *meta.ComponentKey,
 	r io.Reader,
 ) (meta.Asset, error) {
+	return s.PutDigest(ctx, repo, path, contentType, component, r, "")
+}
+
+// PutDigest stores r like Put, and records it only when its SHA-256 is want, unless want is empty: the content
+// is read once, as it is stored. A mismatch returns ErrDigestMismatch and leaves an unrecorded blob, which the
+// worker reclaims.
+func (s *Service) PutDigest(
+	ctx context.Context,
+	repo meta.Repository,
+	path string,
+	contentType string,
+	component *meta.ComponentKey,
+	r io.Reader,
+	want blob.Digest,
+) (meta.Asset, error) {
 	if repo.Type != meta.Hosted {
 		return meta.Asset{}, fmt.Errorf("write to %s repository %s: %w", repo.Type, repo.Name, ErrReadOnly)
 	}
-	return s.save(ctx, repo, path, contentType, component, r)
+	return s.save(ctx, repo, path, contentType, component, r, want)
 }
 
 func (s *Service) save(
@@ -316,6 +364,7 @@ func (s *Service) save(
 	contentType string,
 	component *meta.ComponentKey,
 	r io.Reader,
+	want blob.Digest,
 ) (meta.Asset, error) {
 	st, err := s.store(ctx, repo.BlobStoreID)
 	if err != nil {
@@ -324,6 +373,9 @@ func (s *Service) save(
 	info, err := st.Put(ctx, r)
 	if err != nil {
 		return meta.Asset{}, fmt.Errorf("store %s in %s: %w", path, repo.Name, err)
+	}
+	if want != "" && info.Digest != want {
+		return meta.Asset{}, fmt.Errorf("%s in %s: %w", path, repo.Name, ErrDigestMismatch)
 	}
 	if contentType == "" {
 		contentType = "application/octet-stream"

@@ -42,6 +42,55 @@ func TestAnOrganizationIsCreatedWithAValidSlugANameAndAKnownParent(t *testing.T)
 	}
 }
 
+func TestAnUploadLimitIsPositiveOnAHostedRepositoryAndUnderTheCeiling(t *testing.T) {
+	a, orgID := newAdmin(t)
+	ctx := context.Background()
+	a.storage.MaxUpload = 1 << 30
+	spec := RepositorySpec{OrganizationID: orgID, Name: "limited", Format: "raw", Type: "hosted", BlobStore: "default"}
+	for name, c := range map[string]struct {
+		typ   string
+		limit int64
+	}{
+		"a negative limit":         {"hosted", -1},
+		"a limit on a proxy":       {"proxy", 1 << 20},
+		"a limit past the ceiling": {"hosted", 2 << 30},
+	} {
+		s := spec
+		s.Type, s.MaxUploadBytes = c.typ, c.limit
+		if c.typ == "proxy" {
+			s.RemoteURL = "https://example.org/"
+		}
+		if _, err := a.CreateRepository(ctx, s); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s = %v, want ErrInvalid", name, err)
+		}
+	}
+	spec.MaxUploadBytes = 1 << 20
+	repo, err := a.CreateRepository(ctx, spec)
+	if err != nil || repo.MaxUploadBytes != 1<<20 || a.UploadLimit(repo) != 1<<20 {
+		t.Fatalf("a 1 MiB limit = %+v, %v", repo, err)
+	}
+	// Left out, the limit stays; set to zero, the format's default (1 GiB for raw) applies again.
+	kept, err := a.UpdateRepository(ctx, orgID, "limited", RepositorySettings{Type: "hosted"})
+	if err != nil || kept.MaxUploadBytes != 1<<20 {
+		t.Errorf("an update without the limit = %+v, %v; want it kept", kept, err)
+	}
+	// A ceiling lowered since does not refuse other changes of a repository whose limit it now exceeds.
+	a.storage.MaxUpload = 512 << 10
+	if _, err := a.UpdateRepository(ctx, orgID, "limited", RepositorySettings{Type: "hosted", AnonymousRead: true}); err != nil {
+		t.Errorf("an unrelated change under a lowered ceiling = %v", err)
+	}
+	two := int64(2 << 20)
+	if _, err := a.UpdateRepository(ctx, orgID, "limited", RepositorySettings{Type: "hosted", MaxUploadBytes: &two}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a new limit past the lowered ceiling = %v, want ErrInvalid", err)
+	}
+	a.storage.MaxUpload = 1 << 30
+	zero := int64(0)
+	reset, err := a.UpdateRepository(ctx, orgID, "limited", RepositorySettings{Type: "hosted", MaxUploadBytes: &zero})
+	if err != nil || reset.MaxUploadBytes != 0 || a.UploadLimit(reset) != 1<<30 {
+		t.Errorf("an update to no limit = %+v, %v; want the 1 GiB default", reset, err)
+	}
+}
+
 func TestARepositoryStoresInABlobStoreOfItsOrganizationOrAbove(t *testing.T) {
 	a, _ := newAdmin(t)
 	ctx := context.Background()

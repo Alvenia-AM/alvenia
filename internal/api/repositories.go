@@ -27,13 +27,14 @@ func (a *API) storeNames(
 	return names, nil
 }
 
-// view describes repo, with the name of its blob store among stores, what it holds among usage and, for a group,
-// its members.
+// view describes repo, with the name of its blob store among stores, what it holds among usage, for a group its
+// members, and for a hosted repository the upload limit that applies.
 func view(
 	repo meta.Repository,
 	stores map[int64]string,
 	usage map[int64]meta.Usage,
 	members []string,
+	uploadLimit int64,
 ) Repository {
 	v := Repository{
 		Name:          repo.Name,
@@ -54,6 +55,12 @@ func view(
 	}
 	if repo.CleanupUnusedDays != 0 {
 		v.CleanupUnusedDays = &repo.CleanupUnusedDays
+	}
+	if repo.MaxUploadBytes != 0 {
+		v.MaxUploadBytes = &repo.MaxUploadBytes
+	}
+	if repo.Type == meta.Hosted {
+		v.UploadLimitBytes = &uploadLimit
 	}
 	if repo.Type == meta.Group {
 		// Non-nil, so an empty group is encoded as [] and not null.
@@ -96,7 +103,7 @@ func (a *API) ListRepositories(
 	}
 	views := make(ListRepositories200JSONResponse, 0, len(repos))
 	for _, repo := range repos {
-		views = append(views, view(repo, stores, usage, members[repo.ID]))
+		views = append(views, view(repo, stores, usage, members[repo.ID], a.admin.UploadLimit(repo)))
 	}
 	return views, nil
 }
@@ -144,7 +151,7 @@ func (a *API) repository(
 	if err != nil {
 		return Repository{}, err
 	}
-	return view(repo, stores, usage, members), nil
+	return view(repo, stores, usage, members, a.admin.UploadLimit(repo)), nil
 }
 
 func (a *API) CreateRepository(
@@ -188,6 +195,7 @@ func repositorySpec(
 			BlobStore:         r.BlobStore,
 			AnonymousRead:     value(r.AnonymousRead),
 			CleanupUnusedDays: value(r.CleanupUnusedDays),
+			MaxUploadBytes:    value(r.MaxUploadBytes),
 		}, nil
 	case ProxyRepositoryCreate:
 		spec := admin.RepositorySpec{
@@ -253,11 +261,12 @@ func repositorySettings(
 	switch r := v.(type) {
 	// A PUT replaces every setting: a cleanup left out is none, not the stored one.
 	case HostedRepositoryUpdate:
-		days := value(r.CleanupUnusedDays)
+		days, limit := value(r.CleanupUnusedDays), value(r.MaxUploadBytes)
 		return admin.RepositorySettings{
 			Type:              string(r.Type),
 			AnonymousRead:     value(r.AnonymousRead),
 			CleanupUnusedDays: &days,
+			MaxUploadBytes:    &limit,
 		}, nil
 	case ProxyRepositoryUpdate:
 		days := value(r.CleanupUnusedDays)

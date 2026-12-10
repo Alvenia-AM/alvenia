@@ -31,6 +31,11 @@ func (Format) Name() string {
 	return "npm"
 }
 
+// MaxUpload bounds a publication, its tarball sent in base64.
+func (Format) MaxUpload() int64 {
+	return 256 << 20
+}
+
 // Mutable is true for a packument, false for a tarball.
 func (Format) Mutable(
 	p string,

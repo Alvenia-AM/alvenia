@@ -86,6 +86,9 @@ SPDX-License-Identifier: EUPL-1.2
 				<div class="form-hint">How long an index fetched from the remote is trusted before it is fetched again.</div>
 			</div>
 			{{end}}
+			{{if eq .Type "hosted"}}
+			<div class="col-md-6"><label class="form-label">Maximum upload size <input class="form-control" name="max_upload" value="{{.Form.Get "max_upload"}}" autocomplete="off" placeholder="{{size .UploadLimit}}"></label><div class="form-hint">Such as 500MiB or 2GiB; empty keeps the default of {{.Format}}, {{size .UploadLimit}}.</div></div>
+			{{end}}
 			{{if eq .Type "group"}}
 			<div class="col-12"><label class="form-label required">Members, in order <input class="form-control" name="members" value="{{.Form.Get "members"}}" required placeholder="{{range $i, $c := .Candidates}}{{if $i}}, {{end}}{{$c}}{{end}}"></label><div class="form-hint">Repository names separated by commas, tried in this order.{{with .Candidates}} {{$.Data.Format}} repositories: {{range $i, $c := .}}{{if $i}}, {{end}}<code>{{$c}}</code>{{end}}.{{end}}</div></div>
 			{{end}}

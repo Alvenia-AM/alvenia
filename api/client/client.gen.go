@@ -429,6 +429,9 @@ type HostedRepositoryCreate struct {
 	CleanupUnusedDays *CleanupUnusedDays `json:"cleanup_unused_days,omitempty"`
 	Format            Format             `json:"format"`
 
+	// MaxUploadBytes The size an upload to a hosted repository may reach, a Docker layer counted over all its chunks; past it, the upload is answered 413. 0 or absent, in a creation or in an update, leaves the format's default, which upload_limit_bytes tells. A new value past the ceiling of the instance is refused (400).
+	MaxUploadBytes *MaxUploadBytes `json:"max_upload_bytes,omitempty"`
+
 	// Name A repository, user, blob store or token name, safe in a URL path segment.
 	Name Name                       `json:"name"`
 	Type HostedRepositoryCreateType `json:"type"`
@@ -443,12 +446,18 @@ type HostedRepositoryUpdate struct {
 	AnonymousRead *AnonymousRead `json:"anonymous_read,omitempty"`
 
 	// CleanupUnusedDays Assets not downloaded for this many days are deleted; none are when absent or 0.
-	CleanupUnusedDays *CleanupUnusedDays         `json:"cleanup_unused_days,omitempty"`
-	Type              HostedRepositoryUpdateType `json:"type"`
+	CleanupUnusedDays *CleanupUnusedDays `json:"cleanup_unused_days,omitempty"`
+
+	// MaxUploadBytes The size an upload to a hosted repository may reach, a Docker layer counted over all its chunks; past it, the upload is answered 413. 0 or absent, in a creation or in an update, leaves the format's default, which upload_limit_bytes tells. A new value past the ceiling of the instance is refused (400).
+	MaxUploadBytes *MaxUploadBytes            `json:"max_upload_bytes,omitempty"`
+	Type           HostedRepositoryUpdateType `json:"type"`
 }
 
 // HostedRepositoryUpdateType defines model for HostedRepositoryUpdate.Type.
 type HostedRepositoryUpdateType string
+
+// MaxUploadBytes The size an upload to a hosted repository may reach, a Docker layer counted over all its chunks; past it, the upload is answered 413. 0 or absent, in a creation or in an update, leaves the format's default, which upload_limit_bytes tells. A new value past the ceiling of the instance is refused (400).
+type MaxUploadBytes = int64
 
 // Member defines model for Member.
 type Member struct {
@@ -577,6 +586,9 @@ type Repository struct {
 	CleanupUnusedDays *CleanupUnusedDays `json:"cleanup_unused_days,omitempty"`
 	Format            Format             `json:"format"`
 
+	// MaxUploadBytes The size an upload to a hosted repository may reach, a Docker layer counted over all its chunks; past it, the upload is answered 413. 0 or absent, in a creation or in an update, leaves the format's default, which upload_limit_bytes tells. A new value past the ceiling of the instance is refused (400).
+	MaxUploadBytes *MaxUploadBytes `json:"max_upload_bytes,omitempty"`
+
 	// Members The members of a group, in the order they are tried.
 	Members *[]Name `json:"members,omitempty"`
 
@@ -589,6 +601,9 @@ type Repository struct {
 	// RemoteUrl The remote a proxy serves, over HTTP or HTTPS.
 	RemoteUrl *RemoteUrl     `json:"remote_url,omitempty"`
 	Type      RepositoryType `json:"type"`
+
+	// UploadLimitBytes The size an upload to a hosted repository may reach, its own limit or its format's default, capped by the instance's ceiling.
+	UploadLimitBytes *int64 `json:"upload_limit_bytes,omitempty"`
 
 	// Url The path clients use, relative to the server.
 	Url string `json:"url"`

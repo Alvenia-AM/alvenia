@@ -6,6 +6,7 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 
 ### Added
 
+- An upload limit per hosted repository, `max_upload_bytes` in the API and a readable size such as `500MiB` in the administration: past it, an upload is answered 413, a Docker layer being counted over all its chunks. Empty, the format's default applies (Docker 10 GiB, npm 256 MiB, PyPI 100 MiB, 1 GiB otherwise), and `ALVENIA_MAX_UPLOAD` caps every limit for a hosted offer.
 - API routes to read, change and delete blob stores, to change repositories, to read the permissions on a repository, to read, change and delete users, and for each user to list and revoke their own tokens. Where data lives (a blob store's location, a repository's blob store) never changes; the last administrator cannot be deleted or demoted; a new password ends the user's web sessions.
 - The API tells what each repository holds (files and their size) and each blob store (distinct blobs and their size).
 - Web administration in sections, with a side menu: repositories, blob stores and users each have a filterable list, a step-by-step creation, and a page to change or delete one, applying the same rules as the API. A refused deletion names what still depends on the object.

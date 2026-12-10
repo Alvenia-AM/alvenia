@@ -158,14 +158,14 @@ const repositorySlug = `(SELECT slug FROM organizations WHERE id = r.organizatio
 // qualifiedName reads the repository r as organization/repository, the form Repository.QualifiedName writes.
 const qualifiedName = repositorySlug + ` || '/' || r.name`
 
-const repositoryColumns = `r.id, r.organization_id, ` + repositorySlug + `, r.name, r.format, r.type, coalesce(r.blob_store_id, 0), coalesce(r.remote_url, ''), r.metadata_max_age_seconds, r.anonymous_read, coalesce(r.cleanup_unused_days, 0)`
+const repositoryColumns = `r.id, r.organization_id, ` + repositorySlug + `, r.name, r.format, r.type, coalesce(r.blob_store_id, 0), coalesce(r.remote_url, ''), r.metadata_max_age_seconds, r.anonymous_read, coalesce(r.cleanup_unused_days, 0), coalesce(r.max_upload_bytes, 0)`
 
 func scanRepository(
 	row pgx.Row,
 ) (Repository, error) {
 	var r Repository
 	var maxAge int
-	err := row.Scan(&r.ID, &r.OrganizationID, &r.Organization, &r.Name, &r.Format, &r.Type, &r.BlobStoreID, &r.RemoteURL, &maxAge, &r.AnonymousRead, &r.CleanupUnusedDays)
+	err := row.Scan(&r.ID, &r.OrganizationID, &r.Organization, &r.Name, &r.Format, &r.Type, &r.BlobStoreID, &r.RemoteURL, &maxAge, &r.AnonymousRead, &r.CleanupUnusedDays, &r.MaxUploadBytes)
 	r.MetadataMaxAge = time.Duration(maxAge) * time.Second
 	return r, err
 }
@@ -191,9 +191,10 @@ func (db *DB) CreateRepository(
 	ctx context.Context,
 	r Repository,
 ) (Repository, error) {
-	err := db.pool.QueryRow(ctx, `INSERT INTO repositories (organization_id, name, format, type, blob_store_id, remote_url, metadata_max_age_seconds, anonymous_read, cleanup_unused_days)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id, (SELECT slug FROM organizations WHERE id = $1)`,
+	err := db.pool.QueryRow(ctx, `INSERT INTO repositories (organization_id, name, format, type, blob_store_id, remote_url, metadata_max_age_seconds, anonymous_read, cleanup_unused_days, max_upload_bytes)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, (SELECT slug FROM organizations WHERE id = $1)`,
 		r.OrganizationID, r.Name, r.Format, r.Type, nullable(r.BlobStoreID), nullable(r.RemoteURL), int(r.MetadataMaxAge/time.Second), r.AnonymousRead, nullable(r.CleanupUnusedDays),
+		nullable(r.MaxUploadBytes),
 	).Scan(&r.ID, &r.Organization)
 	if err != nil {
 		return Repository{}, fmt.Errorf("create repository %s: %w", r.Name, Conflict(err))
@@ -300,14 +301,15 @@ func (db *DB) DeleteRepository(
 	return nil
 }
 
-// UpdateRepository replaces the settings that may change: remote, index max age, anonymous read and cleanup.
+// UpdateRepository replaces the settings that may change: remote, index max age, anonymous read, cleanup and
+// upload limit.
 func (db *DB) UpdateRepository(
 	ctx context.Context,
 	r Repository,
 ) error {
 	tag, err := db.pool.Exec(ctx, `UPDATE repositories
-		SET remote_url = $2, metadata_max_age_seconds = $3, anonymous_read = $4, cleanup_unused_days = $5 WHERE id = $1`,
-		r.ID, nullable(r.RemoteURL), int(r.MetadataMaxAge/time.Second), r.AnonymousRead, nullable(r.CleanupUnusedDays))
+		SET remote_url = $2, metadata_max_age_seconds = $3, anonymous_read = $4, cleanup_unused_days = $5, max_upload_bytes = $6 WHERE id = $1`,
+		r.ID, nullable(r.RemoteURL), int(r.MetadataMaxAge/time.Second), r.AnonymousRead, nullable(r.CleanupUnusedDays), nullable(r.MaxUploadBytes))
 	if err != nil {
 		return fmt.Errorf("update repository %d: %w", r.ID, err)
 	}

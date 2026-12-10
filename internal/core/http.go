@@ -66,6 +66,9 @@ func (s *Service) Dispatch(
 	r2 := r.Clone(r.Context())
 	r2.URL.Path = "/" + rest
 	r2.URL.RawPath = ""
+	if write {
+		r2.Body = http.MaxBytesReader(w, r.Body, s.UploadLimit(repo))
+	}
 	f.Handler(repo, s).ServeHTTP(w, r2)
 }
 
@@ -111,6 +114,8 @@ func (s *Service) WriteError(
 	err error,
 ) {
 	switch {
+	case TooLarge(err):
+		http.Error(w, "upload larger than the repository allows", http.StatusRequestEntityTooLarge)
 	case errors.Is(err, ErrNotFound):
 		http.Error(w, "not found", http.StatusNotFound)
 	case errors.Is(err, ErrReadOnly):
@@ -129,6 +134,29 @@ func (s *Service) WriteError(
 		s.logger.Error("request failed", "method", r.Method, "path", r.URL.Path, "error", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 	}
+}
+
+// BadBody answers a request body that could not be read as what: 413 when it outgrew the repository's limit,
+// 400 otherwise.
+func (s *Service) BadBody(
+	w http.ResponseWriter,
+	r *http.Request,
+	what string,
+	err error,
+) {
+	if TooLarge(err) {
+		s.WriteError(w, r, err)
+		return
+	}
+	http.Error(w, "invalid "+what+": "+err.Error(), http.StatusBadRequest)
+}
+
+// TooLarge reports whether err comes from an upload past the limit of its repository.
+func TooLarge(
+	err error,
+) bool {
+	var past *http.MaxBytesError
+	return errors.Is(err, ErrTooLarge) || errors.As(err, &past)
 }
 
 // ServeContent writes c with its type, size and digest as ETag, and closes it.

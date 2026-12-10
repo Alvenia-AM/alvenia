@@ -3,12 +3,14 @@
 package pypi
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"errors"
+	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"strings"
 
+	"github.com/alvenia-am/alvenia/internal/blob"
 	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
@@ -16,67 +18,106 @@ import (
 // distributionSuffixes are the files an index accepts: wheels and source distributions.
 var distributionSuffixes = []string{".whl", ".tar.gz", ".zip"}
 
-// maxMemory keeps small uploads in memory; larger ones spill to temporary files.
-const maxMemory = 32 << 20
+// missingFields answers an upload that lacks what names its file, or the file itself.
+const missingFields = "name, version and content are required"
 
-// upload receives the legacy upload API that twine speaks: a multipart form with the file in content.
+// maxFields bounds the fields sent before the file, a long description included: the same 10 MiB as the
+// standard library's forms.
+const maxFields = 10 << 20
+
+// upload receives the legacy upload API that twine speaks: a multipart form whose fields come first and the file,
+// in content, last. The form is read part by part, so the file goes to the blob store as it arrives, without a
+// temporary copy; a file sent before the fields that name it is refused.
 func upload(
 	w http.ResponseWriter,
 	r *http.Request,
 	repo meta.Repository,
 	svc *core.Service,
 ) {
-	if err := r.ParseMultipartForm(maxMemory); err != nil {
-		http.Error(w, "invalid upload form: "+err.Error(), http.StatusBadRequest)
+	form, err := r.MultipartReader()
+	if err != nil {
+		svc.BadBody(w, r, "upload form", err)
 		return
 	}
-	defer func() {
-		_ = r.MultipartForm.RemoveAll()
-	}()
-	if r.FormValue(":action") != "file_upload" {
+	fields := map[string]string{}
+	left := int64(maxFields)
+	for {
+		part, err := form.NextPart()
+		if errors.Is(err, io.EOF) {
+			http.Error(w, missingFields, http.StatusBadRequest)
+			return
+		}
+		if err != nil {
+			svc.BadBody(w, r, "upload form", err)
+			return
+		}
+		if part.FormName() == "content" {
+			store(w, r, repo, svc, fields, part)
+			return
+		}
+		value, err := io.ReadAll(io.LimitReader(part, left+1))
+		if err != nil {
+			svc.BadBody(w, r, "upload form", err)
+			return
+		}
+		// Names count too: thousands of empty fields must not grow the map unchecked.
+		if left -= int64(len(part.FormName()) + len(value)); left < 0 {
+			http.Error(w, fmt.Sprintf("the fields of the upload form exceed %d MiB", maxFields>>20), http.StatusRequestEntityTooLarge)
+			return
+		}
+		// A repeated field, such as a classifier, keeps its first value, as Request.FormValue did.
+		if _, seen := fields[part.FormName()]; !seen {
+			fields[part.FormName()] = string(value)
+		}
+	}
+}
+
+// store checks the fields read so far, then stores the file part as it is read, recorded only when it matches
+// sha256_digest.
+func store(
+	w http.ResponseWriter,
+	r *http.Request,
+	repo meta.Repository,
+	svc *core.Service,
+	fields map[string]string,
+	file *multipart.Part,
+) {
+	if fields[":action"] != "file_upload" {
 		http.Error(w, "unsupported action", http.StatusBadRequest)
 		return
 	}
-	name, version := r.FormValue("name"), r.FormValue("version")
-	file, header, err := r.FormFile("content")
-	if err != nil || !validProject.MatchString(name) || version == "" || strings.ContainsAny(version, "/\\") {
-		http.Error(w, "name, version and content are required", http.StatusBadRequest)
+	name, version, filename := fields["name"], fields["version"], file.FileName()
+	if !validProject.MatchString(name) || version == "" || strings.ContainsAny(version, "/\\") {
+		http.Error(w, missingFields, http.StatusBadRequest)
 		return
 	}
-	defer func() {
-		_ = file.Close()
-	}()
 	project := normalize(name)
-	p, err := core.CleanPath(packagesPrefix + project + "/" + version + "/" + header.Filename)
-	if err != nil || !hasDistributionSuffix(header.Filename) || strings.Contains(header.Filename, "/") {
+	p, err := core.CleanPath(packagesPrefix + project + "/" + version + "/" + filename)
+	if err != nil || !hasDistributionSuffix(filename) || strings.Contains(filename, "/") {
 		http.Error(w, "invalid distribution file name", http.StatusBadRequest)
 		return
 	}
 	if exists, err := svc.Exists(r.Context(), repo, p); err != nil || exists {
 		if err == nil {
-			http.Error(w, "file already exists: "+header.Filename, http.StatusBadRequest)
+			http.Error(w, "file already exists: "+filename, http.StatusBadRequest)
 			return
 		}
 		svc.WriteError(w, r, err)
 		return
 	}
-	if want := r.FormValue("sha256_digest"); want != "" {
-		h := sha256.New()
-		if _, err := io.Copy(h, file); err != nil {
-			svc.WriteError(w, r, err)
-			return
-		}
-		if hex.EncodeToString(h.Sum(nil)) != strings.ToLower(want) {
-			http.Error(w, "content does not match sha256_digest", http.StatusBadRequest)
-			return
-		}
-		if _, err := file.Seek(0, io.SeekStart); err != nil {
-			svc.WriteError(w, r, err)
-			return
-		}
-	}
 	component := &meta.ComponentKey{Name: project, Version: version}
-	if _, err := svc.Put(r.Context(), repo, p, "application/octet-stream", component, file); err != nil {
+	want := blob.Digest(strings.ToLower(fields["sha256_digest"]))
+	_, err = svc.PutDigest(r.Context(), repo, p, "application/octet-stream", component, file, want)
+	if errors.Is(err, core.ErrDigestMismatch) {
+		http.Error(w, "content does not match sha256_digest", http.StatusBadRequest)
+		return
+	}
+	// A form cut short while the file streams in is the client's, as the form's other faults are.
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		svc.BadBody(w, r, "upload form", err)
+		return
+	}
+	if err != nil {
 		svc.WriteError(w, r, err)
 		return
 	}

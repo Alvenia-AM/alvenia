@@ -90,15 +90,23 @@ func TestARepositoryChangesItsSettingsButNotWhatItIs(t *testing.T) {
 		}
 		return r
 	}
-	v = read(call(t, env, http.MethodPut, "/api/v1beta/organizations/default/repositories/files", `{"type": "hosted", "anonymous_read": true, "cleanup_unused_days": 30}`, http.StatusOK))
-	if !v.AnonymousRead || v.CleanupUnusedDays != 30 || v.BlobStore != "default" {
+	if v = read(call(t, env, http.MethodGet, "/api/v1beta/organizations/default/repositories/files", "", http.StatusOK)); v.MaxUploadBytes != 0 || v.UploadLimitBytes != 1<<30 {
+		t.Errorf("a new hosted raw repository = %+v, want the 1 GiB default", v)
+	}
+	v = read(call(t, env, http.MethodPut, "/api/v1beta/organizations/default/repositories/files", `{"type": "hosted", "anonymous_read": true, "cleanup_unused_days": 30, "max_upload_bytes": 1048576}`, http.StatusOK))
+	if !v.AnonymousRead || v.CleanupUnusedDays != 30 || v.BlobStore != "default" || v.MaxUploadBytes != 1<<20 || v.UploadLimitBytes != 1<<20 {
 		t.Errorf("hosted after update = %+v", v)
 	}
 	// A setting left out goes back to its default.
 	v = read(call(t, env, http.MethodPut, "/api/v1beta/organizations/default/repositories/files", `{"type": "hosted"}`, http.StatusOK))
-	if v.AnonymousRead || v.CleanupUnusedDays != 0 {
+	if v.AnonymousRead || v.CleanupUnusedDays != 0 || v.MaxUploadBytes != 0 || v.UploadLimitBytes != 1<<30 {
 		t.Errorf("hosted after reset = %+v", v)
 	}
+	if v = read(call(t, env, http.MethodGet, "/api/v1beta/organizations/default/repositories/mirror", "", http.StatusOK)); v.UploadLimitBytes != 0 {
+		t.Errorf("a proxy, which takes no upload = %+v, want no upload limit", v)
+	}
+	call(t, env, http.MethodPut, "/api/v1beta/organizations/default/repositories/mirror",
+		`{"type": "proxy", "remote_url": "https://example.org/", "max_upload_bytes": 1024}`, http.StatusBadRequest)
 	v = read(call(t, env, http.MethodPut, "/api/v1beta/organizations/default/repositories/mirror", `{"type": "proxy", "remote_url": "https://example.com/", "metadata_max_age_seconds": 120}`, http.StatusOK))
 	if v.RemoteURL != "https://example.com/" || v.MetadataMaxAgeSeconds != 120 {
 		t.Errorf("proxy after update = %+v", v)
@@ -113,6 +121,7 @@ func TestARepositoryChangesItsSettingsButNotWhatItIs(t *testing.T) {
 		"its blob store":   `{"type": "hosted", "blob_store": "default"}`,
 		"its name":         `{"type": "hosted", "name": "renamed"}`,
 		"a bad cleanup":    `{"type": "hosted", "cleanup_unused_days": 36501}`,
+		"a negative limit": `{"type": "hosted", "max_upload_bytes": -1}`,
 		"no type":          `{"anonymous_read": true}`,
 		"group membership": `{"type": "group", "members": ["files"]}`,
 	} {

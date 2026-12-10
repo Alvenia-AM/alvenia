@@ -41,6 +41,20 @@ func TestHostedRawLifecycle(t *testing.T) {
 	}
 }
 
+func TestAnUploadPastTheRepositoryLimitIsRefusedAndNotStored(t *testing.T) {
+	env := coretest.New(t, Format{})
+	env.Repository(t, meta.Repository{Name: "files", Format: "raw", Type: meta.Hosted, MaxUploadBytes: 10})
+	if r := env.Do(t, http.MethodPut, "/repository/default/files/big", strings.NewReader("eleven byte"), nil); r.Status != http.StatusRequestEntityTooLarge {
+		t.Errorf("PUT of 11 bytes = %d %s, want 413", r.Status, r.Body)
+	}
+	if r := env.Do(t, http.MethodGet, "/repository/default/files/big", nil, nil); r.Status != http.StatusNotFound {
+		t.Errorf("GET of the refused file = %d, want 404", r.Status)
+	}
+	if r := env.Do(t, http.MethodPut, "/repository/default/files/fits", strings.NewReader("ten bytes!"), nil); r.Status != http.StatusCreated {
+		t.Errorf("PUT of 10 bytes = %d %s, want 201", r.Status, r.Body)
+	}
+}
+
 func TestRawKeepsTheContentTypeTheClientSent(t *testing.T) {
 	env := coretest.New(t, Format{})
 	env.Repository(t, meta.Repository{Name: "files", Format: "raw", Type: meta.Hosted})
