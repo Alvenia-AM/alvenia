@@ -266,11 +266,8 @@ func TestAUserManagesTheirTokensFromThePage(t *testing.T) {
 	if r := post(t, env, "/tokens", url.Values{"name": {"x"}, "expires_days": {"soon"}}); r.Status != http.StatusBadRequest {
 		t.Errorf("non-numeric lifetime = %d, want 400", r.Status)
 	}
-	revoked := post(t, env, "/tokens/laptop/revoke", nil)
-	if revoked.Status != http.StatusSeeOther {
-		t.Fatalf("revoke = %d", revoked.Status)
-	}
-	if page := env.Do(t, http.MethodGet, "/tokens?done=revoked", nil, nil).Body; strings.Contains(page, ">laptop<") || !strings.Contains(page, "Token revoked.") {
+	revoked := redirected(t, post(t, env, "/tokens/laptop/revoke", nil), "/tokens", "revoked")
+	if page := getWith(t, env, "/tokens", revoked); strings.Contains(page, ">laptop<") || !strings.Contains(page, "Token revoked.") {
 		t.Error("the token is still listed after revoking it")
 	}
 }

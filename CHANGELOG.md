@@ -12,6 +12,8 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 
 ### Changed
 
+- A deletion or a revocation in the web interface asks in a dialog of the page, its button named after the action, rather than in the browser's confirmation box.
+- The outcome of a form is a toast at the bottom right, with a bar showing the time left: 5 seconds for a success, 30 for an error, which was an alert in the page; a click closes it. The address no longer carries the confirmation (`?done=`), and a reload no longer shows it again.
 - Deleting a repository that belongs to groups is no longer refused: it leaves them, their other members keeping their order.
 
 ### Security

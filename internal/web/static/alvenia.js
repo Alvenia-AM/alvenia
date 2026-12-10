@@ -54,12 +54,39 @@ document.addEventListener('click', (event) => {
 	}
 });
 
-// A form marked [data-confirm] asks before an action that cannot be undone.
+// A form marked [data-confirm] asks before an action that cannot be undone, in the dialog of the layout, whose
+// button takes the label of the form's own.
+const confirmed = new WeakSet();
 document.addEventListener('submit', (event) => {
-	const question = event.target.dataset.confirm;
-	if (question && !window.confirm(question)) {
-		event.preventDefault();
+	const form = event.target;
+	const question = form.dataset.confirm;
+	if (!question || confirmed.has(form)) {
+		return;
 	}
+	event.preventDefault();
+	// The button that sent the form sends it again, with its own name and value if it has some. The mark only
+	// lasts the synchronous submit, so a send that throws or is cancelled asks again next time.
+	const submitter = event.submitter;
+	const send = () => {
+		confirmed.add(form);
+		try {
+			form.requestSubmit(submitter);
+		} finally {
+			confirmed.delete(form);
+		}
+	};
+	const dialog = document.getElementById('confirm-dialog');
+	dialog.querySelector('#confirm-text').textContent = question;
+	const accept = dialog.querySelector('#confirm-accept');
+	accept.textContent = submitter?.textContent.trim() || 'Confirm';
+	const modal = window.tabler.Modal.getOrCreateInstance(dialog);
+	// Once only: a double click during the closing animation must not send the action twice.
+	accept.onclick = () => {
+		accept.onclick = null;
+		modal.hide();
+		send();
+	};
+	modal.show();
 });
 
 // "/" goes to the search, as on most code hosts, unless the user is typing.
@@ -79,7 +106,8 @@ document.addEventListener('keydown', (event) => {
 	}
 });
 
-// A toast fades out by itself, whether it came with the page or with a live update.
+// A toast leaves by itself after the delay the server gave it, its bar emptying meanwhile, whether it came with the
+// page or with a live update.
 function autohide(root) {
 	const selector = '.toast[data-autohide]';
 	const toasts = [...root.querySelectorAll(selector)];
@@ -87,11 +115,19 @@ function autohide(root) {
 		toasts.push(root);
 	}
 	for (const toast of toasts) {
-		setTimeout(() => {
-			toast.classList.remove('show');
-		}, 4000);
+		const delay = Number(toast.dataset.autohide);
+		const bar = toast.querySelector('.toast-progress');
+		if (bar) {
+			bar.style.animationDuration = delay + 'ms';
+		}
+		setTimeout(() => toast.remove(), delay);
 	}
 }
+
+// A click on a toast, its cross included, takes it away at once.
+document.addEventListener('click', (event) => {
+	event.target.closest('.toast[data-autohide]')?.remove();
+});
 
 document.addEventListener('DOMContentLoaded', () => autohide(document));
 document.addEventListener('htmx:oobAfterSwap', (event) => autohide(event.target));

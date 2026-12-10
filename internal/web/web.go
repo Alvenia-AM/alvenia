@@ -70,6 +70,8 @@ func parsePage(
 	patterns = append(patterns, "templates/"+name+".html")
 	return template.New("layout.html").Funcs(template.FuncMap{
 		"size":       humanSize,
+		"done":       doneNotice,
+		"failed":     failedNotice,
 		"formatIcon": formatIcon,
 		"typeInfo":   describeType,
 		"types": func() []typeInfo {
@@ -282,6 +284,30 @@ func (u *UI) caller(
 	return p
 }
 
+// notice is what the toast template shows: a success, or an error that stays longer and is read out at once.
+type notice struct {
+	Text string
+	// Tone is the colour of the icon, border and progress bar; Icon names the icon.
+	Tone string
+	Icon string
+	// Delay is how long, in milliseconds, the toast stays.
+	Delay int
+	// Live is the aria-live politeness of the toast.
+	Live string
+}
+
+func doneNotice(
+	text string,
+) notice {
+	return notice{Text: text, Tone: "green", Icon: "check", Delay: 5000, Live: "polite"}
+}
+
+func failedNotice(
+	text string,
+) notice {
+	return notice{Text: text, Tone: "danger", Icon: "alert-triangle", Delay: 30000, Live: "assertive"}
+}
+
 // humanSize renders a byte count for reading, never for storage.
 func humanSize(
 	n int64,
@@ -325,4 +351,49 @@ func sessionCookie(
 		Secure:   true,
 		SameSite: http.SameSiteStrictMode,
 	}
+}
+
+// doneCookie carries, from a form to the page it redirects to, the key of the confirmation to show.
+const doneCookie = "alvenia_done"
+
+// redirectDone redirects to next, which shows the confirmation done once: the address stays clean and a
+// reload does not show it again.
+func redirectDone(
+	w http.ResponseWriter,
+	r *http.Request,
+	next string,
+	done string,
+) {
+	http.SetCookie(w, doneCookieWith(done, 60))
+	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+// doneCookieWith is the confirmation cookie, the same attributes to set it and to delete it, which a negative
+// maxAge does.
+func doneCookieWith(
+	value string,
+	maxAge int,
+) *http.Cookie {
+	return &http.Cookie{
+		Name:     doneCookie,
+		Value:    value,
+		Path:     "/",
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	}
+}
+
+// takeDone returns the confirmation a form left, and deletes it; an unknown key shows nothing.
+func takeDone(
+	w http.ResponseWriter,
+	r *http.Request,
+) string {
+	c, err := r.Cookie(doneCookie)
+	if err != nil {
+		return ""
+	}
+	http.SetCookie(w, doneCookieWith("", -1))
+	return doneMessages[c.Value]
 }
