@@ -42,7 +42,7 @@ const usage = `usage: alvenia <command>
 
 commands:
   create-admin <username>  create an administrator, its password read from stdin
-  healthcheck              exit 0 when the local server answers /healthz
+  healthcheck              exit 0 when the local server or worker answers /healthz
   key-status               report the keys in use, the key files that no longer serve, and the keys due
   migrate                  apply the database migrations
   rotate-keys              renew every key now, under the newest master and index keys of ALVENIA_KEYS_DIR

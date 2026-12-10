@@ -19,6 +19,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/alvenia-am/alvenia/internal/auth"
@@ -35,6 +36,22 @@ type Worker struct {
 	Grace time.Duration
 	// KeyMaxAge is the age past which a pass renews an organization key or a DEK.
 	KeyMaxAge time.Duration
+	// started is when the running pass began, zero between passes; succeeded is when the last pass ended without
+	// error; interval is the one Run waits between passes. Unix nanoseconds and a duration, written by Run and
+	// read by Healthy from the health endpoint.
+	started   atomic.Int64
+	succeeded atomic.Int64
+	interval  atomic.Int64
+}
+
+// Healthy reports whether the loop is alive at now: a pass succeeded, or the running one began, less than two
+// of Run's intervals and a minute ago. A pass that hangs, or that keeps failing, makes the worker unhealthy.
+func (w *Worker) Healthy(
+	now time.Time,
+) bool {
+	window := 2*w.interval.Load() + time.Minute.Nanoseconds()
+	latest := max(w.started.Load(), w.succeeded.Load())
+	return latest != 0 && now.UnixNano()-latest < window
 }
 
 // New builds a worker with a one-hour grace that renews keys once a year.
@@ -107,14 +124,19 @@ func (w *Worker) Run(
 	ctx context.Context,
 	interval time.Duration,
 ) {
+	w.interval.Store(interval.Nanoseconds())
 	for {
+		w.started.Store(time.Now().UnixNano())
 		rep, err := w.RunOnce(ctx)
 		if err != nil {
 			w.logger.Error("cleanup pass failed", "error", err)
 		} else {
+			w.succeeded.Store(time.Now().UnixNano())
 			w.logger.Info("cleanup pass done", "assets", rep.Assets, "blobs", rep.Blobs, "tokens", rep.Tokens,
 				"keys_rewrapped", rep.Keys.Rewrapped, "organization_keys_renewed", rep.Keys.OrgKeys, "deks_renewed", rep.Keys.DEKs)
 		}
+		// Cleared once the success is recorded, so a long pass never shows, even briefly, as no pass at all.
+		w.started.Store(0)
 		select {
 		case <-ctx.Done():
 			return

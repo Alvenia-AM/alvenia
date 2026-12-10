@@ -247,6 +247,51 @@ func TestAPassRenewsTheKeysPastTheirAgeOnly(t *testing.T) {
 	}
 }
 
+func TestTheWorkerIsHealthyWhileAPassSucceededOrRunsLately(t *testing.T) {
+	w := &Worker{}
+	now := time.Now()
+	// The interval Run was given, every 5 minutes.
+	w.interval.Store((5 * time.Minute).Nanoseconds())
+	if w.Healthy(now) {
+		t.Error("a worker that never ran a pass is healthy")
+	}
+	w.succeeded.Store(now.Add(-10 * time.Minute).UnixNano())
+	if !w.Healthy(now) {
+		t.Error("a pass that succeeded 10 minutes ago, every 5, leaves the worker unhealthy")
+	}
+	w.succeeded.Store(now.Add(-12 * time.Minute).UnixNano())
+	if w.Healthy(now) {
+		t.Error("no pass succeeded for 12 minutes, every 5, and the worker is healthy")
+	}
+	w.started.Store(now.Add(-2 * time.Minute).UnixNano())
+	if !w.Healthy(now) {
+		t.Error("a pass running for 2 minutes leaves the worker unhealthy")
+	}
+	w.started.Store(now.Add(-20 * time.Minute).UnixNano())
+	if w.Healthy(now) {
+		t.Error("a pass hanging for 20 minutes leaves the worker healthy")
+	}
+}
+
+func TestRunMakesTheWorkerHealthyOnceAPassSucceeds(t *testing.T) {
+	f := newFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		f.worker.Run(ctx, time.Hour)
+		close(done)
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for !f.worker.Healthy(time.Now()) {
+		if time.Now().After(deadline) {
+			t.Fatal("the worker is still unhealthy 10 seconds after its first pass began")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	<-done
+}
+
 func TestRunStopsWithItsContext(t *testing.T) {
 	f := newFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
