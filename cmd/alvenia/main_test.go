@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/meta/metatest"
 	"github.com/alvenia-am/alvenia/internal/seal"
 	"github.com/alvenia-am/alvenia/internal/seal/sealtest"
+	"github.com/alvenia-am/alvenia/internal/task"
 )
 
 func TestRun(t *testing.T) {
@@ -182,6 +184,56 @@ func TestMigrateBringsTheDatabaseUpToDate(t *testing.T) {
 		if applied == upToDate || strings.Contains(stderr.String(), `"applied":0`) != upToDate {
 			t.Errorf("run %d: stderr = %s, want migrations applied only on the first run", i+1, stderr.String())
 		}
+	}
+}
+
+func TestTheImageHealthCheckProbesTheWorkerOnceAPassSucceeded(t *testing.T) {
+	db := databaseEnv(t)
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listen := free.Addr().String()
+	if err := free.Close(); err != nil {
+		t.Fatal(err)
+	}
+	getenv := func(key string) string {
+		if key == "ALVENIA_LISTEN" {
+			return listen
+		}
+		return db(key)
+	}
+	if code := run(context.Background(), []string{"migrate"}, getenv, strings.NewReader(""), io.Discard, io.Discard); code != exitOK {
+		t.Fatalf("migrate = %d", code)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() {
+		done <- run(ctx, []string{"worker"}, getenv, strings.NewReader(""), io.Discard, io.Discard)
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for run(context.Background(), []string{"healthcheck"}, getenv, strings.NewReader(""), io.Discard, io.Discard) != exitOK {
+		if time.Now().After(deadline) {
+			t.Fatal("the image's health check still fails on the worker 10 seconds after it started")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case code := <-done:
+		if code != exitOK {
+			t.Errorf("the worker stopped with %d, want %d", code, exitOK)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the worker did not stop with its context")
+	}
+}
+
+func TestAWorkerWithNoPassSucceededAnswersUnavailable(t *testing.T) {
+	rec := httptest.NewRecorder()
+	workerHealth(task.New(nil, nil, nil)).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("/healthz of a worker that never ran a pass = %d, want 503", rec.Code)
 	}
 }
 

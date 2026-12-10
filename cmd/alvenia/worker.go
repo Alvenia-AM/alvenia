@@ -4,7 +4,11 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
+	"time"
 
 	"github.com/alvenia-am/alvenia/internal/auth"
 	"github.com/alvenia-am/alvenia/internal/config"
@@ -12,7 +16,8 @@ import (
 	"github.com/alvenia-am/alvenia/internal/task"
 )
 
-// work runs the cleanup passes until ctx is done.
+// work runs the cleanup passes until ctx is done, and answers /healthz on ALVENIA_LISTEN, so the image's
+// health check probes the worker as it probes serve.
 func work(
 	ctx context.Context,
 	cfg config.Config,
@@ -23,8 +28,38 @@ func work(
 		return err
 	}
 	defer pool.Close()
+	// Opened once the database is: until then, a probe is refused at once rather than left waiting.
+	ln, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", cfg.Listen, err)
+	}
 	worker := task.New(meta.New(pool, keys), auth.New(pool, keys), logger)
 	worker.KeyMaxAge = cfg.KeyMaxAge
-	worker.Run(ctx, cfg.WorkerInterval)
-	return nil
+
+	// The passes stop with the health endpoint too, before the pool closes under them.
+	ctx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		worker.Run(ctx, cfg.WorkerInterval)
+		close(done)
+	}()
+	err = serveOn(ctx, ln, workerHealth(worker), logger)
+	stop()
+	<-done
+	return err
+}
+
+// workerHealth answers /healthz: 204 while the worker is healthy, 503 otherwise.
+func workerHealth(
+	worker *task.Worker,
+) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		if worker.Healthy(time.Now()) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		http.Error(w, "no cleanup pass succeeded lately", http.StatusServiceUnavailable)
+	})
+	return mux
 }

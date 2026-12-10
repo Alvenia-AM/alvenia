@@ -47,10 +47,10 @@ docker run -d -v "$PWD/keys:/etc/alvenia/keys:ro" -e ALVENIA_DATABASE_URL=postgr
 | `migrate`      | applies the database migrations, safe to run from every instance  |
 | `create-admin` | creates a platform administrator, the password read from stdin    |
 | `serve`        | serves the repositories, the API and the web interface            |
-| `worker`       | runs the cleanup passes                                           |
+| `worker`       | runs the cleanup passes, answering `/healthz` on `ALVENIA_LISTEN` |
 | `rotate-keys`  | renews every key now, under the newest key files of the folder    |
 | `key-status`   | reports the keys in use, the unused key files and the keys due    |
-| `healthcheck`  | exits 0 when the local `serve` answers, the image's health check  |
+| `healthcheck`  | exits 0 when the local `serve` or `worker` is healthy             |
 | `version`      | prints the version                                                |
 
 | Variable                       | Default             | Meaning                                                                  |
@@ -58,7 +58,7 @@ docker run -d -v "$PWD/keys:/etc/alvenia/keys:ro" -e ALVENIA_DATABASE_URL=postgr
 | `ALVENIA_DATABASE_URL`         |                     | PostgreSQL connection string, required                                   |
 | `ALVENIA_KEYS_DIR`             | `/etc/alvenia/keys` | master keys and blind index keys that seal values at rest                |
 | `ALVENIA_KEY_MAX_AGE`          | `8760h`             | age past which `worker` renews an organization key or a data key         |
-| `ALVENIA_LISTEN`               | `:8081`             | address `serve` binds                                                    |
+| `ALVENIA_LISTEN`               | `:8081`             | address `serve` binds, and `worker` for its health check alone           |
 | `ALVENIA_WORKER_INTERVAL`      | `1h`                | time between two cleanup passes of `worker`                              |
 | `ALVENIA_PROXY_ALLOW_NETWORKS` |                     | internal networks proxies may reach, such as `10.0.0.0/8,192.168.1.0/24` |
 | `ALVENIA_BLOB_ROOT`            | `/data/blobs`       | holds a folder per organization for its file stores, the image's volume  |

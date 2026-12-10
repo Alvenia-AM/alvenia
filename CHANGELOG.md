@@ -25,6 +25,10 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 - **Breaking:** a token is issued for one organization, named by the new required field `organization`, and reaches it and those below it only; the existing tokens reach `default`. The users' `admin` role now administers the platform, not the repositories: the existing administrators also become administrators of `default`.
 - **Breaking:** a blob store belongs to an organization, its routes moving under `/api/v1beta/organizations/{org}/blob-stores`, and a new file store or spool directory is set in the organization's folder of `ALVENIA_BLOB_ROOT`; the existing blob stores go to `default` and keep their paths.
 
+### Fixed
+
+- The image's health check marked every `worker` unhealthy, probing an HTTP port only `serve` opened. The worker now answers `/healthz` on `ALVENIA_LISTEN`: healthy while a cleanup pass succeeded, or the running one began, within two intervals and a minute. Run `serve` and `worker` in one network namespace (a single pod) on two different `ALVENIA_LISTEN`.
+
 ### Security
 
 - A file blob store, like the spool directory of an S3 one, is set only inside `ALVENIA_BLOB_ROOT` (by default `/data/blobs`, a volume the image now declares), so an administrator can no longer make Alvenia write anywhere on the server; existing stores elsewhere keep working.
