@@ -97,17 +97,18 @@ func store(
 		http.Error(w, "invalid distribution file name", http.StatusBadRequest)
 		return
 	}
-	if exists, err := svc.Exists(r.Context(), repo, p); err != nil || exists {
-		if err == nil {
-			http.Error(w, "file already exists: "+filename, http.StatusBadRequest)
-			return
-		}
-		svc.WriteError(w, r, err)
+	// New refuses an existing file before it is read, and once more as it is recorded.
+	_, err = svc.Store(r.Context(), repo, core.Upload{
+		Path:        p,
+		ContentType: "application/octet-stream",
+		Component:   &meta.ComponentKey{Name: project, Version: version},
+		New:         true,
+		Digest:      blob.Digest(strings.ToLower(fields["sha256_digest"])),
+	}, file)
+	if errors.Is(err, core.ErrExists) {
+		http.Error(w, "file already exists: "+filename, http.StatusBadRequest)
 		return
 	}
-	component := &meta.ComponentKey{Name: project, Version: version}
-	want := blob.Digest(strings.ToLower(fields["sha256_digest"]))
-	_, err = svc.PutDigest(r.Context(), repo, p, "application/octet-stream", component, file, want)
 	if errors.Is(err, core.ErrDigestMismatch) {
 		http.Error(w, "content does not match sha256_digest", http.StatusBadRequest)
 		return

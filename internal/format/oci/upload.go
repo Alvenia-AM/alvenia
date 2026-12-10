@@ -229,7 +229,8 @@ func (f *Format) complete(
 		svc.WriteError(w, r, err)
 		return
 	}
-	if _, err := svc.Put(r.Context(), repo, blobPath(image, digest), "application/octet-stream", nil, fh); err != nil {
+	layer := core.Upload{Path: blobPath(image, digest), ContentType: "application/octet-stream"}
+	if _, err := svc.Store(r.Context(), repo, layer, fh); err != nil {
 		svc.WriteError(w, r, err)
 		return
 	}

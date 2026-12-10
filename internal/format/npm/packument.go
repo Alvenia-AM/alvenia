@@ -276,7 +276,7 @@ func store(
 	if err != nil {
 		return err
 	}
-	_, err = svc.Put(ctx, repo, pkg, jsonType, nil, bytes.NewReader(body))
+	_, err = svc.Store(ctx, repo, core.Upload{Path: pkg, ContentType: jsonType}, bytes.NewReader(body))
 	return err
 }
 
@@ -316,6 +316,11 @@ func storeTarball(
 		scope, name = "", pkg
 	}
 	component := &meta.ComponentKey{Namespace: scope, Name: name, Version: version}
-	_, err = svc.Put(r.Context(), repo, pkg+"/-/"+file, "application/octet-stream", component, bytes.NewReader(data))
+	tarball := core.Upload{
+		Path:        pkg + "/-/" + file,
+		ContentType: "application/octet-stream",
+		Component:   component,
+	}
+	_, err = svc.Store(r.Context(), repo, tarball, bytes.NewReader(data))
 	return err
 }

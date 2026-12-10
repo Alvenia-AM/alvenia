@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: EUPL-1.2
-# Runs the real clients (curl, mvn, npm, docker, pip and twine) against a fresh Alvenia in containers.
-# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi]   (all scenarios without argument)
-# Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub and pypi.org.
+# Runs the real clients (curl, mvn, npm, docker, pip, twine and helm) against a fresh Alvenia in containers.
+# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm]   (all scenarios without argument)
+# Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org and charts.jetstack.io.
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -116,8 +116,17 @@ scenario_pypi() {
 	if on python:3.12-slim sh -c "pip install -q --user --disable-pip-version-check --no-warn-script-location --index-url $index --trusted-host $SERVER build twine && cd pypi && python -m build -q . >/dev/null 2>&1 && python -m $upload >/dev/null && ! python -m $upload >/dev/null 2>&1" && [ "$(on python:3.12-slim sh -c "pip install -q --user --disable-pip-version-check --no-warn-script-location --index-url $index --trusted-host $SERVER acme-tool && python -c 'import acme_tool; print(acme_tool.hello())'")" = "hello from acme" ]; then pass pypi; else fail pypi; fi
 }
 
+scenario_helm() {
+	repositories helm helm https://charts.jetstack.io
+	helm="alpine/helm:4.3.3"
+	pull="--repo $URL/repository/$ORG/helm-all/ --username admin --password $PASSWORD --destination pulled"
+	upload="-sf -u admin:$PASSWORD -T web-0.1.0.tgz $URL/repository/$ORG/helm-hosted/"
+	mkdir -p "$WORK/pulled"
+	if on "$helm" create web >/dev/null && on "$helm" package web >/dev/null && on curlimages/curl:8.11.1 $upload >/dev/null && ! on curlimages/curl:8.11.1 $upload >/dev/null 2>&1 && on "$helm" pull web --version 0.1.0 $pull && on "$helm" pull cert-manager --version v1.16.2 $pull && [ -s "$WORK/pulled/web-0.1.0.tgz" ] && [ -s "$WORK/pulled/cert-manager-v1.16.2.tgz" ]; then pass helm; else fail helm; fi
+}
+
 start
-for s in ${*:-raw maven npm docker pypi}; do
+for s in ${*:-raw maven npm docker pypi helm}; do
 	"scenario_$s"
 done
 exit $FAILED

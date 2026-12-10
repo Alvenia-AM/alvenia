@@ -73,6 +73,8 @@ func formatIcon(
 		return "brand-docker"
 	case "pypi":
 		return "brand-python"
+	case "helm":
+		return "wheel"
 	default:
 		return "file"
 	}
@@ -168,6 +170,12 @@ func clientSetup(
 			Title: "Shell",
 			Code:  "docker tag my-app:1.0 " + shellArg(image+"/my-app:1.0") + "\ndocker push " + shellArg(image+"/my-app:1.0"),
 		}}
+	case "helm":
+		s.Install = []snippet{{
+			Title: "Shell",
+			Code:  "echo \"$ALVENIA_TOKEN\" | helm repo add alvenia " + shellArg(url) + " --username me --password-stdin\nhelm install my-release alvenia/my-chart",
+		}}
+		s.Publish = []snippet{{Title: "Shell", Code: "helm package my-chart\ncurl -u me --upload-file my-chart-1.0.0.tgz " + shellArg(url)}}
 	default:
 		s.Install = []snippet{{Title: "Shell", Code: "curl -u me -O " + shellArg(url+"path/to/file.tar.gz")}}
 		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file file.tar.gz " + shellArg(url+"path/to/file.tar.gz")}}
@@ -208,6 +216,9 @@ func versionSetup(
 				ref = "@" + c.Version
 			}
 			out = appendCommand(out, "docker pull", imagePrefix(hostOf(base), repo)+"/"+c.Name+ref)
+		case "helm":
+			// The version is the value of --version, never read as an option of its own.
+			out = append(out, snippet{Title: "Shell", Code: "helm pull " + shellArg("alvenia/"+c.Name) + " --version " + shellArg(c.Version)})
 		}
 	}
 	return append(out, snippet{Title: "This file", Code: "curl -u me -O " + shellArg(download)})
@@ -252,14 +263,20 @@ func guideFormats(
 		{"npm", "npm"},
 		{"pypi", "PyPI"},
 		{"docker", "Docker"},
+		{"helm", "Helm"},
 		{"raw", "Raw files"},
+	}
+	// The repositories of the examples of a format without public registry, hence without quick start.
+	examples := map[string]admin.StarterNames{
+		"helm": {Hosted: "charts", Group: "charts-all"},
+		"raw":  {Hosted: "files", Group: "files-all"},
 	}
 	out := make([]guideFormat, 0, len(formats))
 	for _, f := range formats {
-		// The examples are the names the quick start creates; raw has no public registry, hence no quick start.
+		// The examples are the names the quick start creates.
 		names, ok := admin.StarterNamesFor(f.format)
 		if !ok {
-			names = admin.StarterNames{Hosted: "files", Group: "files-all"}
+			names = examples[f.format]
 		}
 		example := meta.Repository{Organization: meta.DefaultOrganization, Format: f.format}
 		example.Name, example.Type = names.Group, meta.Group
