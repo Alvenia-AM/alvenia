@@ -7,14 +7,15 @@ SPDX-License-Identifier: EUPL-1.2
 {{define "admin-actions"}}<a class="btn btn-primary" href="/admin/{{$.Org.Slug}}/create/blob-store">{{template "icon" "plus"}} Create blob store</a>{{end}}
 {{define "admin-body"}}
 <div class="card">
-	{{if .Data}}
+	{{template "name-filter" .Data.Filter}}
+	{{if .Data.Rows}}
 	<div class="table-responsive">
 		<table class="table card-table table-vcenter">
 			<thead>
 				<tr><th>Name</th><th>Type</th><th>Location</th><th class="text-end">Blobs</th><th class="text-end">Size</th><th class="w-1"><span class="visually-hidden">Open</span></th></tr>
 			</thead>
 			<tbody>
-				{{range .Data}}
+				{{range .Data.Rows}}
 				<tr>
 					{{if .Owner}}
 					<td><span class="fw-bold">{{.Name}}</span></td>
@@ -34,12 +35,18 @@ SPDX-License-Identifier: EUPL-1.2
 			</tbody>
 		</table>
 	</div>
+	{{template "pager" .Data.Pager}}
 	{{else}}
 	<div class="empty">
 		<div class="empty-icon">{{template "icon" "database"}}</div>
+		{{if .Data.Filter.Query}}
+		<p class="empty-title">No blob store matches</p>
+		<p class="empty-subtitle text-secondary"><a href="{{.Data.Filter.Action}}">Reset the filter</a> to see them all.</p>
+		{{else}}
 		<p class="empty-title">No blob store yet</p>
 		<p class="empty-subtitle text-secondary">A repository needs one to store its files.</p>
 		<div class="empty-action"><a class="btn btn-primary" href="/admin/{{$.Org.Slug}}/create/blob-store">{{template "icon" "plus"}} Create blob store</a></div>
+		{{end}}
 	</div>
 	{{end}}
 </div>

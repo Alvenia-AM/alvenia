@@ -24,22 +24,24 @@ type repositoryRow struct {
 
 type repositoriesData struct {
 	Rows    []repositoryRow
-	Total   int
+	Pager   pager
 	Query   string
 	Type    string
 	Format  string
 	Formats []string
 }
 
-// rows describes every repository with the name of its blob store and what it holds.
+// Filtered tells whether the link narrows the list, so an empty page means no match rather than no repository.
+func (d repositoriesData) Filtered() bool {
+	return d.Query != "" || d.Type != "" || d.Format != ""
+}
+
+// rows describes the repositories of a page with the name of their blob store and what they hold.
 func (a *Admin) rows(
 	r *http.Request,
+	repos []meta.Repository,
 ) ([]repositoryRow, error) {
 	ctx := r.Context()
-	repos, err := a.ui.db.Repositories(ctx, org(r).ID)
-	if err != nil {
-		return nil, err
-	}
 	stores, err := a.ui.db.BlobStores(ctx)
 	if err != nil {
 		return nil, err
@@ -68,32 +70,26 @@ func (a *Admin) rows(
 	return rows, nil
 }
 
-// loadRepositories lists the repositories that match the search, type and format of the link.
+// loadRepositories lists the page of the repositories that match the search, type and format of the link.
 func (a *Admin) loadRepositories(
 	r *http.Request,
 ) (any, error) {
-	all, err := a.rows(r)
-	if err != nil {
-		return nil, err
-	}
 	q := r.URL.Query()
 	data := repositoriesData{
-		Total:   len(all),
-		Query:   strings.TrimSpace(q.Get("q")),
+		Query:   queryOf(r),
 		Type:    q.Get("type"),
 		Format:  q.Get("format"),
 		Formats: a.formats,
 	}
-	// Names are lowercase by rule, so the search is too.
-	query := strings.ToLower(data.Query)
-	for _, row := range all {
-		named := strings.Contains(row.Name, query)
-		typed := data.Type == "" || string(row.Type) == data.Type
-		formatted := data.Format == "" || row.Format == data.Format
-		if named && typed && formatted {
-			data.Rows = append(data.Rows, row)
-		}
+	filter := meta.RepositoryFilter{Name: data.Query, Type: data.Type, Format: data.Format}
+	page, err := a.ui.db.RepositoriesPage(r.Context(), org(r).ID, filter, windowOf(r))
+	if err != nil {
+		return nil, err
 	}
+	if data.Rows, err = a.rows(r, page.Rows); err != nil {
+		return nil, err
+	}
+	data.Pager = newPager(r, page, "repositories")
 	return data, nil
 }
 

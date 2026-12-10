@@ -6,14 +6,15 @@ SPDX-License-Identifier: EUPL-1.2
 {{define "admin-subtitle"}}Who belongs to {{.Org.Name}}. An administrator manages it and everything below it; a member reaches the repositories it is granted.{{end}}
 {{define "admin-body"}}
 <div class="card">
-	{{if .Data.Members}}
+	{{template "name-filter" .Data.Filter}}
+	{{if .Data.Rows}}
 	<div class="table-responsive">
 		<table class="table card-table table-vcenter">
 			<thead>
 				<tr><th>Username</th><th>Role</th><th class="w-1"><span class="visually-hidden">Remove</span></th></tr>
 			</thead>
 			<tbody>
-				{{range .Data.Members}}
+				{{range .Data.Rows}}
 				<tr>
 					<td><span class="avatar avatar-xs me-2">{{initial .Username}}</span><span class="fw-bold">{{.Username}}</span></td>
 					<td>{{if eq .Role "admin"}}<span class="badge bg-red-lt">administrator</span>{{else}}member{{end}}</td>
@@ -27,6 +28,9 @@ SPDX-License-Identifier: EUPL-1.2
 			</tbody>
 		</table>
 	</div>
+	{{template "pager" .Data.Pager}}
+	{{else if .Data.Filter.Query}}
+	<div class="card-body text-secondary">No member matches. <a href="{{.Data.Filter.Action}}">Reset the filter</a> to see them all.</div>
 	{{else}}
 	<div class="card-body text-secondary">No member yet.</div>
 	{{end}}

@@ -6,13 +6,15 @@ SPDX-License-Identifier: EUPL-1.2
 {{define "admin-subtitle"}}Each organization has its repositories, blob stores, members and administrators; an administrator of one manages those below it.{{end}}
 {{define "admin-body"}}
 <div class="card mb-4">
+	{{template "name-filter" .Data.Filter}}
+	{{if .Data.Rows}}
 	<div class="table-responsive">
 		<table class="table card-table table-vcenter">
 			<thead>
 				<tr><th>Organization</th><th>Parent</th><th>Administrators</th><th class="w-1"><span class="visually-hidden">Delete</span></th></tr>
 			</thead>
 			<tbody>
-				{{range .Data.Organizations}}{{$org := .}}
+				{{range .Data.Rows}}{{$org := .}}
 				<tr>
 					<td><span class="fw-bold">{{.Name}}</span> <code class="ms-1">{{.Slug}}</code></td>
 					<td>{{with .Parent}}<code>{{.}}</code>{{else}}<span class="text-secondary">root</span>{{end}}</td>
@@ -37,6 +39,12 @@ SPDX-License-Identifier: EUPL-1.2
 			</tbody>
 		</table>
 	</div>
+	{{template "pager" .Data.Pager}}
+	{{else if .Data.Filter.Query}}
+	<div class="card-body text-secondary">No organization matches. <a href="{{.Data.Filter.Action}}">Reset the filter</a> to see them all.</div>
+	{{else}}
+	<div class="card-body text-secondary">No organization yet.</div>
+	{{end}}
 </div>
 
 <form class="card" method="post" action="/platform/organizations">
@@ -45,7 +53,7 @@ SPDX-License-Identifier: EUPL-1.2
 		<div class="row g-3">
 			<div class="col-md-4"><label class="form-label" for="org-name">Name</label><input class="form-control" id="org-name" name="name" required value="{{.Data.Form.Get "name"}}"></div>
 			<div class="col-md-4"><label class="form-label" for="org-slug">Identifier</label><input class="form-control" id="org-slug" name="slug" required autocomplete="off" value="{{.Data.Form.Get "slug"}}"><div class="form-hint">In every address: /repository/<em>identifier</em>/…; it cannot change.</div></div>
-			<div class="col-md-4"><label class="form-label" for="org-parent">Parent</label><select class="form-select" id="org-parent" name="parent"><option value="">none (root)</option>{{range .Data.Organizations}}<option value="{{.Slug}}"{{if eq ($.Data.Form.Get "parent") .Slug}} selected{{end}}>{{.Name}} ({{.Slug}})</option>{{end}}</select></div>
+			<div class="col-md-4"><label class="form-label" for="org-parent">Parent</label><select class="form-select" id="org-parent" name="parent"><option value="">none (root)</option>{{range .Data.Parents}}<option value="{{.Slug}}"{{if eq ($.Data.Form.Get "parent") .Slug}} selected{{end}}>{{.Name}} ({{.Slug}})</option>{{end}}</select></div>
 		</div>
 	</div>
 	<div class="card-footer text-end"><button type="submit" class="btn btn-primary">Create</button></div>

@@ -5,6 +5,7 @@ package web_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -143,17 +144,65 @@ func TestTheRepositoryListFiltersAndTellsWhatEachHolds(t *testing.T) {
 	env := newEnv(t)
 	page := get(t, env, "/admin/default/repositories")
 	// private and public each hold two files; the group all holds none of its own.
-	if !strings.Contains(page, "Showing 3 of 3 repositories.") || !strings.Contains(page, `<td class="text-end">2</td>`) {
+	if !strings.Contains(page, "Showing 1 to 3 of 3 repositories.") || !strings.Contains(page, `<td class="text-end">2</td>`) {
 		t.Errorf("the list misses repositories or what they hold: %s", page)
 	}
 	for query, want := range map[string]string{
-		"q=pri":                  "Showing 1 of 3",
-		"type=group":             "Showing 1 of 3",
-		"format=raw&type=hosted": "Showing 2 of 3",
+		"q=pri":                  "Showing 1 to 1 of 1 repositories.",
+		"q=PRI":                  "Showing 1 to 1 of 1 repositories.",
+		"type=group":             "Showing 1 to 1 of 1 repositories.",
+		"format=raw&type=hosted": "Showing 1 to 2 of 2 repositories.",
 		"q=nothing":              "No repository matches",
 	} {
 		if page := get(t, env, "/admin/default/repositories?"+query); !strings.Contains(page, want) {
 			t.Errorf("%s does not show %q", query, want)
+		}
+	}
+}
+
+func TestEveryListIsPagedAndItsFilterReachesPastThePage(t *testing.T) {
+	env := newEnv(t)
+	ctx := context.Background()
+	store, err := env.DB.BlobStoreByName(ctx, env.Org.ID, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 26 more of each, named so the last sorts on the second page.
+	for i := 1; i <= 26; i++ {
+		n := fmt.Sprintf("%02d", i)
+		if _, err := env.DB.CreateRepository(ctx, meta.Repository{OrganizationID: env.Org.ID, Name: "repo-" + n, Format: "raw", Type: meta.Hosted, BlobStoreID: store.ID}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := env.DB.CreateBlobStore(ctx, meta.BlobStore{OrganizationID: env.Org.ID, Name: "store-" + n, Type: "file", Config: []byte(`{"path": "/store"}`)}); err != nil {
+			t.Fatal(err)
+		}
+		id, err := env.Auth.CreateUser(ctx, "user-"+n, "user-password-long", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.DB.SetMembership(ctx, id, env.Org.ID, meta.OrgMember); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := env.DB.CreateOrganization(ctx, meta.Organization{Slug: "org-" + n, Name: "Org " + n}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, list := range []struct{ path, noun, last string }{
+		{"/admin/default/repositories", "repositories", "repo-26"},
+		{"/admin/default/blob-stores", "blob stores", "store-26"},
+		{"/admin/default/members", "members", "user-26"},
+		{"/platform/organizations", "organizations", "org-26"},
+		{"/platform/users", "users", "user-26"},
+	} {
+		first := get(t, env, list.path)
+		if !strings.Contains(first, "Showing 1 to 25 of ") || strings.Contains(first, list.last+"<") || !strings.Contains(first, `href="?page=2"`) {
+			t.Errorf("%s: the first page does not show 25 %s and a link to the second, or shows %s", list.path, list.noun, list.last)
+		}
+		if found := get(t, env, list.path+"?q="+strings.ToUpper(list.last)); !strings.Contains(found, "Showing 1 to 1 of 1 "+list.noun+".") || !strings.Contains(found, list.last) {
+			t.Errorf("%s: the filter does not find %s, on the second page unfiltered", list.path, list.last)
+		}
+		if past := get(t, env, list.path+"?page=99"); !strings.Contains(past, "Showing 26 to ") || !strings.Contains(past, list.last) || !strings.Contains(past, `href="?page=1"`) {
+			t.Errorf("%s: a page past the last does not show the last one", list.path)
 		}
 	}
 }
@@ -332,7 +381,7 @@ func TestADeletedRepositoryLeavesItsGroups(t *testing.T) {
 	if page := get(t, env, "/admin/default/repositories/all"); !strings.Contains(page, `name="members" value="public"`) {
 		t.Error("the group still lists the deleted repository, or lost its other member")
 	}
-	if page := getWith(t, env, "/admin/default/repositories", deleted); !strings.Contains(page, "Deleted.") || !strings.Contains(page, "Showing 2 of 2") {
+	if page := getWith(t, env, "/admin/default/repositories", deleted); !strings.Contains(page, "Deleted.") || !strings.Contains(page, "Showing 1 to 2 of 2 repositories.") {
 		t.Error("the list does not confirm the deletion")
 	}
 }

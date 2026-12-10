@@ -7,13 +7,15 @@ SPDX-License-Identifier: EUPL-1.2
 {{define "admin-actions"}}<a class="btn btn-primary" href="/platform/create/user">{{template "icon" "plus"}} Create user</a>{{end}}
 {{define "admin-body"}}
 <div class="card">
+	{{template "name-filter" .Data.Filter}}
+	{{if .Data.Rows}}
 	<div class="table-responsive">
 		<table class="table card-table table-vcenter">
 			<thead>
 				<tr><th>Username</th><th>Role</th><th class="w-1"><span class="visually-hidden">Open</span></th></tr>
 			</thead>
 			<tbody>
-				{{range .Data}}
+				{{range .Data.Rows}}
 				<tr>
 					<td><span class="avatar avatar-xs me-2">{{initial .Username}}</span><a class="fw-bold" href="/platform/users/{{.Username}}">{{.Username}}</a></td>
 					<td>{{if .PlatformAdmin}}<span class="badge bg-red-lt">platform administrator</span>{{else}}user{{end}}</td>
@@ -23,5 +25,11 @@ SPDX-License-Identifier: EUPL-1.2
 			</tbody>
 		</table>
 	</div>
+	{{template "pager" .Data.Pager}}
+	{{else if .Data.Filter.Query}}
+	<div class="card-body text-secondary">No user matches. <a href="{{.Data.Filter.Action}}">Reset the filter</a> to see them all.</div>
+	{{else}}
+	<div class="card-body text-secondary">No user yet.</div>
+	{{end}}
 </div>
 {{end}}
