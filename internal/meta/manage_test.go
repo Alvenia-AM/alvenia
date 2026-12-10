@@ -13,13 +13,13 @@ import (
 )
 
 func TestABlobStoreIsFoundChangedAndDeletedOnceUnused(t *testing.T) {
-	db, bs := newDB(t)
+	db, bs, org := newDB(t)
 	ctx := context.Background()
-	got, err := db.BlobStoreByName(ctx, "default")
-	if err != nil || got.ID != bs.ID {
+	got, err := db.BlobStoreByName(ctx, org, "default")
+	if err != nil || got.ID != bs.ID || got.Organization != DefaultOrganization {
 		t.Fatalf("BlobStoreByName = %+v, %v", got, err)
 	}
-	if _, err := db.BlobStoreByName(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+	if _, err := db.BlobStoreByName(ctx, org, "nope"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown name = %v, want ErrNotFound", err)
 	}
 	if err := db.UpdateBlobStoreConfig(ctx, bs.ID, []byte(`{"path": "/elsewhere"}`)); err != nil {
@@ -33,7 +33,7 @@ func TestABlobStoreIsFoundChangedAndDeletedOnceUnused(t *testing.T) {
 	}
 
 	// Used by a repository, then by a blob alone: refused both times.
-	repo, err := db.CreateRepository(ctx, Repository{Name: "files", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
+	repo, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "files", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,9 +61,9 @@ func TestABlobStoreIsFoundChangedAndDeletedOnceUnused(t *testing.T) {
 }
 
 func TestARepositoryUpdateChangesItsSettingsOnly(t *testing.T) {
-	db, bs := newDB(t)
+	db, bs, org := newDB(t)
 	ctx := context.Background()
-	repo, err := db.CreateRepository(ctx, Repository{Name: "mirror", Format: "raw", Type: Proxy, BlobStoreID: bs.ID, RemoteURL: "https://example.org/", MetadataMaxAge: time.Hour})
+	repo, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "mirror", Format: "raw", Type: Proxy, BlobStoreID: bs.ID, RemoteURL: "https://example.org/", MetadataMaxAge: time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestARepositoryUpdateChangesItsSettingsOnly(t *testing.T) {
 	if err := db.UpdateRepository(ctx, repo); err != nil {
 		t.Fatal(err)
 	}
-	got, err := db.RepositoryByName(ctx, "mirror")
+	got, err := db.RepositoryByName(ctx, org, "mirror")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestARepositoryUpdateChangesItsSettingsOnly(t *testing.T) {
 	if err := db.UpdateRepository(ctx, repo); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := db.RepositoryByName(ctx, "mirror"); got.CleanupUnusedDays != 0 {
+	if got, _ := db.RepositoryByName(ctx, org, "mirror"); got.CleanupUnusedDays != 0 {
 		t.Errorf("cleanup after reset = %d", got.CleanupUnusedDays)
 	}
 	repo.ID = 999
@@ -96,15 +96,15 @@ func TestARepositoryUpdateChangesItsSettingsOnly(t *testing.T) {
 }
 
 func TestUsageCountsAssetsByRepositoryAndBlobsOnceByStore(t *testing.T) {
-	db, bs := newDB(t)
+	db, bs, org := newDB(t)
 	ctx := context.Background()
-	other, err := db.CreateBlobStore(ctx, BlobStore{Name: "other", Type: "file", Config: []byte(`{"path": "/other"}`)})
+	other, err := db.CreateBlobStore(ctx, BlobStore{OrganizationID: org, Name: "other", Type: "file", Config: []byte(`{"path": "/other"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, _ := db.CreateRepository(ctx, Repository{Name: "a", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
-	b, _ := db.CreateRepository(ctx, Repository{Name: "b", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
-	empty, _ := db.CreateRepository(ctx, Repository{Name: "empty", Format: "raw", Type: Hosted, BlobStoreID: other.ID})
+	a, _ := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "a", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
+	b, _ := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "b", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
+	empty, _ := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "empty", Format: "raw", Type: Hosted, BlobStoreID: other.ID})
 	// The same blob behind two assets of a and one of b: three assets, one blob.
 	for _, in := range []AssetInput{
 		{Repository: a, Path: "x", Blob: blob.Info{Digest: digest("a"), Size: 10}, ContentType: "x"},

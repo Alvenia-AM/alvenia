@@ -23,15 +23,75 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for BlobStoreSharingSharing.
+const (
+	BlobStoreSharingSharingAll      BlobStoreSharingSharing = "all"
+	BlobStoreSharingSharingNone     BlobStoreSharingSharing = "none"
+	BlobStoreSharingSharingSelected BlobStoreSharingSharing = "selected"
+)
+
+// Valid indicates whether the value is a known member of the BlobStoreSharingSharing enum.
+func (e BlobStoreSharingSharing) Valid() bool {
+	switch e {
+	case BlobStoreSharingSharingAll:
+		return true
+	case BlobStoreSharingSharingNone:
+		return true
+	case BlobStoreSharingSharingSelected:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BlobStoreSharingStateSharing.
+const (
+	BlobStoreSharingStateSharingAll      BlobStoreSharingStateSharing = "all"
+	BlobStoreSharingStateSharingNone     BlobStoreSharingStateSharing = "none"
+	BlobStoreSharingStateSharingSelected BlobStoreSharingStateSharing = "selected"
+)
+
+// Valid indicates whether the value is a known member of the BlobStoreSharingStateSharing enum.
+func (e BlobStoreSharingStateSharing) Valid() bool {
+	switch e {
+	case BlobStoreSharingStateSharingAll:
+		return true
+	case BlobStoreSharingStateSharingNone:
+		return true
+	case BlobStoreSharingStateSharingSelected:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BlobStoreSummaryType.
+const (
+	BlobStoreSummaryTypeFile BlobStoreSummaryType = "file"
+	BlobStoreSummaryTypeS3   BlobStoreSummaryType = "s3"
+)
+
+// Valid indicates whether the value is a known member of the BlobStoreSummaryType enum.
+func (e BlobStoreSummaryType) Valid() bool {
+	switch e {
+	case BlobStoreSummaryTypeFile:
+		return true
+	case BlobStoreSummaryTypeS3:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for FileBlobStoreType.
 const (
-	File FileBlobStoreType = "file"
+	FileBlobStoreTypeFile FileBlobStoreType = "file"
 )
 
 // Valid indicates whether the value is a known member of the FileBlobStoreType enum.
 func (e FileBlobStoreType) Valid() bool {
 	switch e {
-	case File:
+	case FileBlobStoreTypeFile:
 		return true
 	default:
 		return false
@@ -209,15 +269,33 @@ func (e RepositoryType) Valid() bool {
 	}
 }
 
+// Defines values for Role.
+const (
+	RoleAdmin  Role = "admin"
+	RoleMember Role = "member"
+)
+
+// Valid indicates whether the value is a known member of the Role enum.
+func (e Role) Valid() bool {
+	switch e {
+	case RoleAdmin:
+		return true
+	case RoleMember:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for S3BlobStoreType.
 const (
-	S3 S3BlobStoreType = "s3"
+	S3BlobStoreTypeS3 S3BlobStoreType = "s3"
 )
 
 // Valid indicates whether the value is a known member of the S3BlobStoreType enum.
 func (e S3BlobStoreType) Valid() bool {
 	switch e {
-	case S3:
+	case S3BlobStoreTypeS3:
 		return true
 	default:
 		return false
@@ -231,6 +309,49 @@ type AnonymousRead = bool
 type BlobStore struct {
 	union json.RawMessage
 }
+
+// BlobStoreOwner The slug of the organization that owns the blob store, the one a repository may use it from or below.
+type BlobStoreOwner = string
+
+// BlobStoreSharing Which organizations below its owner a blob store serves.
+type BlobStoreSharing struct {
+	// Organizations For a selected sharing, the slugs of the organizations below the owner it serves; empty otherwise.
+	Organizations *[]Name `json:"organizations,omitempty"`
+
+	// Sharing none serves the owner alone, all every organization below it, selected the organizations listed and those below them.
+	Sharing BlobStoreSharingSharing `json:"sharing"`
+}
+
+// BlobStoreSharingSharing none serves the owner alone, all every organization below it, selected the organizations listed and those below them.
+type BlobStoreSharingSharing string
+
+// BlobStoreSharingState defines model for BlobStoreSharingState.
+type BlobStoreSharingState struct {
+	Organizations []Name                       `json:"organizations"`
+	Sharing       BlobStoreSharingStateSharing `json:"sharing"`
+
+	// StillUsedBy The repositories, as organization/repository, that store in the blob store though their organization may no longer use it.
+	StillUsedBy []string `json:"still_used_by"`
+}
+
+// BlobStoreSharingStateSharing defines model for BlobStoreSharingState.Sharing.
+type BlobStoreSharingStateSharing string
+
+// BlobStoreSummary A blob store an organization's repositories may use; what it holds is told for the organization's own only.
+type BlobStoreSummary struct {
+	// Name A repository, user, blob store or token name, safe in a URL path segment.
+	Name Name `json:"name"`
+
+	// Organization The slug of the organization that owns the blob store, the one a repository may use it from or below.
+	Organization *BlobStoreOwner      `json:"organization,omitempty"`
+	Type         BlobStoreSummaryType `json:"type"`
+
+	// Usage What the blob store holds, a blob shared by several assets counted once.
+	Usage *BlobStoreUsage `json:"usage,omitempty"`
+}
+
+// BlobStoreSummaryType defines model for BlobStoreSummary.Type.
+type BlobStoreSummaryType string
 
 // BlobStoreUsage What the blob store holds, a blob shared by several assets counted once.
 type BlobStoreUsage struct {
@@ -248,8 +369,11 @@ type FileBlobStore struct {
 	Config FileBlobStoreConfig `json:"config"`
 
 	// Name A repository, user, blob store or token name, safe in a URL path segment.
-	Name Name              `json:"name"`
-	Type FileBlobStoreType `json:"type"`
+	Name Name `json:"name"`
+
+	// Organization The slug of the organization that owns the blob store, the one a repository may use it from or below.
+	Organization *BlobStoreOwner   `json:"organization,omitempty"`
+	Type         FileBlobStoreType `json:"type"`
 
 	// Usage What the blob store holds, a blob shared by several assets counted once.
 	Usage *BlobStoreUsage `json:"usage,omitempty"`
@@ -332,11 +456,48 @@ type HostedRepositoryUpdate struct {
 // HostedRepositoryUpdateType defines model for HostedRepositoryUpdate.Type.
 type HostedRepositoryUpdateType string
 
+// Member defines model for Member.
+type Member struct {
+	// Role An admin administers the organization and every one below it; a member sees the repositories a permission opens.
+	Role Role `json:"role"`
+
+	// Username A repository, user, blob store or token name, safe in a URL path segment.
+	Username Name `json:"username"`
+}
+
+// MemberRole defines model for MemberRole.
+type MemberRole struct {
+	// Role An admin administers the organization and every one below it; a member sees the repositories a permission opens.
+	Role Role `json:"role"`
+}
+
 // MetadataMaxAgeSeconds How long a proxy trusts a cached index before asking its remote again, a year at most.
 type MetadataMaxAgeSeconds = int
 
 // Name A repository, user, blob store or token name, safe in a URL path segment.
 type Name = string
+
+// Organization defines model for Organization.
+type Organization struct {
+	Name string `json:"name"`
+
+	// Parent The slug of the organization above it; absent for a root.
+	Parent *Name `json:"parent,omitempty"`
+
+	// Slug A repository, user, blob store or token name, safe in a URL path segment.
+	Slug Name `json:"slug"`
+}
+
+// OrganizationCreate defines model for OrganizationCreate.
+type OrganizationCreate struct {
+	Name string `json:"name"`
+
+	// Parent The slug of the organization to create it under; a root when absent.
+	Parent *Name `json:"parent,omitempty"`
+
+	// Slug A repository, user, blob store or token name, safe in a URL path segment.
+	Slug Name `json:"slug"`
+}
 
 // Permission defines model for Permission.
 type Permission string
@@ -463,13 +624,19 @@ type RepositoryUsage struct {
 	Size int64 `json:"size"`
 }
 
+// Role An admin administers the organization and every one below it; a member sees the repositories a permission opens.
+type Role string
+
 // S3BlobStore defines model for S3BlobStore.
 type S3BlobStore struct {
 	Config S3BlobStoreConfig `json:"config"`
 
 	// Name A repository, user, blob store or token name, safe in a URL path segment.
-	Name Name            `json:"name"`
-	Type S3BlobStoreType `json:"type"`
+	Name Name `json:"name"`
+
+	// Organization The slug of the organization that owns the blob store, the one a repository may use it from or below.
+	Organization *BlobStoreOwner `json:"organization,omitempty"`
+	Type         S3BlobStoreType `json:"type"`
 
 	// Usage What the blob store holds, a blob shared by several assets counted once.
 	Usage *BlobStoreUsage `json:"usage,omitempty"`
@@ -531,6 +698,9 @@ type TokenCreate struct {
 
 	// Name A repository, user, blob store or token name, safe in a URL path segment.
 	Name Name `json:"name"`
+
+	// Organization The organization the token reaches, with those below it; one the caller sees.
+	Organization Name `json:"organization"`
 }
 
 // TokenInfo defines model for TokenInfo.
@@ -542,10 +712,14 @@ type TokenInfo struct {
 
 	// Name A repository, user, blob store or token name, safe in a URL path segment.
 	Name Name `json:"name"`
+
+	// Organization The organization the token reaches, with those below it.
+	Organization Name `json:"organization"`
 }
 
 // User defines model for User.
 type User struct {
+	// Admin Administrator of the platform, which opens no repository.
 	Admin bool `json:"admin"`
 
 	// Username A repository, user, blob store or token name, safe in a URL path segment.
@@ -580,6 +754,9 @@ type UserUpdate struct {
 // BlobStoreName A repository, user, blob store or token name, safe in a URL path segment.
 type BlobStoreName = Name
 
+// OrganizationSlug A repository, user, blob store or token name, safe in a URL path segment.
+type OrganizationSlug = Name
+
 // RepositoryName A repository, user, blob store or token name, safe in a URL path segment.
 type RepositoryName = Name
 
@@ -607,14 +784,23 @@ type TooLarge = Problem
 // Unauthenticated An error, as RFC 9457 describes it.
 type Unauthenticated = Problem
 
+// CreateTokenJSONRequestBody defines body for CreateToken for application/json ContentType.
+type CreateTokenJSONRequestBody = TokenCreate
+
+// CreateOrganizationJSONRequestBody defines body for CreateOrganization for application/json ContentType.
+type CreateOrganizationJSONRequestBody = OrganizationCreate
+
 // CreateBlobStoreJSONRequestBody defines body for CreateBlobStore for application/json ContentType.
 type CreateBlobStoreJSONRequestBody = BlobStore
 
 // UpdateBlobStoreJSONRequestBody defines body for UpdateBlobStore for application/json ContentType.
 type UpdateBlobStoreJSONRequestBody = S3BlobStoreSettings
 
-// CreateTokenJSONRequestBody defines body for CreateToken for application/json ContentType.
-type CreateTokenJSONRequestBody = TokenCreate
+// SetBlobStoreSharingJSONRequestBody defines body for SetBlobStoreSharing for application/json ContentType.
+type SetBlobStoreSharingJSONRequestBody = BlobStoreSharing
+
+// SetMemberJSONRequestBody defines body for SetMember for application/json ContentType.
+type SetMemberJSONRequestBody = MemberRole
 
 // CreateRepositoryJSONRequestBody defines body for CreateRepository for application/json ContentType.
 type CreateRepositoryJSONRequestBody = RepositoryCreate
@@ -1011,21 +1197,6 @@ func (t *RepositoryUpdate) UnmarshalJSON(b []byte) error {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
-	// ListBlobStores List the blob stores.
-	// (GET /blob-stores)
-	ListBlobStores(w http.ResponseWriter, r *http.Request)
-	// CreateBlobStore Create a blob store.
-	// (POST /blob-stores)
-	CreateBlobStore(w http.ResponseWriter, r *http.Request)
-	// DeleteBlobStore Delete a blob store.
-	// (DELETE /blob-stores/{name})
-	DeleteBlobStore(w http.ResponseWriter, r *http.Request, name BlobStoreName)
-	// GetBlobStore Read a blob store.
-	// (GET /blob-stores/{name})
-	GetBlobStore(w http.ResponseWriter, r *http.Request, name BlobStoreName)
-	// UpdateBlobStore Change the settings of an S3 blob store.
-	// (PUT /blob-stores/{name})
-	UpdateBlobStore(w http.ResponseWriter, r *http.Request, name BlobStoreName)
 	// ListTokens List the unexpired tokens the caller issued, never their values.
 	// (GET /me/tokens)
 	ListTokens(w http.ResponseWriter, r *http.Request)
@@ -1038,36 +1209,78 @@ type ServerInterface interface {
 	// GetOpenAPI This contract, as JSON.
 	// (GET /openapi.json)
 	GetOpenAPI(w http.ResponseWriter, r *http.Request)
-	// ListRepositories List the repositories.
-	// (GET /repositories)
-	ListRepositories(w http.ResponseWriter, r *http.Request)
-	// CreateRepository Create a repository.
-	// (POST /repositories)
-	CreateRepository(w http.ResponseWriter, r *http.Request)
+	// ListOrganizations List the organizations the caller sees.
+	// (GET /organizations)
+	ListOrganizations(w http.ResponseWriter, r *http.Request)
+	// CreateOrganization Create an organization.
+	// (POST /organizations)
+	CreateOrganization(w http.ResponseWriter, r *http.Request)
+	// DeleteOrganization Delete an organization, with its memberships and the tokens issued for it.
+	// (DELETE /organizations/{org})
+	DeleteOrganization(w http.ResponseWriter, r *http.Request, org OrganizationSlug)
+	// GetOrganization Read an organization.
+	// (GET /organizations/{org})
+	GetOrganization(w http.ResponseWriter, r *http.Request, org OrganizationSlug)
+	// ListBlobStores List the blob stores the organization's repositories may use.
+	// (GET /organizations/{org}/blob-stores)
+	ListBlobStores(w http.ResponseWriter, r *http.Request, org OrganizationSlug)
+	// CreateBlobStore Create a blob store of the organization.
+	// (POST /organizations/{org}/blob-stores)
+	CreateBlobStore(w http.ResponseWriter, r *http.Request, org OrganizationSlug)
+	// DeleteBlobStore Delete a blob store of the organization.
+	// (DELETE /organizations/{org}/blob-stores/{name})
+	DeleteBlobStore(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name BlobStoreName)
+	// GetBlobStore Read a blob store of the organization.
+	// (GET /organizations/{org}/blob-stores/{name})
+	GetBlobStore(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name BlobStoreName)
+	// UpdateBlobStore Change the settings of an S3 blob store of the organization.
+	// (PUT /organizations/{org}/blob-stores/{name})
+	UpdateBlobStore(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name BlobStoreName)
+	// GetBlobStoreSharing Read which organizations below its owner a blob store serves.
+	// (GET /organizations/{org}/blob-stores/{name}/sharing)
+	GetBlobStoreSharing(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name BlobStoreName)
+	// SetBlobStoreSharing Set which organizations below its owner a blob store serves.
+	// (PUT /organizations/{org}/blob-stores/{name}/sharing)
+	SetBlobStoreSharing(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name BlobStoreName)
+	// ListMembers List the members of an organization.
+	// (GET /organizations/{org}/members)
+	ListMembers(w http.ResponseWriter, r *http.Request, org OrganizationSlug)
+	// RemoveMember Take a member out of the organization, with their permissions on its repositories and the tokens they issued for it.
+	// (DELETE /organizations/{org}/members/{username})
+	RemoveMember(w http.ResponseWriter, r *http.Request, org OrganizationSlug, username Username)
+	// SetMember Make a user a member of the organization, or change their role.
+	// (PUT /organizations/{org}/members/{username})
+	SetMember(w http.ResponseWriter, r *http.Request, org OrganizationSlug, username Username)
+	// ListRepositories List the repositories of an organization.
+	// (GET /organizations/{org}/repositories)
+	ListRepositories(w http.ResponseWriter, r *http.Request, org OrganizationSlug)
+	// CreateRepository Create a repository in an organization.
+	// (POST /organizations/{org}/repositories)
+	CreateRepository(w http.ResponseWriter, r *http.Request, org OrganizationSlug)
 	// DeleteRepository Delete a repository and what it holds.
-	// (DELETE /repositories/{name})
-	DeleteRepository(w http.ResponseWriter, r *http.Request, name RepositoryName)
+	// (DELETE /organizations/{org}/repositories/{name})
+	DeleteRepository(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name RepositoryName)
 	// GetRepository Read a repository.
-	// (GET /repositories/{name})
-	GetRepository(w http.ResponseWriter, r *http.Request, name RepositoryName)
+	// (GET /organizations/{org}/repositories/{name})
+	GetRepository(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name RepositoryName)
 	// UpdateRepository Change the settings of a repository.
-	// (PUT /repositories/{name})
-	UpdateRepository(w http.ResponseWriter, r *http.Request, name RepositoryName)
+	// (PUT /organizations/{org}/repositories/{name})
+	UpdateRepository(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name RepositoryName)
 	// SetGroupMembers Replace the members of a group, in the order they are tried.
-	// (PUT /repositories/{name}/members)
-	SetGroupMembers(w http.ResponseWriter, r *http.Request, name RepositoryName)
+	// (PUT /organizations/{org}/repositories/{name}/members)
+	SetGroupMembers(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name RepositoryName)
 	// ListPermissions List the users with a permission on a repository.
-	// (GET /repositories/{name}/permissions)
-	ListPermissions(w http.ResponseWriter, r *http.Request, name RepositoryName)
-	// RevokePermission Take a user's permission on a repository away.
-	// (DELETE /repositories/{name}/permissions/{username})
-	RevokePermission(w http.ResponseWriter, r *http.Request, name RepositoryName, username Username)
-	// GetPermission Read the permission of a user on a repository.
-	// (GET /repositories/{name}/permissions/{username})
-	GetPermission(w http.ResponseWriter, r *http.Request, name RepositoryName, username Username)
-	// GrantPermission Give a user a permission on a repository, replacing the one they had.
-	// (PUT /repositories/{name}/permissions/{username})
-	GrantPermission(w http.ResponseWriter, r *http.Request, name RepositoryName, username Username)
+	// (GET /organizations/{org}/repositories/{name}/permissions)
+	ListPermissions(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name RepositoryName)
+	// RevokePermission Take a member's permission on a repository away.
+	// (DELETE /organizations/{org}/repositories/{name}/permissions/{username})
+	RevokePermission(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name RepositoryName, username Username)
+	// GetPermission Read the permission of a member on a repository.
+	// (GET /organizations/{org}/repositories/{name}/permissions/{username})
+	GetPermission(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name RepositoryName, username Username)
+	// GrantPermission Give a member of the organization a permission on a repository, replacing the one they had.
+	// (PUT /organizations/{org}/repositories/{name}/permissions/{username})
+	GrantPermission(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name RepositoryName, username Username)
 	// ListUsers List the users.
 	// (GET /users)
 	ListUsers(w http.ResponseWriter, r *http.Request)
@@ -1093,112 +1306,6 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
-
-// ListBlobStores operation middleware
-func (siw *ServerInterfaceWrapper) ListBlobStores(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListBlobStores(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// CreateBlobStore operation middleware
-func (siw *ServerInterfaceWrapper) CreateBlobStore(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CreateBlobStore(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// DeleteBlobStore operation middleware
-func (siw *ServerInterfaceWrapper) DeleteBlobStore(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "name" -------------
-	var name BlobStoreName
-
-	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteBlobStore(w, r, name)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// GetBlobStore operation middleware
-func (siw *ServerInterfaceWrapper) GetBlobStore(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "name" -------------
-	var name BlobStoreName
-
-	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetBlobStore(w, r, name)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// UpdateBlobStore operation middleware
-func (siw *ServerInterfaceWrapper) UpdateBlobStore(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "name" -------------
-	var name BlobStoreName
-
-	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.UpdateBlobStore(w, r, name)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
 
 // ListTokens operation middleware
 func (siw *ServerInterfaceWrapper) ListTokens(w http.ResponseWriter, r *http.Request) {
@@ -1268,11 +1375,426 @@ func (siw *ServerInterfaceWrapper) GetOpenAPI(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// ListOrganizations operation middleware
+func (siw *ServerInterfaceWrapper) ListOrganizations(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListOrganizations(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateOrganization operation middleware
+func (siw *ServerInterfaceWrapper) CreateOrganization(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateOrganization(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteOrganization operation middleware
+func (siw *ServerInterfaceWrapper) DeleteOrganization(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteOrganization(w, r, org)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOrganization operation middleware
+func (siw *ServerInterfaceWrapper) GetOrganization(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrganization(w, r, org)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListBlobStores operation middleware
+func (siw *ServerInterfaceWrapper) ListBlobStores(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBlobStores(w, r, org)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateBlobStore operation middleware
+func (siw *ServerInterfaceWrapper) CreateBlobStore(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateBlobStore(w, r, org)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteBlobStore operation middleware
+func (siw *ServerInterfaceWrapper) DeleteBlobStore(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name BlobStoreName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteBlobStore(w, r, org, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBlobStore operation middleware
+func (siw *ServerInterfaceWrapper) GetBlobStore(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name BlobStoreName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBlobStore(w, r, org, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateBlobStore operation middleware
+func (siw *ServerInterfaceWrapper) UpdateBlobStore(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name BlobStoreName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateBlobStore(w, r, org, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBlobStoreSharing operation middleware
+func (siw *ServerInterfaceWrapper) GetBlobStoreSharing(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name BlobStoreName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBlobStoreSharing(w, r, org, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetBlobStoreSharing operation middleware
+func (siw *ServerInterfaceWrapper) SetBlobStoreSharing(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name BlobStoreName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetBlobStoreSharing(w, r, org, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListMembers operation middleware
+func (siw *ServerInterfaceWrapper) ListMembers(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMembers(w, r, org)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveMember operation middleware
+func (siw *ServerInterfaceWrapper) RemoveMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "username" -------------
+	var username Username
+
+	err = runtime.BindStyledParameterWithOptions("simple", "username", r.PathValue("username"), &username, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "username", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveMember(w, r, org, username)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetMember operation middleware
+func (siw *ServerInterfaceWrapper) SetMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "username" -------------
+	var username Username
+
+	err = runtime.BindStyledParameterWithOptions("simple", "username", r.PathValue("username"), &username, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "username", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetMember(w, r, org, username)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListRepositories operation middleware
 func (siw *ServerInterfaceWrapper) ListRepositories(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListRepositories(w, r)
+		siw.Handler.ListRepositories(w, r, org)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1285,8 +1807,20 @@ func (siw *ServerInterfaceWrapper) ListRepositories(w http.ResponseWriter, r *ht
 // CreateRepository operation middleware
 func (siw *ServerInterfaceWrapper) CreateRepository(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CreateRepository(w, r)
+		siw.Handler.CreateRepository(w, r, org)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1302,6 +1836,15 @@ func (siw *ServerInterfaceWrapper) DeleteRepository(w http.ResponseWriter, r *ht
 	var err error
 	_ = err
 
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
 	// ------------- Path parameter "name" -------------
 	var name RepositoryName
 
@@ -1312,7 +1855,7 @@ func (siw *ServerInterfaceWrapper) DeleteRepository(w http.ResponseWriter, r *ht
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteRepository(w, r, name)
+		siw.Handler.DeleteRepository(w, r, org, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1328,6 +1871,15 @@ func (siw *ServerInterfaceWrapper) GetRepository(w http.ResponseWriter, r *http.
 	var err error
 	_ = err
 
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
 	// ------------- Path parameter "name" -------------
 	var name RepositoryName
 
@@ -1338,7 +1890,7 @@ func (siw *ServerInterfaceWrapper) GetRepository(w http.ResponseWriter, r *http.
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetRepository(w, r, name)
+		siw.Handler.GetRepository(w, r, org, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1354,6 +1906,15 @@ func (siw *ServerInterfaceWrapper) UpdateRepository(w http.ResponseWriter, r *ht
 	var err error
 	_ = err
 
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
 	// ------------- Path parameter "name" -------------
 	var name RepositoryName
 
@@ -1364,7 +1925,7 @@ func (siw *ServerInterfaceWrapper) UpdateRepository(w http.ResponseWriter, r *ht
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.UpdateRepository(w, r, name)
+		siw.Handler.UpdateRepository(w, r, org, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1380,6 +1941,15 @@ func (siw *ServerInterfaceWrapper) SetGroupMembers(w http.ResponseWriter, r *htt
 	var err error
 	_ = err
 
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
 	// ------------- Path parameter "name" -------------
 	var name RepositoryName
 
@@ -1390,7 +1960,7 @@ func (siw *ServerInterfaceWrapper) SetGroupMembers(w http.ResponseWriter, r *htt
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.SetGroupMembers(w, r, name)
+		siw.Handler.SetGroupMembers(w, r, org, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1406,6 +1976,15 @@ func (siw *ServerInterfaceWrapper) ListPermissions(w http.ResponseWriter, r *htt
 	var err error
 	_ = err
 
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
 	// ------------- Path parameter "name" -------------
 	var name RepositoryName
 
@@ -1416,7 +1995,7 @@ func (siw *ServerInterfaceWrapper) ListPermissions(w http.ResponseWriter, r *htt
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListPermissions(w, r, name)
+		siw.Handler.ListPermissions(w, r, org, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1432,6 +2011,15 @@ func (siw *ServerInterfaceWrapper) RevokePermission(w http.ResponseWriter, r *ht
 	var err error
 	_ = err
 
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
 	// ------------- Path parameter "name" -------------
 	var name RepositoryName
 
@@ -1451,7 +2039,7 @@ func (siw *ServerInterfaceWrapper) RevokePermission(w http.ResponseWriter, r *ht
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RevokePermission(w, r, name, username)
+		siw.Handler.RevokePermission(w, r, org, name, username)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1467,6 +2055,15 @@ func (siw *ServerInterfaceWrapper) GetPermission(w http.ResponseWriter, r *http.
 	var err error
 	_ = err
 
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
 	// ------------- Path parameter "name" -------------
 	var name RepositoryName
 
@@ -1486,7 +2083,7 @@ func (siw *ServerInterfaceWrapper) GetPermission(w http.ResponseWriter, r *http.
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetPermission(w, r, name, username)
+		siw.Handler.GetPermission(w, r, org, name, username)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1502,6 +2099,15 @@ func (siw *ServerInterfaceWrapper) GrantPermission(w http.ResponseWriter, r *htt
 	var err error
 	_ = err
 
+	// ------------- Path parameter "org" -------------
+	var org OrganizationSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "org", r.PathValue("org"), &org, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "org", Err: err})
+		return
+	}
+
 	// ------------- Path parameter "name" -------------
 	var name RepositoryName
 
@@ -1521,7 +2127,7 @@ func (siw *ServerInterfaceWrapper) GrantPermission(w http.ResponseWriter, r *htt
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GrantPermission(w, r, name, username)
+		siw.Handler.GrantPermission(w, r, org, name, username)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1758,21 +2364,30 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	}
 
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/openapi.json", wrapper.GetOpenAPI)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/blob-stores", wrapper.ListBlobStores)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/blob-stores", wrapper.CreateBlobStore)
-	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/blob-stores/{name}", wrapper.DeleteBlobStore)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/blob-stores/{name}", wrapper.GetBlobStore)
-	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/blob-stores/{name}", wrapper.UpdateBlobStore)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/repositories", wrapper.ListRepositories)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/repositories", wrapper.CreateRepository)
-	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/repositories/{name}", wrapper.DeleteRepository)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/repositories/{name}", wrapper.GetRepository)
-	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/repositories/{name}", wrapper.UpdateRepository)
-	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/repositories/{name}/members", wrapper.SetGroupMembers)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/repositories/{name}/permissions", wrapper.ListPermissions)
-	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/repositories/{name}/permissions/{username}", wrapper.RevokePermission)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/repositories/{name}/permissions/{username}", wrapper.GetPermission)
-	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/repositories/{name}/permissions/{username}", wrapper.GrantPermission)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/blob-stores", wrapper.ListBlobStores)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/blob-stores", wrapper.CreateBlobStore)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/organizations/{org}/blob-stores/{name}", wrapper.DeleteBlobStore)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/blob-stores/{name}", wrapper.GetBlobStore)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/organizations/{org}/blob-stores/{name}", wrapper.UpdateBlobStore)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/blob-stores/{name}/sharing", wrapper.GetBlobStoreSharing)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/organizations/{org}/blob-stores/{name}/sharing", wrapper.SetBlobStoreSharing)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/repositories", wrapper.ListRepositories)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{org}/repositories", wrapper.CreateRepository)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/organizations/{org}/repositories/{name}", wrapper.DeleteRepository)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/repositories/{name}", wrapper.GetRepository)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/organizations/{org}/repositories/{name}", wrapper.UpdateRepository)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/organizations/{org}/repositories/{name}/members", wrapper.SetGroupMembers)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/repositories/{name}/permissions", wrapper.ListPermissions)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/organizations/{org}/repositories/{name}/permissions/{username}", wrapper.RevokePermission)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/repositories/{name}/permissions/{username}", wrapper.GetPermission)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/organizations/{org}/repositories/{name}/permissions/{username}", wrapper.GrantPermission)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations", wrapper.ListOrganizations)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations", wrapper.CreateOrganization)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/organizations/{org}", wrapper.DeleteOrganization)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}", wrapper.GetOrganization)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{org}/members", wrapper.ListMembers)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/organizations/{org}/members/{username}", wrapper.RemoveMember)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/organizations/{org}/members/{username}", wrapper.SetMember)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/users", wrapper.ListUsers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/users", wrapper.CreateUser)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/users/{username}", wrapper.DeleteUser)
@@ -1802,515 +2417,6 @@ type UnauthenticatedApplicationProblemPlusJSONResponse struct {
 	Body Problem
 
 	Headers UnauthenticatedResponseHeaders
-}
-
-type ListBlobStoresRequestObject struct {
-}
-
-type ListBlobStoresResponseObject interface {
-	VisitListBlobStoresResponse(w http.ResponseWriter) error
-}
-
-type ListBlobStores200JSONResponse []BlobStore
-
-func (response ListBlobStores200JSONResponse) VisitListBlobStoresResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListBlobStores401ApplicationProblemPlusJSONResponse struct {
-	UnauthenticatedApplicationProblemPlusJSONResponse
-}
-
-func (response ListBlobStores401ApplicationProblemPlusJSONResponse) VisitListBlobStoresResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	if response.Headers.WWWAuthenticate != nil {
-		{
-			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-			if err != nil {
-				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
-			}
-			w.Header().Set("WWW-Authenticate", v)
-		}
-	}
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListBlobStores403ApplicationProblemPlusJSONResponse struct {
-	ForbiddenApplicationProblemPlusJSONResponse
-}
-
-func (response ListBlobStores403ApplicationProblemPlusJSONResponse) VisitListBlobStoresResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type CreateBlobStoreRequestObject struct {
-	Body *CreateBlobStoreJSONRequestBody
-}
-
-type CreateBlobStoreResponseObject interface {
-	VisitCreateBlobStoreResponse(w http.ResponseWriter) error
-}
-
-type CreateBlobStore201JSONResponse BlobStore
-
-func (t CreateBlobStore201JSONResponse) MarshalJSON() ([]byte, error) {
-	return BlobStore(t).MarshalJSON()
-}
-
-func (t *CreateBlobStore201JSONResponse) UnmarshalJSON(b []byte) error {
-	return (*BlobStore)(t).UnmarshalJSON(b)
-}
-
-func (response CreateBlobStore201JSONResponse) VisitCreateBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(201)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type CreateBlobStore400ApplicationProblemPlusJSONResponse struct {
-	InvalidApplicationProblemPlusJSONResponse
-}
-
-func (response CreateBlobStore400ApplicationProblemPlusJSONResponse) VisitCreateBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type CreateBlobStore401ApplicationProblemPlusJSONResponse struct {
-	UnauthenticatedApplicationProblemPlusJSONResponse
-}
-
-func (response CreateBlobStore401ApplicationProblemPlusJSONResponse) VisitCreateBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	if response.Headers.WWWAuthenticate != nil {
-		{
-			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-			if err != nil {
-				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
-			}
-			w.Header().Set("WWW-Authenticate", v)
-		}
-	}
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type CreateBlobStore403ApplicationProblemPlusJSONResponse struct {
-	ForbiddenApplicationProblemPlusJSONResponse
-}
-
-func (response CreateBlobStore403ApplicationProblemPlusJSONResponse) VisitCreateBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type CreateBlobStore409ApplicationProblemPlusJSONResponse struct {
-	ConflictApplicationProblemPlusJSONResponse
-}
-
-func (response CreateBlobStore409ApplicationProblemPlusJSONResponse) VisitCreateBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(409)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type CreateBlobStore413ApplicationProblemPlusJSONResponse struct {
-	TooLargeApplicationProblemPlusJSONResponse
-}
-
-func (response CreateBlobStore413ApplicationProblemPlusJSONResponse) VisitCreateBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.TooLargeApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(413)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type DeleteBlobStoreRequestObject struct {
-	Name BlobStoreName `json:"name"`
-}
-
-type DeleteBlobStoreResponseObject interface {
-	VisitDeleteBlobStoreResponse(w http.ResponseWriter) error
-}
-
-type DeleteBlobStore204Response struct {
-}
-
-func (response DeleteBlobStore204Response) VisitDeleteBlobStoreResponse(w http.ResponseWriter) error {
-	w.WriteHeader(204)
-	return nil
-}
-
-type DeleteBlobStore400ApplicationProblemPlusJSONResponse struct {
-	InvalidApplicationProblemPlusJSONResponse
-}
-
-func (response DeleteBlobStore400ApplicationProblemPlusJSONResponse) VisitDeleteBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type DeleteBlobStore401ApplicationProblemPlusJSONResponse struct {
-	UnauthenticatedApplicationProblemPlusJSONResponse
-}
-
-func (response DeleteBlobStore401ApplicationProblemPlusJSONResponse) VisitDeleteBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	if response.Headers.WWWAuthenticate != nil {
-		{
-			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-			if err != nil {
-				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
-			}
-			w.Header().Set("WWW-Authenticate", v)
-		}
-	}
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type DeleteBlobStore403ApplicationProblemPlusJSONResponse struct {
-	ForbiddenApplicationProblemPlusJSONResponse
-}
-
-func (response DeleteBlobStore403ApplicationProblemPlusJSONResponse) VisitDeleteBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type DeleteBlobStore404ApplicationProblemPlusJSONResponse struct {
-	NotFoundApplicationProblemPlusJSONResponse
-}
-
-func (response DeleteBlobStore404ApplicationProblemPlusJSONResponse) VisitDeleteBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type DeleteBlobStore409ApplicationProblemPlusJSONResponse struct {
-	ConflictApplicationProblemPlusJSONResponse
-}
-
-func (response DeleteBlobStore409ApplicationProblemPlusJSONResponse) VisitDeleteBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(409)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetBlobStoreRequestObject struct {
-	Name BlobStoreName `json:"name"`
-}
-
-type GetBlobStoreResponseObject interface {
-	VisitGetBlobStoreResponse(w http.ResponseWriter) error
-}
-
-type GetBlobStore200JSONResponse BlobStore
-
-func (t GetBlobStore200JSONResponse) MarshalJSON() ([]byte, error) {
-	return BlobStore(t).MarshalJSON()
-}
-
-func (t *GetBlobStore200JSONResponse) UnmarshalJSON(b []byte) error {
-	return (*BlobStore)(t).UnmarshalJSON(b)
-}
-
-func (response GetBlobStore200JSONResponse) VisitGetBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetBlobStore400ApplicationProblemPlusJSONResponse struct {
-	InvalidApplicationProblemPlusJSONResponse
-}
-
-func (response GetBlobStore400ApplicationProblemPlusJSONResponse) VisitGetBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetBlobStore401ApplicationProblemPlusJSONResponse struct {
-	UnauthenticatedApplicationProblemPlusJSONResponse
-}
-
-func (response GetBlobStore401ApplicationProblemPlusJSONResponse) VisitGetBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	if response.Headers.WWWAuthenticate != nil {
-		{
-			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-			if err != nil {
-				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
-			}
-			w.Header().Set("WWW-Authenticate", v)
-		}
-	}
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetBlobStore403ApplicationProblemPlusJSONResponse struct {
-	ForbiddenApplicationProblemPlusJSONResponse
-}
-
-func (response GetBlobStore403ApplicationProblemPlusJSONResponse) VisitGetBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetBlobStore404ApplicationProblemPlusJSONResponse struct {
-	NotFoundApplicationProblemPlusJSONResponse
-}
-
-func (response GetBlobStore404ApplicationProblemPlusJSONResponse) VisitGetBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UpdateBlobStoreRequestObject struct {
-	Name BlobStoreName `json:"name"`
-	Body *UpdateBlobStoreJSONRequestBody
-}
-
-type UpdateBlobStoreResponseObject interface {
-	VisitUpdateBlobStoreResponse(w http.ResponseWriter) error
-}
-
-type UpdateBlobStore200JSONResponse BlobStore
-
-func (t UpdateBlobStore200JSONResponse) MarshalJSON() ([]byte, error) {
-	return BlobStore(t).MarshalJSON()
-}
-
-func (t *UpdateBlobStore200JSONResponse) UnmarshalJSON(b []byte) error {
-	return (*BlobStore)(t).UnmarshalJSON(b)
-}
-
-func (response UpdateBlobStore200JSONResponse) VisitUpdateBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UpdateBlobStore400ApplicationProblemPlusJSONResponse struct {
-	InvalidApplicationProblemPlusJSONResponse
-}
-
-func (response UpdateBlobStore400ApplicationProblemPlusJSONResponse) VisitUpdateBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UpdateBlobStore401ApplicationProblemPlusJSONResponse struct {
-	UnauthenticatedApplicationProblemPlusJSONResponse
-}
-
-func (response UpdateBlobStore401ApplicationProblemPlusJSONResponse) VisitUpdateBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	if response.Headers.WWWAuthenticate != nil {
-		{
-			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-			if err != nil {
-				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
-			}
-			w.Header().Set("WWW-Authenticate", v)
-		}
-	}
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UpdateBlobStore403ApplicationProblemPlusJSONResponse struct {
-	ForbiddenApplicationProblemPlusJSONResponse
-}
-
-func (response UpdateBlobStore403ApplicationProblemPlusJSONResponse) VisitUpdateBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UpdateBlobStore404ApplicationProblemPlusJSONResponse struct {
-	NotFoundApplicationProblemPlusJSONResponse
-}
-
-func (response UpdateBlobStore404ApplicationProblemPlusJSONResponse) VisitUpdateBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UpdateBlobStore413ApplicationProblemPlusJSONResponse struct {
-	TooLargeApplicationProblemPlusJSONResponse
-}
-
-func (response UpdateBlobStore413ApplicationProblemPlusJSONResponse) VisitUpdateBlobStoreResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.TooLargeApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(413)
-	_, err := buf.WriteTo(w)
-	return err
 }
 
 type ListTokensRequestObject struct {
@@ -2589,7 +2695,1268 @@ func (response GetOpenAPI401ApplicationProblemPlusJSONResponse) VisitGetOpenAPIR
 	return err
 }
 
+type ListOrganizationsRequestObject struct {
+}
+
+type ListOrganizationsResponseObject interface {
+	VisitListOrganizationsResponse(w http.ResponseWriter) error
+}
+
+type ListOrganizations200JSONResponse []Organization
+
+func (response ListOrganizations200JSONResponse) VisitListOrganizationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOrganizations401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response ListOrganizations401ApplicationProblemPlusJSONResponse) VisitListOrganizationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateOrganizationRequestObject struct {
+	Body *CreateOrganizationJSONRequestBody
+}
+
+type CreateOrganizationResponseObject interface {
+	VisitCreateOrganizationResponse(w http.ResponseWriter) error
+}
+
+type CreateOrganization201JSONResponse Organization
+
+func (response CreateOrganization201JSONResponse) VisitCreateOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateOrganization400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response CreateOrganization400ApplicationProblemPlusJSONResponse) VisitCreateOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateOrganization401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response CreateOrganization401ApplicationProblemPlusJSONResponse) VisitCreateOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateOrganization403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response CreateOrganization403ApplicationProblemPlusJSONResponse) VisitCreateOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateOrganization404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response CreateOrganization404ApplicationProblemPlusJSONResponse) VisitCreateOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateOrganization409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response CreateOrganization409ApplicationProblemPlusJSONResponse) VisitCreateOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateOrganization413ApplicationProblemPlusJSONResponse struct {
+	TooLargeApplicationProblemPlusJSONResponse
+}
+
+func (response CreateOrganization413ApplicationProblemPlusJSONResponse) VisitCreateOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.TooLargeApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteOrganizationRequestObject struct {
+	Org OrganizationSlug `json:"org"`
+}
+
+type DeleteOrganizationResponseObject interface {
+	VisitDeleteOrganizationResponse(w http.ResponseWriter) error
+}
+
+type DeleteOrganization204Response struct {
+}
+
+func (response DeleteOrganization204Response) VisitDeleteOrganizationResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteOrganization400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteOrganization400ApplicationProblemPlusJSONResponse) VisitDeleteOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteOrganization401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteOrganization401ApplicationProblemPlusJSONResponse) VisitDeleteOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteOrganization403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteOrganization403ApplicationProblemPlusJSONResponse) VisitDeleteOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteOrganization404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteOrganization404ApplicationProblemPlusJSONResponse) VisitDeleteOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteOrganization409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteOrganization409ApplicationProblemPlusJSONResponse) VisitDeleteOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganizationRequestObject struct {
+	Org OrganizationSlug `json:"org"`
+}
+
+type GetOrganizationResponseObject interface {
+	VisitGetOrganizationResponse(w http.ResponseWriter) error
+}
+
+type GetOrganization200JSONResponse Organization
+
+func (response GetOrganization200JSONResponse) VisitGetOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganization400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response GetOrganization400ApplicationProblemPlusJSONResponse) VisitGetOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganization401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response GetOrganization401ApplicationProblemPlusJSONResponse) VisitGetOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrganization404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetOrganization404ApplicationProblemPlusJSONResponse) VisitGetOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBlobStoresRequestObject struct {
+	Org OrganizationSlug `json:"org"`
+}
+
+type ListBlobStoresResponseObject interface {
+	VisitListBlobStoresResponse(w http.ResponseWriter) error
+}
+
+type ListBlobStores200JSONResponse []BlobStoreSummary
+
+func (response ListBlobStores200JSONResponse) VisitListBlobStoresResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBlobStores400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response ListBlobStores400ApplicationProblemPlusJSONResponse) VisitListBlobStoresResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBlobStores401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response ListBlobStores401ApplicationProblemPlusJSONResponse) VisitListBlobStoresResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBlobStores404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ListBlobStores404ApplicationProblemPlusJSONResponse) VisitListBlobStoresResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateBlobStoreRequestObject struct {
+	Org  OrganizationSlug `json:"org"`
+	Body *CreateBlobStoreJSONRequestBody
+}
+
+type CreateBlobStoreResponseObject interface {
+	VisitCreateBlobStoreResponse(w http.ResponseWriter) error
+}
+
+type CreateBlobStore201JSONResponse BlobStore
+
+func (t CreateBlobStore201JSONResponse) MarshalJSON() ([]byte, error) {
+	return BlobStore(t).MarshalJSON()
+}
+
+func (t *CreateBlobStore201JSONResponse) UnmarshalJSON(b []byte) error {
+	return (*BlobStore)(t).UnmarshalJSON(b)
+}
+
+func (response CreateBlobStore201JSONResponse) VisitCreateBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateBlobStore400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response CreateBlobStore400ApplicationProblemPlusJSONResponse) VisitCreateBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateBlobStore401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response CreateBlobStore401ApplicationProblemPlusJSONResponse) VisitCreateBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateBlobStore404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response CreateBlobStore404ApplicationProblemPlusJSONResponse) VisitCreateBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateBlobStore409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response CreateBlobStore409ApplicationProblemPlusJSONResponse) VisitCreateBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateBlobStore413ApplicationProblemPlusJSONResponse struct {
+	TooLargeApplicationProblemPlusJSONResponse
+}
+
+func (response CreateBlobStore413ApplicationProblemPlusJSONResponse) VisitCreateBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.TooLargeApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteBlobStoreRequestObject struct {
+	Org  OrganizationSlug `json:"org"`
+	Name BlobStoreName    `json:"name"`
+}
+
+type DeleteBlobStoreResponseObject interface {
+	VisitDeleteBlobStoreResponse(w http.ResponseWriter) error
+}
+
+type DeleteBlobStore204Response struct {
+}
+
+func (response DeleteBlobStore204Response) VisitDeleteBlobStoreResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteBlobStore400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteBlobStore400ApplicationProblemPlusJSONResponse) VisitDeleteBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteBlobStore401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteBlobStore401ApplicationProblemPlusJSONResponse) VisitDeleteBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteBlobStore404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteBlobStore404ApplicationProblemPlusJSONResponse) VisitDeleteBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteBlobStore409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteBlobStore409ApplicationProblemPlusJSONResponse) VisitDeleteBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBlobStoreRequestObject struct {
+	Org  OrganizationSlug `json:"org"`
+	Name BlobStoreName    `json:"name"`
+}
+
+type GetBlobStoreResponseObject interface {
+	VisitGetBlobStoreResponse(w http.ResponseWriter) error
+}
+
+type GetBlobStore200JSONResponse BlobStore
+
+func (t GetBlobStore200JSONResponse) MarshalJSON() ([]byte, error) {
+	return BlobStore(t).MarshalJSON()
+}
+
+func (t *GetBlobStore200JSONResponse) UnmarshalJSON(b []byte) error {
+	return (*BlobStore)(t).UnmarshalJSON(b)
+}
+
+func (response GetBlobStore200JSONResponse) VisitGetBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBlobStore400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response GetBlobStore400ApplicationProblemPlusJSONResponse) VisitGetBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBlobStore401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response GetBlobStore401ApplicationProblemPlusJSONResponse) VisitGetBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBlobStore404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetBlobStore404ApplicationProblemPlusJSONResponse) VisitGetBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateBlobStoreRequestObject struct {
+	Org  OrganizationSlug `json:"org"`
+	Name BlobStoreName    `json:"name"`
+	Body *UpdateBlobStoreJSONRequestBody
+}
+
+type UpdateBlobStoreResponseObject interface {
+	VisitUpdateBlobStoreResponse(w http.ResponseWriter) error
+}
+
+type UpdateBlobStore200JSONResponse BlobStore
+
+func (t UpdateBlobStore200JSONResponse) MarshalJSON() ([]byte, error) {
+	return BlobStore(t).MarshalJSON()
+}
+
+func (t *UpdateBlobStore200JSONResponse) UnmarshalJSON(b []byte) error {
+	return (*BlobStore)(t).UnmarshalJSON(b)
+}
+
+func (response UpdateBlobStore200JSONResponse) VisitUpdateBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateBlobStore400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateBlobStore400ApplicationProblemPlusJSONResponse) VisitUpdateBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateBlobStore401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateBlobStore401ApplicationProblemPlusJSONResponse) VisitUpdateBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateBlobStore404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateBlobStore404ApplicationProblemPlusJSONResponse) VisitUpdateBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateBlobStore413ApplicationProblemPlusJSONResponse struct {
+	TooLargeApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateBlobStore413ApplicationProblemPlusJSONResponse) VisitUpdateBlobStoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.TooLargeApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBlobStoreSharingRequestObject struct {
+	Org  OrganizationSlug `json:"org"`
+	Name BlobStoreName    `json:"name"`
+}
+
+type GetBlobStoreSharingResponseObject interface {
+	VisitGetBlobStoreSharingResponse(w http.ResponseWriter) error
+}
+
+type GetBlobStoreSharing200JSONResponse BlobStoreSharingState
+
+func (response GetBlobStoreSharing200JSONResponse) VisitGetBlobStoreSharingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBlobStoreSharing400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response GetBlobStoreSharing400ApplicationProblemPlusJSONResponse) VisitGetBlobStoreSharingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBlobStoreSharing401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response GetBlobStoreSharing401ApplicationProblemPlusJSONResponse) VisitGetBlobStoreSharingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBlobStoreSharing404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetBlobStoreSharing404ApplicationProblemPlusJSONResponse) VisitGetBlobStoreSharingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBlobStoreSharingRequestObject struct {
+	Org  OrganizationSlug `json:"org"`
+	Name BlobStoreName    `json:"name"`
+	Body *SetBlobStoreSharingJSONRequestBody
+}
+
+type SetBlobStoreSharingResponseObject interface {
+	VisitSetBlobStoreSharingResponse(w http.ResponseWriter) error
+}
+
+type SetBlobStoreSharing200JSONResponse BlobStoreSharingState
+
+func (response SetBlobStoreSharing200JSONResponse) VisitSetBlobStoreSharingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBlobStoreSharing400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response SetBlobStoreSharing400ApplicationProblemPlusJSONResponse) VisitSetBlobStoreSharingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBlobStoreSharing401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response SetBlobStoreSharing401ApplicationProblemPlusJSONResponse) VisitSetBlobStoreSharingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBlobStoreSharing404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response SetBlobStoreSharing404ApplicationProblemPlusJSONResponse) VisitSetBlobStoreSharingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBlobStoreSharing413ApplicationProblemPlusJSONResponse struct {
+	TooLargeApplicationProblemPlusJSONResponse
+}
+
+func (response SetBlobStoreSharing413ApplicationProblemPlusJSONResponse) VisitSetBlobStoreSharingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.TooLargeApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMembersRequestObject struct {
+	Org OrganizationSlug `json:"org"`
+}
+
+type ListMembersResponseObject interface {
+	VisitListMembersResponse(w http.ResponseWriter) error
+}
+
+type ListMembers200JSONResponse []Member
+
+func (response ListMembers200JSONResponse) VisitListMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMembers400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response ListMembers400ApplicationProblemPlusJSONResponse) VisitListMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMembers401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response ListMembers401ApplicationProblemPlusJSONResponse) VisitListMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMembers404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ListMembers404ApplicationProblemPlusJSONResponse) VisitListMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveMemberRequestObject struct {
+	Org      OrganizationSlug `json:"org"`
+	Username Username         `json:"username"`
+}
+
+type RemoveMemberResponseObject interface {
+	VisitRemoveMemberResponse(w http.ResponseWriter) error
+}
+
+type RemoveMember204Response struct {
+}
+
+func (response RemoveMember204Response) VisitRemoveMemberResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveMember400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response RemoveMember400ApplicationProblemPlusJSONResponse) VisitRemoveMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveMember401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response RemoveMember401ApplicationProblemPlusJSONResponse) VisitRemoveMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveMember404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response RemoveMember404ApplicationProblemPlusJSONResponse) VisitRemoveMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMemberRequestObject struct {
+	Org      OrganizationSlug `json:"org"`
+	Username Username         `json:"username"`
+	Body     *SetMemberJSONRequestBody
+}
+
+type SetMemberResponseObject interface {
+	VisitSetMemberResponse(w http.ResponseWriter) error
+}
+
+type SetMember204Response struct {
+}
+
+func (response SetMember204Response) VisitSetMemberResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type SetMember400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response SetMember400ApplicationProblemPlusJSONResponse) VisitSetMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMember401ApplicationProblemPlusJSONResponse struct {
+	UnauthenticatedApplicationProblemPlusJSONResponse
+}
+
+func (response SetMember401ApplicationProblemPlusJSONResponse) VisitSetMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.WWWAuthenticate != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "WWW-Authenticate", *response.Headers.WWWAuthenticate, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header WWW-Authenticate: %w", err)
+			}
+			w.Header().Set("WWW-Authenticate", v)
+		}
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMember404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response SetMember404ApplicationProblemPlusJSONResponse) VisitSetMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMember413ApplicationProblemPlusJSONResponse struct {
+	TooLargeApplicationProblemPlusJSONResponse
+}
+
+func (response SetMember413ApplicationProblemPlusJSONResponse) VisitSetMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.TooLargeApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListRepositoriesRequestObject struct {
+	Org OrganizationSlug `json:"org"`
 }
 
 type ListRepositoriesResponseObject interface {
@@ -2606,6 +3973,22 @@ func (response ListRepositories200JSONResponse) VisitListRepositoriesResponse(w 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRepositories400ApplicationProblemPlusJSONResponse struct {
+	InvalidApplicationProblemPlusJSONResponse
+}
+
+func (response ListRepositories400ApplicationProblemPlusJSONResponse) VisitListRepositoriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -2635,23 +4018,24 @@ func (response ListRepositories401ApplicationProblemPlusJSONResponse) VisitListR
 	return err
 }
 
-type ListRepositories403ApplicationProblemPlusJSONResponse struct {
-	ForbiddenApplicationProblemPlusJSONResponse
+type ListRepositories404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
 }
 
-func (response ListRepositories403ApplicationProblemPlusJSONResponse) VisitListRepositoriesResponse(w http.ResponseWriter) error {
+func (response ListRepositories404ApplicationProblemPlusJSONResponse) VisitListRepositoriesResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(403)
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
 
 type CreateRepositoryRequestObject struct {
+	Org  OrganizationSlug `json:"org"`
 	Body *CreateRepositoryJSONRequestBody
 }
 
@@ -2714,18 +4098,18 @@ func (response CreateRepository401ApplicationProblemPlusJSONResponse) VisitCreat
 	return err
 }
 
-type CreateRepository403ApplicationProblemPlusJSONResponse struct {
-	ForbiddenApplicationProblemPlusJSONResponse
+type CreateRepository404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
 }
 
-func (response CreateRepository403ApplicationProblemPlusJSONResponse) VisitCreateRepositoryResponse(w http.ResponseWriter) error {
+func (response CreateRepository404ApplicationProblemPlusJSONResponse) VisitCreateRepositoryResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(403)
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -2763,7 +4147,8 @@ func (response CreateRepository413ApplicationProblemPlusJSONResponse) VisitCreat
 }
 
 type DeleteRepositoryRequestObject struct {
-	Name RepositoryName `json:"name"`
+	Org  OrganizationSlug `json:"org"`
+	Name RepositoryName   `json:"name"`
 }
 
 type DeleteRepositoryResponseObject interface {
@@ -2819,22 +4204,6 @@ func (response DeleteRepository401ApplicationProblemPlusJSONResponse) VisitDelet
 	return err
 }
 
-type DeleteRepository403ApplicationProblemPlusJSONResponse struct {
-	ForbiddenApplicationProblemPlusJSONResponse
-}
-
-func (response DeleteRepository403ApplicationProblemPlusJSONResponse) VisitDeleteRepositoryResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type DeleteRepository404ApplicationProblemPlusJSONResponse struct {
 	NotFoundApplicationProblemPlusJSONResponse
 }
@@ -2868,7 +4237,8 @@ func (response DeleteRepository409ApplicationProblemPlusJSONResponse) VisitDelet
 }
 
 type GetRepositoryRequestObject struct {
-	Name RepositoryName `json:"name"`
+	Org  OrganizationSlug `json:"org"`
+	Name RepositoryName   `json:"name"`
 }
 
 type GetRepositoryResponseObject interface {
@@ -2930,22 +4300,6 @@ func (response GetRepository401ApplicationProblemPlusJSONResponse) VisitGetRepos
 	return err
 }
 
-type GetRepository403ApplicationProblemPlusJSONResponse struct {
-	ForbiddenApplicationProblemPlusJSONResponse
-}
-
-func (response GetRepository403ApplicationProblemPlusJSONResponse) VisitGetRepositoryResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type GetRepository404ApplicationProblemPlusJSONResponse struct {
 	NotFoundApplicationProblemPlusJSONResponse
 }
@@ -2963,7 +4317,8 @@ func (response GetRepository404ApplicationProblemPlusJSONResponse) VisitGetRepos
 }
 
 type UpdateRepositoryRequestObject struct {
-	Name RepositoryName `json:"name"`
+	Org  OrganizationSlug `json:"org"`
+	Name RepositoryName   `json:"name"`
 	Body *UpdateRepositoryJSONRequestBody
 }
 
@@ -3026,22 +4381,6 @@ func (response UpdateRepository401ApplicationProblemPlusJSONResponse) VisitUpdat
 	return err
 }
 
-type UpdateRepository403ApplicationProblemPlusJSONResponse struct {
-	ForbiddenApplicationProblemPlusJSONResponse
-}
-
-func (response UpdateRepository403ApplicationProblemPlusJSONResponse) VisitUpdateRepositoryResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type UpdateRepository404ApplicationProblemPlusJSONResponse struct {
 	NotFoundApplicationProblemPlusJSONResponse
 }
@@ -3075,7 +4414,8 @@ func (response UpdateRepository413ApplicationProblemPlusJSONResponse) VisitUpdat
 }
 
 type SetGroupMembersRequestObject struct {
-	Name RepositoryName `json:"name"`
+	Org  OrganizationSlug `json:"org"`
+	Name RepositoryName   `json:"name"`
 	Body *SetGroupMembersJSONRequestBody
 }
 
@@ -3138,22 +4478,6 @@ func (response SetGroupMembers401ApplicationProblemPlusJSONResponse) VisitSetGro
 	return err
 }
 
-type SetGroupMembers403ApplicationProblemPlusJSONResponse struct {
-	ForbiddenApplicationProblemPlusJSONResponse
-}
-
-func (response SetGroupMembers403ApplicationProblemPlusJSONResponse) VisitSetGroupMembersResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type SetGroupMembers404ApplicationProblemPlusJSONResponse struct {
 	NotFoundApplicationProblemPlusJSONResponse
 }
@@ -3187,7 +4511,8 @@ func (response SetGroupMembers413ApplicationProblemPlusJSONResponse) VisitSetGro
 }
 
 type ListPermissionsRequestObject struct {
-	Name RepositoryName `json:"name"`
+	Org  OrganizationSlug `json:"org"`
+	Name RepositoryName   `json:"name"`
 }
 
 type ListPermissionsResponseObject interface {
@@ -3249,22 +4574,6 @@ func (response ListPermissions401ApplicationProblemPlusJSONResponse) VisitListPe
 	return err
 }
 
-type ListPermissions403ApplicationProblemPlusJSONResponse struct {
-	ForbiddenApplicationProblemPlusJSONResponse
-}
-
-func (response ListPermissions403ApplicationProblemPlusJSONResponse) VisitListPermissionsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type ListPermissions404ApplicationProblemPlusJSONResponse struct {
 	NotFoundApplicationProblemPlusJSONResponse
 }
@@ -3282,8 +4591,9 @@ func (response ListPermissions404ApplicationProblemPlusJSONResponse) VisitListPe
 }
 
 type RevokePermissionRequestObject struct {
-	Name     RepositoryName `json:"name"`
-	Username Username       `json:"username"`
+	Org      OrganizationSlug `json:"org"`
+	Name     RepositoryName   `json:"name"`
+	Username Username         `json:"username"`
 }
 
 type RevokePermissionResponseObject interface {
@@ -3339,22 +4649,6 @@ func (response RevokePermission401ApplicationProblemPlusJSONResponse) VisitRevok
 	return err
 }
 
-type RevokePermission403ApplicationProblemPlusJSONResponse struct {
-	ForbiddenApplicationProblemPlusJSONResponse
-}
-
-func (response RevokePermission403ApplicationProblemPlusJSONResponse) VisitRevokePermissionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type RevokePermission404ApplicationProblemPlusJSONResponse struct {
 	NotFoundApplicationProblemPlusJSONResponse
 }
@@ -3372,8 +4666,9 @@ func (response RevokePermission404ApplicationProblemPlusJSONResponse) VisitRevok
 }
 
 type GetPermissionRequestObject struct {
-	Name     RepositoryName `json:"name"`
-	Username Username       `json:"username"`
+	Org      OrganizationSlug `json:"org"`
+	Name     RepositoryName   `json:"name"`
+	Username Username         `json:"username"`
 }
 
 type GetPermissionResponseObject interface {
@@ -3435,22 +4730,6 @@ func (response GetPermission401ApplicationProblemPlusJSONResponse) VisitGetPermi
 	return err
 }
 
-type GetPermission403ApplicationProblemPlusJSONResponse struct {
-	ForbiddenApplicationProblemPlusJSONResponse
-}
-
-func (response GetPermission403ApplicationProblemPlusJSONResponse) VisitGetPermissionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type GetPermission404ApplicationProblemPlusJSONResponse struct {
 	NotFoundApplicationProblemPlusJSONResponse
 }
@@ -3468,8 +4747,9 @@ func (response GetPermission404ApplicationProblemPlusJSONResponse) VisitGetPermi
 }
 
 type GrantPermissionRequestObject struct {
-	Name     RepositoryName `json:"name"`
-	Username Username       `json:"username"`
+	Org      OrganizationSlug `json:"org"`
+	Name     RepositoryName   `json:"name"`
+	Username Username         `json:"username"`
 	Body     *GrantPermissionJSONRequestBody
 }
 
@@ -3522,22 +4802,6 @@ func (response GrantPermission401ApplicationProblemPlusJSONResponse) VisitGrantP
 		}
 	}
 	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GrantPermission403ApplicationProblemPlusJSONResponse struct {
-	ForbiddenApplicationProblemPlusJSONResponse
-}
-
-func (response GrantPermission403ApplicationProblemPlusJSONResponse) VisitGrantPermissionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(403)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4077,21 +5341,6 @@ func (response UpdateUser413ApplicationProblemPlusJSONResponse) VisitUpdateUserR
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
-	// ListBlobStores List the blob stores.
-	// (GET /blob-stores)
-	ListBlobStores(ctx context.Context, request ListBlobStoresRequestObject) (ListBlobStoresResponseObject, error)
-	// CreateBlobStore Create a blob store.
-	// (POST /blob-stores)
-	CreateBlobStore(ctx context.Context, request CreateBlobStoreRequestObject) (CreateBlobStoreResponseObject, error)
-	// DeleteBlobStore Delete a blob store.
-	// (DELETE /blob-stores/{name})
-	DeleteBlobStore(ctx context.Context, request DeleteBlobStoreRequestObject) (DeleteBlobStoreResponseObject, error)
-	// GetBlobStore Read a blob store.
-	// (GET /blob-stores/{name})
-	GetBlobStore(ctx context.Context, request GetBlobStoreRequestObject) (GetBlobStoreResponseObject, error)
-	// UpdateBlobStore Change the settings of an S3 blob store.
-	// (PUT /blob-stores/{name})
-	UpdateBlobStore(ctx context.Context, request UpdateBlobStoreRequestObject) (UpdateBlobStoreResponseObject, error)
 	// ListTokens List the unexpired tokens the caller issued, never their values.
 	// (GET /me/tokens)
 	ListTokens(ctx context.Context, request ListTokensRequestObject) (ListTokensResponseObject, error)
@@ -4104,35 +5353,77 @@ type StrictServerInterface interface {
 	// GetOpenAPI This contract, as JSON.
 	// (GET /openapi.json)
 	GetOpenAPI(ctx context.Context, request GetOpenAPIRequestObject) (GetOpenAPIResponseObject, error)
-	// ListRepositories List the repositories.
-	// (GET /repositories)
+	// ListOrganizations List the organizations the caller sees.
+	// (GET /organizations)
+	ListOrganizations(ctx context.Context, request ListOrganizationsRequestObject) (ListOrganizationsResponseObject, error)
+	// CreateOrganization Create an organization.
+	// (POST /organizations)
+	CreateOrganization(ctx context.Context, request CreateOrganizationRequestObject) (CreateOrganizationResponseObject, error)
+	// DeleteOrganization Delete an organization, with its memberships and the tokens issued for it.
+	// (DELETE /organizations/{org})
+	DeleteOrganization(ctx context.Context, request DeleteOrganizationRequestObject) (DeleteOrganizationResponseObject, error)
+	// GetOrganization Read an organization.
+	// (GET /organizations/{org})
+	GetOrganization(ctx context.Context, request GetOrganizationRequestObject) (GetOrganizationResponseObject, error)
+	// ListBlobStores List the blob stores the organization's repositories may use.
+	// (GET /organizations/{org}/blob-stores)
+	ListBlobStores(ctx context.Context, request ListBlobStoresRequestObject) (ListBlobStoresResponseObject, error)
+	// CreateBlobStore Create a blob store of the organization.
+	// (POST /organizations/{org}/blob-stores)
+	CreateBlobStore(ctx context.Context, request CreateBlobStoreRequestObject) (CreateBlobStoreResponseObject, error)
+	// DeleteBlobStore Delete a blob store of the organization.
+	// (DELETE /organizations/{org}/blob-stores/{name})
+	DeleteBlobStore(ctx context.Context, request DeleteBlobStoreRequestObject) (DeleteBlobStoreResponseObject, error)
+	// GetBlobStore Read a blob store of the organization.
+	// (GET /organizations/{org}/blob-stores/{name})
+	GetBlobStore(ctx context.Context, request GetBlobStoreRequestObject) (GetBlobStoreResponseObject, error)
+	// UpdateBlobStore Change the settings of an S3 blob store of the organization.
+	// (PUT /organizations/{org}/blob-stores/{name})
+	UpdateBlobStore(ctx context.Context, request UpdateBlobStoreRequestObject) (UpdateBlobStoreResponseObject, error)
+	// GetBlobStoreSharing Read which organizations below its owner a blob store serves.
+	// (GET /organizations/{org}/blob-stores/{name}/sharing)
+	GetBlobStoreSharing(ctx context.Context, request GetBlobStoreSharingRequestObject) (GetBlobStoreSharingResponseObject, error)
+	// SetBlobStoreSharing Set which organizations below its owner a blob store serves.
+	// (PUT /organizations/{org}/blob-stores/{name}/sharing)
+	SetBlobStoreSharing(ctx context.Context, request SetBlobStoreSharingRequestObject) (SetBlobStoreSharingResponseObject, error)
+	// ListMembers List the members of an organization.
+	// (GET /organizations/{org}/members)
+	ListMembers(ctx context.Context, request ListMembersRequestObject) (ListMembersResponseObject, error)
+	// RemoveMember Take a member out of the organization, with their permissions on its repositories and the tokens they issued for it.
+	// (DELETE /organizations/{org}/members/{username})
+	RemoveMember(ctx context.Context, request RemoveMemberRequestObject) (RemoveMemberResponseObject, error)
+	// SetMember Make a user a member of the organization, or change their role.
+	// (PUT /organizations/{org}/members/{username})
+	SetMember(ctx context.Context, request SetMemberRequestObject) (SetMemberResponseObject, error)
+	// ListRepositories List the repositories of an organization.
+	// (GET /organizations/{org}/repositories)
 	ListRepositories(ctx context.Context, request ListRepositoriesRequestObject) (ListRepositoriesResponseObject, error)
-	// CreateRepository Create a repository.
-	// (POST /repositories)
+	// CreateRepository Create a repository in an organization.
+	// (POST /organizations/{org}/repositories)
 	CreateRepository(ctx context.Context, request CreateRepositoryRequestObject) (CreateRepositoryResponseObject, error)
 	// DeleteRepository Delete a repository and what it holds.
-	// (DELETE /repositories/{name})
+	// (DELETE /organizations/{org}/repositories/{name})
 	DeleteRepository(ctx context.Context, request DeleteRepositoryRequestObject) (DeleteRepositoryResponseObject, error)
 	// GetRepository Read a repository.
-	// (GET /repositories/{name})
+	// (GET /organizations/{org}/repositories/{name})
 	GetRepository(ctx context.Context, request GetRepositoryRequestObject) (GetRepositoryResponseObject, error)
 	// UpdateRepository Change the settings of a repository.
-	// (PUT /repositories/{name})
+	// (PUT /organizations/{org}/repositories/{name})
 	UpdateRepository(ctx context.Context, request UpdateRepositoryRequestObject) (UpdateRepositoryResponseObject, error)
 	// SetGroupMembers Replace the members of a group, in the order they are tried.
-	// (PUT /repositories/{name}/members)
+	// (PUT /organizations/{org}/repositories/{name}/members)
 	SetGroupMembers(ctx context.Context, request SetGroupMembersRequestObject) (SetGroupMembersResponseObject, error)
 	// ListPermissions List the users with a permission on a repository.
-	// (GET /repositories/{name}/permissions)
+	// (GET /organizations/{org}/repositories/{name}/permissions)
 	ListPermissions(ctx context.Context, request ListPermissionsRequestObject) (ListPermissionsResponseObject, error)
-	// RevokePermission Take a user's permission on a repository away.
-	// (DELETE /repositories/{name}/permissions/{username})
+	// RevokePermission Take a member's permission on a repository away.
+	// (DELETE /organizations/{org}/repositories/{name}/permissions/{username})
 	RevokePermission(ctx context.Context, request RevokePermissionRequestObject) (RevokePermissionResponseObject, error)
-	// GetPermission Read the permission of a user on a repository.
-	// (GET /repositories/{name}/permissions/{username})
+	// GetPermission Read the permission of a member on a repository.
+	// (GET /organizations/{org}/repositories/{name}/permissions/{username})
 	GetPermission(ctx context.Context, request GetPermissionRequestObject) (GetPermissionResponseObject, error)
-	// GrantPermission Give a user a permission on a repository, replacing the one they had.
-	// (PUT /repositories/{name}/permissions/{username})
+	// GrantPermission Give a member of the organization a permission on a repository, replacing the one they had.
+	// (PUT /organizations/{org}/repositories/{name}/permissions/{username})
 	GrantPermission(ctx context.Context, request GrantPermissionRequestObject) (GrantPermissionResponseObject, error)
 	// ListUsers List the users.
 	// (GET /users)
@@ -4191,146 +5482,6 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
-}
-
-// ListBlobStores operation middleware
-func (sh *strictHandler) ListBlobStores(w http.ResponseWriter, r *http.Request) {
-	var request ListBlobStoresRequestObject
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.ListBlobStores(ctx, request.(ListBlobStoresRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ListBlobStores")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ListBlobStoresResponseObject); ok {
-		if err := validResponse.VisitListBlobStoresResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// CreateBlobStore operation middleware
-func (sh *strictHandler) CreateBlobStore(w http.ResponseWriter, r *http.Request) {
-	var request CreateBlobStoreRequestObject
-
-	var body CreateBlobStoreJSONRequestBody
-	if err := runtime.BindJSONBody(r, &body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.CreateBlobStore(ctx, request.(CreateBlobStoreRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "CreateBlobStore")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(CreateBlobStoreResponseObject); ok {
-		if err := validResponse.VisitCreateBlobStoreResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// DeleteBlobStore operation middleware
-func (sh *strictHandler) DeleteBlobStore(w http.ResponseWriter, r *http.Request, name BlobStoreName) {
-	var request DeleteBlobStoreRequestObject
-
-	request.Name = name
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.DeleteBlobStore(ctx, request.(DeleteBlobStoreRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "DeleteBlobStore")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(DeleteBlobStoreResponseObject); ok {
-		if err := validResponse.VisitDeleteBlobStoreResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// GetBlobStore operation middleware
-func (sh *strictHandler) GetBlobStore(w http.ResponseWriter, r *http.Request, name BlobStoreName) {
-	var request GetBlobStoreRequestObject
-
-	request.Name = name
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.GetBlobStore(ctx, request.(GetBlobStoreRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "GetBlobStore")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(GetBlobStoreResponseObject); ok {
-		if err := validResponse.VisitGetBlobStoreResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// UpdateBlobStore operation middleware
-func (sh *strictHandler) UpdateBlobStore(w http.ResponseWriter, r *http.Request, name BlobStoreName) {
-	var request UpdateBlobStoreRequestObject
-
-	request.Name = name
-
-	var body UpdateBlobStoreJSONRequestBody
-	if err := runtime.BindJSONBody(r, &body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.UpdateBlobStore(ctx, request.(UpdateBlobStoreRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "UpdateBlobStore")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(UpdateBlobStoreResponseObject); ok {
-		if err := validResponse.VisitUpdateBlobStoreResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
 }
 
 // ListTokens operation middleware
@@ -4438,9 +5589,413 @@ func (sh *strictHandler) GetOpenAPI(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ListOrganizations operation middleware
+func (sh *strictHandler) ListOrganizations(w http.ResponseWriter, r *http.Request) {
+	var request ListOrganizationsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListOrganizations(ctx, request.(ListOrganizationsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListOrganizations")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListOrganizationsResponseObject); ok {
+		if err := validResponse.VisitListOrganizationsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateOrganization operation middleware
+func (sh *strictHandler) CreateOrganization(w http.ResponseWriter, r *http.Request) {
+	var request CreateOrganizationRequestObject
+
+	var body CreateOrganizationJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateOrganization(ctx, request.(CreateOrganizationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateOrganization")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateOrganizationResponseObject); ok {
+		if err := validResponse.VisitCreateOrganizationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteOrganization operation middleware
+func (sh *strictHandler) DeleteOrganization(w http.ResponseWriter, r *http.Request, org OrganizationSlug) {
+	var request DeleteOrganizationRequestObject
+
+	request.Org = org
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteOrganization(ctx, request.(DeleteOrganizationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteOrganization")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteOrganizationResponseObject); ok {
+		if err := validResponse.VisitDeleteOrganizationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetOrganization operation middleware
+func (sh *strictHandler) GetOrganization(w http.ResponseWriter, r *http.Request, org OrganizationSlug) {
+	var request GetOrganizationRequestObject
+
+	request.Org = org
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetOrganization(ctx, request.(GetOrganizationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetOrganization")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetOrganizationResponseObject); ok {
+		if err := validResponse.VisitGetOrganizationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListBlobStores operation middleware
+func (sh *strictHandler) ListBlobStores(w http.ResponseWriter, r *http.Request, org OrganizationSlug) {
+	var request ListBlobStoresRequestObject
+
+	request.Org = org
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListBlobStores(ctx, request.(ListBlobStoresRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListBlobStores")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListBlobStoresResponseObject); ok {
+		if err := validResponse.VisitListBlobStoresResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateBlobStore operation middleware
+func (sh *strictHandler) CreateBlobStore(w http.ResponseWriter, r *http.Request, org OrganizationSlug) {
+	var request CreateBlobStoreRequestObject
+
+	request.Org = org
+
+	var body CreateBlobStoreJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateBlobStore(ctx, request.(CreateBlobStoreRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateBlobStore")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateBlobStoreResponseObject); ok {
+		if err := validResponse.VisitCreateBlobStoreResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteBlobStore operation middleware
+func (sh *strictHandler) DeleteBlobStore(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name BlobStoreName) {
+	var request DeleteBlobStoreRequestObject
+
+	request.Org = org
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteBlobStore(ctx, request.(DeleteBlobStoreRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteBlobStore")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteBlobStoreResponseObject); ok {
+		if err := validResponse.VisitDeleteBlobStoreResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetBlobStore operation middleware
+func (sh *strictHandler) GetBlobStore(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name BlobStoreName) {
+	var request GetBlobStoreRequestObject
+
+	request.Org = org
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetBlobStore(ctx, request.(GetBlobStoreRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBlobStore")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBlobStoreResponseObject); ok {
+		if err := validResponse.VisitGetBlobStoreResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateBlobStore operation middleware
+func (sh *strictHandler) UpdateBlobStore(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name BlobStoreName) {
+	var request UpdateBlobStoreRequestObject
+
+	request.Org = org
+	request.Name = name
+
+	var body UpdateBlobStoreJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateBlobStore(ctx, request.(UpdateBlobStoreRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateBlobStore")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateBlobStoreResponseObject); ok {
+		if err := validResponse.VisitUpdateBlobStoreResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetBlobStoreSharing operation middleware
+func (sh *strictHandler) GetBlobStoreSharing(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name BlobStoreName) {
+	var request GetBlobStoreSharingRequestObject
+
+	request.Org = org
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetBlobStoreSharing(ctx, request.(GetBlobStoreSharingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBlobStoreSharing")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBlobStoreSharingResponseObject); ok {
+		if err := validResponse.VisitGetBlobStoreSharingResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetBlobStoreSharing operation middleware
+func (sh *strictHandler) SetBlobStoreSharing(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name BlobStoreName) {
+	var request SetBlobStoreSharingRequestObject
+
+	request.Org = org
+	request.Name = name
+
+	var body SetBlobStoreSharingJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetBlobStoreSharing(ctx, request.(SetBlobStoreSharingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetBlobStoreSharing")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetBlobStoreSharingResponseObject); ok {
+		if err := validResponse.VisitSetBlobStoreSharingResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListMembers operation middleware
+func (sh *strictHandler) ListMembers(w http.ResponseWriter, r *http.Request, org OrganizationSlug) {
+	var request ListMembersRequestObject
+
+	request.Org = org
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListMembers(ctx, request.(ListMembersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListMembers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListMembersResponseObject); ok {
+		if err := validResponse.VisitListMembersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveMember operation middleware
+func (sh *strictHandler) RemoveMember(w http.ResponseWriter, r *http.Request, org OrganizationSlug, username Username) {
+	var request RemoveMemberRequestObject
+
+	request.Org = org
+	request.Username = username
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RemoveMember(ctx, request.(RemoveMemberRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveMember")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveMemberResponseObject); ok {
+		if err := validResponse.VisitRemoveMemberResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetMember operation middleware
+func (sh *strictHandler) SetMember(w http.ResponseWriter, r *http.Request, org OrganizationSlug, username Username) {
+	var request SetMemberRequestObject
+
+	request.Org = org
+	request.Username = username
+
+	var body SetMemberJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetMember(ctx, request.(SetMemberRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetMember")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetMemberResponseObject); ok {
+		if err := validResponse.VisitSetMemberResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListRepositories operation middleware
-func (sh *strictHandler) ListRepositories(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) ListRepositories(w http.ResponseWriter, r *http.Request, org OrganizationSlug) {
 	var request ListRepositoriesRequestObject
+
+	request.Org = org
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.ListRepositories(ctx, request.(ListRepositoriesRequestObject))
@@ -4463,8 +6018,10 @@ func (sh *strictHandler) ListRepositories(w http.ResponseWriter, r *http.Request
 }
 
 // CreateRepository operation middleware
-func (sh *strictHandler) CreateRepository(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) CreateRepository(w http.ResponseWriter, r *http.Request, org OrganizationSlug) {
 	var request CreateRepositoryRequestObject
+
+	request.Org = org
 
 	var body CreateRepositoryJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
@@ -4494,9 +6051,10 @@ func (sh *strictHandler) CreateRepository(w http.ResponseWriter, r *http.Request
 }
 
 // DeleteRepository operation middleware
-func (sh *strictHandler) DeleteRepository(w http.ResponseWriter, r *http.Request, name RepositoryName) {
+func (sh *strictHandler) DeleteRepository(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name RepositoryName) {
 	var request DeleteRepositoryRequestObject
 
+	request.Org = org
 	request.Name = name
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
@@ -4520,9 +6078,10 @@ func (sh *strictHandler) DeleteRepository(w http.ResponseWriter, r *http.Request
 }
 
 // GetRepository operation middleware
-func (sh *strictHandler) GetRepository(w http.ResponseWriter, r *http.Request, name RepositoryName) {
+func (sh *strictHandler) GetRepository(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name RepositoryName) {
 	var request GetRepositoryRequestObject
 
+	request.Org = org
 	request.Name = name
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
@@ -4546,9 +6105,10 @@ func (sh *strictHandler) GetRepository(w http.ResponseWriter, r *http.Request, n
 }
 
 // UpdateRepository operation middleware
-func (sh *strictHandler) UpdateRepository(w http.ResponseWriter, r *http.Request, name RepositoryName) {
+func (sh *strictHandler) UpdateRepository(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name RepositoryName) {
 	var request UpdateRepositoryRequestObject
 
+	request.Org = org
 	request.Name = name
 
 	var body UpdateRepositoryJSONRequestBody
@@ -4579,9 +6139,10 @@ func (sh *strictHandler) UpdateRepository(w http.ResponseWriter, r *http.Request
 }
 
 // SetGroupMembers operation middleware
-func (sh *strictHandler) SetGroupMembers(w http.ResponseWriter, r *http.Request, name RepositoryName) {
+func (sh *strictHandler) SetGroupMembers(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name RepositoryName) {
 	var request SetGroupMembersRequestObject
 
+	request.Org = org
 	request.Name = name
 
 	var body SetGroupMembersJSONRequestBody
@@ -4612,9 +6173,10 @@ func (sh *strictHandler) SetGroupMembers(w http.ResponseWriter, r *http.Request,
 }
 
 // ListPermissions operation middleware
-func (sh *strictHandler) ListPermissions(w http.ResponseWriter, r *http.Request, name RepositoryName) {
+func (sh *strictHandler) ListPermissions(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name RepositoryName) {
 	var request ListPermissionsRequestObject
 
+	request.Org = org
 	request.Name = name
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
@@ -4638,9 +6200,10 @@ func (sh *strictHandler) ListPermissions(w http.ResponseWriter, r *http.Request,
 }
 
 // RevokePermission operation middleware
-func (sh *strictHandler) RevokePermission(w http.ResponseWriter, r *http.Request, name RepositoryName, username Username) {
+func (sh *strictHandler) RevokePermission(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name RepositoryName, username Username) {
 	var request RevokePermissionRequestObject
 
+	request.Org = org
 	request.Name = name
 	request.Username = username
 
@@ -4665,9 +6228,10 @@ func (sh *strictHandler) RevokePermission(w http.ResponseWriter, r *http.Request
 }
 
 // GetPermission operation middleware
-func (sh *strictHandler) GetPermission(w http.ResponseWriter, r *http.Request, name RepositoryName, username Username) {
+func (sh *strictHandler) GetPermission(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name RepositoryName, username Username) {
 	var request GetPermissionRequestObject
 
+	request.Org = org
 	request.Name = name
 	request.Username = username
 
@@ -4692,9 +6256,10 @@ func (sh *strictHandler) GetPermission(w http.ResponseWriter, r *http.Request, n
 }
 
 // GrantPermission operation middleware
-func (sh *strictHandler) GrantPermission(w http.ResponseWriter, r *http.Request, name RepositoryName, username Username) {
+func (sh *strictHandler) GrantPermission(w http.ResponseWriter, r *http.Request, org OrganizationSlug, name RepositoryName, username Username) {
 	var request GrantPermissionRequestObject
 
+	request.Org = org
 	request.Name = name
 	request.Username = username
 
@@ -4870,78 +6435,106 @@ func (sh *strictHandler) UpdateUser(w http.ResponseWriter, r *http.Request, user
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"m2J43ZKMmv/LoL6BjZ6U2vvUibK8WP5zAA==",
+	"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",
+	"uN2BjW5u0fNLR7Hb/xsA",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -26,6 +27,9 @@ type Config struct {
 	ProxyAllowNetworks []netip.Prefix
 	// BlobRoot is the directory a file blob store must be created in, the volume of the image.
 	BlobRoot string
+	// FileBlobStores allows the organizations blob stores of type file, on the server's own disks: true for an
+	// installation on its own servers, false for a hosted offer storing everything in S3.
+	FileBlobStores bool
 }
 
 const defaultListen = ":8081"
@@ -37,7 +41,14 @@ const DefaultBlobRoot = "/data/blobs"
 func Load(
 	getenv func(string) string,
 ) (Config, error) {
-	cfg := Config{Listen: defaultListen, WorkerInterval: time.Hour, BlobRoot: DefaultBlobRoot}
+	cfg := Config{Listen: defaultListen, WorkerInterval: time.Hour, BlobRoot: DefaultBlobRoot, FileBlobStores: true}
+	if v := getenv("ALVENIA_FILE_BLOB_STORES"); v != "" {
+		allowed, err := strconv.ParseBool(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("ALVENIA_FILE_BLOB_STORES %q must be a boolean (true or false): %w", v, err)
+		}
+		cfg.FileBlobStores = allowed
+	}
 	if v := getenv("ALVENIA_BLOB_ROOT"); v != "" {
 		if !filepath.IsAbs(v) {
 			return Config{}, fmt.Errorf("ALVENIA_BLOB_ROOT %q must be an absolute path", v)

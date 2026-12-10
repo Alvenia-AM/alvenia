@@ -38,13 +38,13 @@ func New(
 	pool *pgxpool.Pool,
 	client *http.Client,
 	logger *slog.Logger,
-	blobRoot string,
+	storage admin.Storage,
 	formats ...core.Format,
 ) (*Server, error) {
 	db := meta.New(pool)
 	authn := auth.New(pool)
 	svc := core.NewService(db, authn, client, logger, formats...)
-	adm := admin.New(db, authn, svc, blobRoot)
+	adm := admin.New(db, authn, svc, storage)
 	hub := live.NewHub()
 	ui, err := web.New(db, authn, hub, logger)
 	if err != nil {

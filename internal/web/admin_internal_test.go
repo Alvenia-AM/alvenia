@@ -49,18 +49,23 @@ func TestAnAgeSavedUnchangedStaysTheSame(t *testing.T) {
 func TestAPageBelongsToItsSection(t *testing.T) {
 	for page, want := range map[string][2]string{
 		"admin-repository-new": {"admin", "repositories"},
+		"admin-members":        {"admin", "members"},
+		"admin-organizations":  {"platform", "organizations"},
 		"admin-blob-store":     {"admin", "blob-stores"},
-		"admin-users":          {"admin", "users"},
+		"admin-users":          {"platform", "users"},
 		"browse":               {"repositories", ""},
 		"guide":                {"guide", ""},
 	} {
-		if got := [2]string{section(page), adminSections[page]}; got != want {
+		if got := [2]string{section(page), adminSections[page].Key}; got != want {
 			t.Errorf("%s = %v, want %v", page, got, want)
 		}
 	}
-	for _, entry := range adminMenu {
-		if !slices.Contains(slices.Collect(maps.Values(adminSections)), entry.Key) {
-			t.Errorf("no page belongs to the menu entry %s", entry.Key)
+	sections := slices.Collect(maps.Values(adminSections))
+	for platform, menu := range map[bool][]adminEntry{false: orgMenu, true: platformMenu} {
+		for _, entry := range menu {
+			if !slices.Contains(sections, adminSection{Platform: platform, Key: entry.Key}) {
+				t.Errorf("no page belongs to the menu entry %s (platform %v)", entry.Key, platform)
+			}
 		}
 	}
 }

@@ -18,7 +18,7 @@
   <distributionManagement>
     <repository>
       <id>alvenia</id>
-      <url>${alvenia.url}/repository/maven-hosted/</url>
+      <url>${alvenia.url}/repository/default/maven-hosted/</url>
     </repository>
   </distributionManagement>
 </project>

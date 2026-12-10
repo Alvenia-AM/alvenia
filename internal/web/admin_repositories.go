@@ -35,7 +35,7 @@ func (a *Admin) rows(
 	r *http.Request,
 ) ([]repositoryRow, error) {
 	ctx := r.Context()
-	repos, err := a.ui.db.Repositories(ctx)
+	repos, err := a.ui.db.Repositories(ctx, org(r).ID)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +130,7 @@ func (a *Admin) loadNewRepository(
 	if names, ok := a.rules.Starter(format); ok {
 		data.Starter = &names
 	}
-	stores, err := a.ui.db.BlobStores(r.Context())
+	stores, err := a.rules.UsableBlobStores(r.Context(), org(r).ID)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +142,7 @@ func (a *Admin) loadNewRepository(
 		data.Type = t
 	}
 	if data.Type == meta.Group {
-		if data.Candidates, err = a.rules.Candidates(r.Context(), meta.Repository{Format: format}); err != nil {
+		if data.Candidates, err = a.rules.Candidates(r.Context(), meta.Repository{OrganizationID: org(r).ID, Format: format}); err != nil {
 			return nil, err
 		}
 	}
@@ -162,10 +162,11 @@ func (a *Admin) createRepository(
 	r *http.Request,
 ) {
 	spec := admin.RepositorySpec{
-		Name:          strings.TrimSpace(r.PostFormValue("name")),
-		Format:        r.PostFormValue("format"),
-		Type:          r.PostFormValue("type"),
-		AnonymousRead: r.PostFormValue("anonymous_read") == "on",
+		OrganizationID: org(r).ID,
+		Name:           strings.TrimSpace(r.PostFormValue("name")),
+		Format:         r.PostFormValue("format"),
+		Type:           r.PostFormValue("type"),
+		AnonymousRead:  r.PostFormValue("anonymous_read") == "on",
 	}
 	var err error
 	switch meta.RepositoryType(spec.Type) {
@@ -181,15 +182,22 @@ func (a *Admin) createRepository(
 	if err == nil {
 		_, err = a.rules.CreateRepository(r.Context(), spec)
 	}
-	a.answer(w, r, err, "/admin/repositories/"+spec.Name, "created", "admin-repository-new", a.loadNewRepository)
+	a.answer(w, r, err, repositoriesOf(r)+"/"+spec.Name, "created", "admin-repository-new", a.loadNewRepository)
+}
+
+// repositoriesOf is the list of the repositories of the organization of r.
+func repositoriesOf(
+	r *http.Request,
+) string {
+	return orgBase(org(r).Slug) + "repositories"
 }
 
 func (a *Admin) createStarterSet(
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
-	_, err := a.rules.CreateStarterSet(r.Context(), r.PostFormValue("format"), r.PostFormValue("blob_store"))
-	a.answer(w, r, err, "/admin/repositories", "starter", "admin-repository-new", a.loadNewRepository)
+	_, err := a.rules.CreateStarterSet(r.Context(), org(r).ID, r.PostFormValue("format"), r.PostFormValue("blob_store"))
+	a.answer(w, r, err, repositoriesOf(r), "starter", "admin-repository-new", a.loadNewRepository)
 }
 
 type repositoryData struct {
@@ -204,7 +212,7 @@ type repositoryData struct {
 	Permissions []auth.UserPermission
 	// Levels are the permissions that may be granted.
 	Levels []auth.Permission
-	// Users are those a permission may be granted to: administrators may do anything already.
+	// Users are the members a permission may be granted to: administrators may do anything already.
 	Users []string
 }
 
@@ -219,14 +227,14 @@ func (a *Admin) loadRepository(
 	r *http.Request,
 ) (any, error) {
 	ctx := r.Context()
-	name := r.PathValue("name")
-	repo, err := a.ui.db.RepositoryByName(ctx, name)
+	name, o := r.PathValue("name"), org(r)
+	repo, err := a.ui.db.RepositoryByName(ctx, o.ID, name)
 	if err != nil {
 		return nil, err
 	}
 	data := repositoryData{
 		repositoryRow: repositoryRow{Repository: repo},
-		URL:           baseURL(r) + core.RoutePrefix + name + "/",
+		URL:           baseURL(r) + core.Address(o.Slug, name),
 		Age:           newAgeField(repo.MetadataMaxAge),
 		Levels:        auth.Permissions,
 	}
@@ -257,16 +265,16 @@ func (a *Admin) loadRepository(
 	if data.Groups, err = a.ui.db.GroupsOf(ctx, repo.ID); err != nil {
 		return nil, err
 	}
-	if data.Permissions, err = a.rules.Permissions(ctx, name); err != nil {
+	if data.Permissions, err = a.rules.Permissions(ctx, o.ID, name); err != nil {
 		return nil, err
 	}
-	users, err := a.ui.auth.Users(ctx)
+	members, err := a.rules.Members(ctx, o.ID)
 	if err != nil {
 		return nil, err
 	}
-	for _, u := range users {
-		if !u.Admin {
-			data.Users = append(data.Users, u.Username)
+	for _, m := range members {
+		if m.Role != meta.OrgAdmin {
+			data.Users = append(data.Users, m.Username)
 		}
 	}
 	return data, nil
@@ -283,8 +291,8 @@ func (a *Admin) updateRepository(
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
-	name := r.PathValue("name")
-	repo, err := a.ui.db.RepositoryByName(r.Context(), name)
+	name, o := r.PathValue("name"), org(r)
+	repo, err := a.ui.db.RepositoryByName(r.Context(), o.ID, name)
 	if err != nil {
 		a.ui.fail(w, r, err)
 		return
@@ -299,9 +307,9 @@ func (a *Admin) updateRepository(
 		settings.MetadataMaxAge, err = formAge(r)
 	}
 	if err == nil {
-		_, err = a.rules.UpdateRepository(r.Context(), name, settings)
+		_, err = a.rules.UpdateRepository(r.Context(), o.ID, name, settings)
 	}
-	a.answer(w, r, err, "/admin/repositories/"+name, "saved", "admin-repository", a.loadRepository)
+	a.answer(w, r, err, repositoriesOf(r)+"/"+name, "saved", "admin-repository", a.loadRepository)
 }
 
 func (a *Admin) setMembers(
@@ -309,28 +317,28 @@ func (a *Admin) setMembers(
 	r *http.Request,
 ) {
 	name := r.PathValue("name")
-	_, err := a.rules.SetMembers(r.Context(), name, formList(r, "members"))
-	a.answer(w, r, err, "/admin/repositories/"+name, "members", "admin-repository", a.loadRepository)
+	_, err := a.rules.SetMembers(r.Context(), org(r).ID, name, formList(r, "members"))
+	a.answer(w, r, err, repositoriesOf(r)+"/"+name, "members", "admin-repository", a.loadRepository)
 }
 
 func (a *Admin) setPermission(
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
-	name, user := r.PathValue("name"), r.PostFormValue("username")
+	name, user, orgID := r.PathValue("name"), r.PostFormValue("username"), org(r).ID
 	var err error
 	if perm := r.PostFormValue("permission"); perm == "none" {
-		err = a.rules.Revoke(r.Context(), name, user)
+		err = a.rules.Revoke(r.Context(), orgID, name, user)
 	} else {
-		err = a.rules.Grant(r.Context(), name, user, auth.Permission(perm))
+		err = a.rules.Grant(r.Context(), orgID, name, user, auth.Permission(perm))
 	}
-	a.answer(w, r, err, "/admin/repositories/"+name, "permission", "admin-repository", a.loadRepository)
+	a.answer(w, r, err, repositoriesOf(r)+"/"+name, "permission", "admin-repository", a.loadRepository)
 }
 
 func (a *Admin) deleteRepository(
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
-	err := a.rules.DeleteRepository(r.Context(), r.PathValue("name"))
-	a.answer(w, r, err, "/admin/repositories", "deleted", "admin-repository", a.loadRepository)
+	err := a.rules.DeleteRepository(r.Context(), org(r).ID, r.PathValue("name"))
+	a.answer(w, r, err, repositoriesOf(r), "deleted", "admin-repository", a.loadRepository)
 }

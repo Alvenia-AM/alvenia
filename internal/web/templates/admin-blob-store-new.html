@@ -2,21 +2,22 @@
 SPDX-License-Identifier: EUPL-1.2
 */ -}}
 {{define "title"}}Create blob store - Administration - Alvenia{{end}}
-{{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="Breadcrumb"><li class="breadcrumb-item">Administration</li><li class="breadcrumb-item"><a href="/admin/blob-stores">Blob stores</a></li></ol>{{end}}
+{{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="Breadcrumb"><li class="breadcrumb-item">{{template "admin-area" .}}</li><li class="breadcrumb-item"><a href="/admin/{{$.Org.Slug}}/blob-stores">Blob stores</a></li></ol>{{end}}
 {{define "admin-title"}}Create blob store{{end}}
-{{define "admin-actions"}}<a class="btn btn-ghost-secondary" href="/admin/blob-stores">Cancel</a>{{end}}
+{{define "admin-actions"}}<a class="btn btn-ghost-secondary" href="/admin/{{$.Org.Slug}}/blob-stores">Cancel</a>{{end}}
 {{define "admin-body"}}
 {{with .Data}}
 <ul class="steps steps-counter mb-4">
-	<li class="step-item{{if not .Type}} active{{end}}">{{if .Type}}<a href="/admin/create/blob-store">Type</a>{{else}}Type{{end}}</li>
+	<li class="step-item{{if not .Type}} active{{end}}">{{if .Type}}<a href="/admin/{{$.Org.Slug}}/create/blob-store">Type</a>{{else}}Type{{end}}</li>
 	<li class="step-item{{if .Type}} active{{end}}">Settings</li>
 </ul>
 
 {{if not .Type}}
 <h3>Select the storage type</h3>
 <div class="row row-cards">
+	{{if .FileStores}}
 	<div class="col-md-6">
-		<a class="card card-link card-link-pop h-100" href="/admin/create/blob-store?type=file">
+		<a class="card card-link card-link-pop h-100" href="/admin/{{$.Org.Slug}}/create/blob-store?type=file">
 			<div class="card-body">
 				<span class="avatar bg-blue-lt mb-2">{{template "icon" "folder"}}</span>
 				<div class="fw-bold">File</div>
@@ -24,8 +25,9 @@ SPDX-License-Identifier: EUPL-1.2
 			</div>
 		</a>
 	</div>
+	{{end}}
 	<div class="col-md-6">
-		<a class="card card-link card-link-pop h-100" href="/admin/create/blob-store?type=s3">
+		<a class="card card-link card-link-pop h-100" href="/admin/{{$.Org.Slug}}/create/blob-store?type=s3">
 			<div class="card-body">
 				<span class="avatar bg-orange-lt mb-2">{{template "icon" "cloud"}}</span>
 				<div class="fw-bold">S3</div>
@@ -36,14 +38,14 @@ SPDX-License-Identifier: EUPL-1.2
 </div>
 
 {{else}}
-<form class="card" method="post" action="/admin/blob-stores">
+<form class="card" method="post" action="/admin/{{$.Org.Slug}}/blob-stores">
 	<input type="hidden" name="type" value="{{.Type}}">
 	<div class="card-header"><h3 class="card-title">{{template "store-type" .Type}}</h3></div>
 	<div class="card-body">
 		<div class="row g-3">
 			<div class="col-md-6"><label class="form-label required">Name <input class="form-control" name="name" value="{{.Form.Get "name"}}" required autocomplete="off" placeholder="default"></label></div>
 			{{if eq .Type "file"}}
-			<div class="col-md-6"><label class="form-label required">Path <input class="form-control" name="path" value="{{.Form.Get "path"}}" required placeholder="{{.Root}}/default"></label><div class="form-hint">The directory holding the blobs, inside <code>{{.Root}}</code> (a relative path starts there), created when missing. It cannot change later.</div></div>
+			<div class="col-md-6"><label class="form-label required">Path <input class="form-control" name="path" value="{{.Form.Get "path"}}" required placeholder="{{.Root}}/blobs"></label><div class="form-hint">The directory holding the blobs, inside <code>{{.Root}}</code> (a relative path starts there), created when missing. It cannot change later.</div></div>
 			{{else}}
 			<div class="col-md-6"><label class="form-label required">Endpoint <input class="form-control" name="endpoint" value="{{.Form.Get "endpoint"}}" required placeholder="s3.example.com"></label><div class="form-hint">The host, and port if any, of the S3 service.</div></div>
 			<div class="col-md-6"><label class="form-label required">Bucket <input class="form-control" name="bucket" value="{{.Form.Get "bucket"}}" required></label></div>
@@ -57,7 +59,7 @@ SPDX-License-Identifier: EUPL-1.2
 		</div>
 	</div>
 	<div class="card-footer d-flex">
-		<a class="btn btn-ghost-secondary" href="/admin/create/blob-store">{{template "icon" "arrow-left"}} Back</a>
+		<a class="btn btn-ghost-secondary" href="/admin/{{$.Org.Slug}}/create/blob-store">{{template "icon" "arrow-left"}} Back</a>
 		<button type="submit" class="btn btn-primary ms-auto">{{template "icon" "plus"}} Create</button>
 	</div>
 </form>

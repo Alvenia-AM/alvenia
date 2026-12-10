@@ -24,8 +24,8 @@ type world struct {
 	userID int64
 }
 
-// newWorld has a private and a public hosted repository, each holding "file",
-// and a user "dev" with password "dev-password" and no permission yet.
+// newWorld has a private and a public hosted repository of the default organization, each holding "file", and a
+// user "dev" with password "dev-password", a member of it with no permission yet.
 func newWorld(
 	t *testing.T,
 ) *world {
@@ -35,12 +35,15 @@ func newWorld(
 		{Name: "public", Format: "raw", Type: meta.Hosted, AnonymousRead: true},
 	} {
 		env.Repository(t, r)
-		if resp := env.Do(t, http.MethodPut, "/repository/"+r.Name+"/file", strings.NewReader("content"), nil); resp.Status != http.StatusCreated {
+		if resp := env.Do(t, http.MethodPut, "/repository/default/"+r.Name+"/file", strings.NewReader("content"), nil); resp.Status != http.StatusCreated {
 			t.Fatalf("admin PUT = %d", resp.Status)
 		}
 	}
 	id, err := env.Auth.CreateUser(context.Background(), "dev", "dev-password", false)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.DB.SetMembership(context.Background(), id, env.Org.ID, meta.OrgMember); err != nil {
 		t.Fatal(err)
 	}
 	return &world{env: env, userID: id}
@@ -66,7 +69,7 @@ func (w *world) status(
 	} else {
 		body = strings.NewReader("")
 	}
-	return w.env.Do(t, method, "/repository/"+repo+"/file", body, nil).Status
+	return w.env.Do(t, method, "/repository/default/"+repo+"/file", body, nil).Status
 }
 
 func (w *world) grant(
@@ -75,7 +78,7 @@ func (w *world) grant(
 	p auth.Permission,
 ) {
 	t.Helper()
-	r, err := w.env.DB.RepositoryByName(context.Background(), repo)
+	r, err := w.env.DB.RepositoryByName(context.Background(), w.env.Org.ID, repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +144,7 @@ func TestATokenAuthenticatesAsItsUser(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
 	w.grant(t, "private", auth.Read)
-	token, err := w.env.Auth.CreateToken(ctx, w.userID, "ci", nil)
+	token, err := w.env.Auth.CreateToken(ctx, w.userID, w.env.Org.ID, "ci", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,13 +159,13 @@ func TestATokenAuthenticatesAsItsUser(t *testing.T) {
 	}
 
 	w.as("", "")
-	resp := w.env.Do(t, http.MethodGet, "/repository/private/file", nil, http.Header{"Authorization": {"Bearer " + token}})
+	resp := w.env.Do(t, http.MethodGet, "/repository/default/private/file", nil, http.Header{"Authorization": {"Bearer " + token}})
 	if resp.Status != http.StatusOK {
 		t.Errorf("Bearer token = %d, want 200", resp.Status)
 	}
 
 	past := time.Now().Add(-time.Minute)
-	expired, err := w.env.Auth.CreateToken(ctx, w.userID, "old", &past)
+	expired, err := w.env.Auth.CreateToken(ctx, w.userID, w.env.Org.ID, "old", &past)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +177,7 @@ func TestATokenAuthenticatesAsItsUser(t *testing.T) {
 
 func TestAPermissionOnAGroupCoversItsMembers(t *testing.T) {
 	w := newWorld(t)
-	private, err := w.env.DB.RepositoryByName(context.Background(), "private")
+	private, err := w.env.DB.RepositoryByName(context.Background(), w.env.Org.ID, "private")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +211,7 @@ func TestUsersAreListedFoundAndRevoked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(users) != 2 || users[0].Username != "admin" || !users[0].Admin || users[1].Username != "dev" || users[1].Admin {
+	if len(users) != 2 || users[0].Username != "admin" || !users[0].PlatformAdmin || users[1].Username != "dev" || users[1].PlatformAdmin {
 		t.Errorf("Users = %+v", users)
 	}
 	dev, err := w.env.Auth.UserByName(ctx, "dev")
@@ -220,7 +223,7 @@ func TestUsersAreListedFoundAndRevoked(t *testing.T) {
 	}
 
 	w.grant(t, "private", auth.Read)
-	private, err := w.env.DB.RepositoryByName(ctx, "private")
+	private, err := w.env.DB.RepositoryByName(ctx, w.env.Org.ID, "private")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +256,7 @@ func TestReadableListsWhatEachCallerMayRead(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		repos, err := w.env.DB.Repositories(ctx)
+		repos, err := w.env.DB.Repositories(ctx, w.env.Org.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -276,15 +279,15 @@ func TestReadableListsWhatEachCallerMayRead(t *testing.T) {
 	if got := names(dev); got != "private,public" {
 		t.Errorf("dev with read on private reads %q", got)
 	}
-	if got := names(auth.Principal{UserID: 999, Admin: true}); got != "private,public" {
-		t.Errorf("an admin reads %q", got)
+	if got := names(auth.Principal{UserID: 999, PlatformAdmin: true}); got != "public" {
+		t.Errorf("a platform administrator who belongs nowhere reads %q, want public", got)
 	}
 }
 
 func TestTheCallerKnowsWhatItAuthenticatedWith(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
-	token, err := w.env.Auth.CreateToken(ctx, w.userID, "ci", nil)
+	token, err := w.env.Auth.CreateToken(ctx, w.userID, w.env.Org.ID, "ci", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +324,7 @@ func TestANewPasswordEndsTheSessionsButKeepsTheTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := w.env.Auth.CreateToken(ctx, w.userID, "ci", nil)
+	token, err := w.env.Auth.CreateToken(ctx, w.userID, w.env.Org.ID, "ci", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,13 +391,13 @@ func TestASessionLastsUntilLogout(t *testing.T) {
 	}
 	w.as("", "")
 	cookie := http.Header{"Cookie": {auth.SessionCookie + "=" + session}}
-	if r := w.env.Do(t, http.MethodGet, "/repository/private/file", nil, cookie); r.Status != http.StatusOK {
+	if r := w.env.Do(t, http.MethodGet, "/repository/default/private/file", nil, cookie); r.Status != http.StatusOK {
 		t.Errorf("GET with the session cookie = %d, want 200", r.Status)
 	}
 	if err := w.env.Auth.Logout(ctx, session); err != nil {
 		t.Fatal(err)
 	}
-	if r := w.env.Do(t, http.MethodGet, "/repository/private/file", nil, cookie); r.Status != http.StatusUnauthorized {
+	if r := w.env.Do(t, http.MethodGet, "/repository/default/private/file", nil, cookie); r.Status != http.StatusUnauthorized {
 		t.Errorf("GET after logout = %d, want 401", r.Status)
 	}
 }
@@ -405,12 +408,12 @@ func TestAUserListsAndRevokesOnlyTheTokensTheyIssued(t *testing.T) {
 	w.grant(t, "private", auth.Read)
 	past := time.Now().Add(-time.Hour)
 	for name, expires := range map[string]*time.Time{"laptop": nil, "old": &past} {
-		if _, err := w.env.Auth.CreateToken(ctx, w.userID, name, expires); err != nil {
+		if _, err := w.env.Auth.CreateToken(ctx, w.userID, w.env.Org.ID, name, expires); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// A token named like a session is still a token, and a session is never one.
-	if _, err := w.env.Auth.CreateToken(ctx, w.userID, "session-ci", nil); err != nil {
+	if _, err := w.env.Auth.CreateToken(ctx, w.userID, w.env.Org.ID, "session-ci", nil); err != nil {
 		t.Fatal(err)
 	}
 	session, err := w.env.Auth.Login(ctx, "dev", "dev-password")
@@ -444,7 +447,7 @@ func TestAUserListsAndRevokesOnlyTheTokensTheyIssued(t *testing.T) {
 	}
 	w.as("", "")
 	cookie := http.Header{"Cookie": {auth.SessionCookie + "=" + session}}
-	if r := w.env.Do(t, http.MethodGet, "/repository/private/file", nil, cookie); r.Status != http.StatusOK {
+	if r := w.env.Do(t, http.MethodGet, "/repository/default/private/file", nil, cookie); r.Status != http.StatusOK {
 		t.Errorf("the session no longer works after revoking tokens: %d", r.Status)
 	}
 }

@@ -115,7 +115,9 @@ type fixture struct {
 	db    *meta.DB
 	svc   *Service
 	store int64
-	now   time.Time
+	// org is the default organization, where repo creates the repositories.
+	org int64
+	now time.Time
 }
 
 func newFixture(
@@ -127,11 +129,15 @@ func newFixture(
 		t.Fatal(err)
 	}
 	db := meta.New(pool)
-	bs, err := db.CreateBlobStore(ctx, meta.BlobStore{Name: "default", Type: "file", Config: []byte(`{"path": "` + t.TempDir() + `"}`)})
+	org, err := db.OrganizationBySlug(ctx, meta.DefaultOrganization)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{db: db, store: bs.ID, now: time.Now()}
+	bs, err := db.CreateBlobStore(ctx, meta.BlobStore{OrganizationID: org.ID, Name: "default", Type: "file", Config: []byte(`{"path": "` + t.TempDir() + `"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fixture{db: db, store: bs.ID, org: org.ID, now: time.Now()}
 	f.svc = NewService(db, &f.authz, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), testFormat{})
 	f.svc.now = func() time.Time {
 		return f.now
@@ -145,6 +151,7 @@ func (f *fixture) repo(
 ) meta.Repository {
 	t.Helper()
 	r.Format = "test"
+	r.OrganizationID = f.org
 	if r.Type != meta.Group {
 		r.BlobStoreID = f.store
 	}
@@ -340,7 +347,7 @@ func TestRouterAnswersARemoteFailureWithBadGateway(t *testing.T) {
 	f.repo(t, meta.Repository{Name: "proxy", Type: meta.Proxy, RemoteURL: rm.srv.URL})
 	srv := httptest.NewServer(f.svc.Router())
 	t.Cleanup(srv.Close)
-	resp, err := http.Get(srv.URL + "/repository/proxy/x")
+	resp, err := http.Get(srv.URL + "/repository/default/proxy/x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -455,10 +462,10 @@ func TestRouterDispatchesToTheRepositoryFormat(t *testing.T) {
 		return resp
 	}
 
-	if resp := do(http.MethodPut, "/repository/hosted/dir/file.txt", "hello"); resp.StatusCode != http.StatusCreated || !f.authz.lastWrite {
+	if resp := do(http.MethodPut, "/repository/default/hosted/dir/file.txt", "hello"); resp.StatusCode != http.StatusCreated || !f.authz.lastWrite {
 		t.Fatalf("PUT = %d, authorized as a write: %v", resp.StatusCode, f.authz.lastWrite)
 	}
-	resp := do(http.MethodGet, "/repository/hosted/dir/file.txt", "")
+	resp := do(http.MethodGet, "/repository/default/hosted/dir/file.txt", "")
 	if f.authz.lastWrite {
 		t.Error("GET authorized as a write")
 	}
@@ -469,19 +476,23 @@ func TestRouterDispatchesToTheRepositoryFormat(t *testing.T) {
 	if etag := resp.Header.Get("ETag"); !strings.HasPrefix(etag, `"2cf24dba`) {
 		t.Errorf("ETag = %q, want the sha256 of the content", etag)
 	}
-	if resp := do(http.MethodHead, "/repository/hosted/dir/file.txt", ""); resp.StatusCode != http.StatusOK || resp.ContentLength != 5 {
+	if resp := do(http.MethodHead, "/repository/default/hosted/dir/file.txt", ""); resp.StatusCode != http.StatusOK || resp.ContentLength != 5 {
 		t.Errorf("HEAD = %d, length %d", resp.StatusCode, resp.ContentLength)
 	}
-	if resp := do(http.MethodPost, "/repository/hosted/dir/file.txt", ""); resp.StatusCode != http.StatusMethodNotAllowed || resp.Header.Get("Allow") == "" {
+	if resp := do(http.MethodPost, "/repository/default/hosted/dir/file.txt", ""); resp.StatusCode != http.StatusMethodNotAllowed || resp.Header.Get("Allow") == "" {
 		t.Errorf("POST = %d, Allow %q", resp.StatusCode, resp.Header.Get("Allow"))
 	}
-	if resp := do(http.MethodDelete, "/repository/hosted/dir/file.txt", ""); resp.StatusCode != http.StatusNoContent {
+	if resp := do(http.MethodDelete, "/repository/default/hosted/dir/file.txt", ""); resp.StatusCode != http.StatusNoContent {
 		t.Errorf("DELETE = %d", resp.StatusCode)
 	}
 	for path, want := range map[string]int{
-		"/repository/unknown/file.txt": http.StatusNotFound,
-		"/repository/hosted/missing":   http.StatusNotFound,
-		"/repository/hosted/a//b":      http.StatusBadRequest,
+		"/repository/default/unknown/file.txt": http.StatusNotFound,
+		"/repository/default/hosted/missing":   http.StatusNotFound,
+		"/repository/default/hosted/a//b":      http.StatusBadRequest,
+		// The repository is reached through its organization only.
+		"/repository/hosted/dir/file.txt": http.StatusNotFound,
+		"/repository/nope/hosted/dir/x":   http.StatusNotFound,
+		"/repository/default/":            http.StatusNotFound,
 	} {
 		if resp := do(http.MethodGet, path, ""); resp.StatusCode != want {
 			t.Errorf("GET %s = %d, want %d", path, resp.StatusCode, want)
@@ -496,7 +507,7 @@ func TestRouterAnswersADenialWithItsStatus(t *testing.T) {
 	t.Cleanup(srv.Close)
 	for err, want := range map[error]int{ErrUnauthenticated: http.StatusUnauthorized, ErrForbidden: http.StatusForbidden} {
 		f.authz.err = err
-		resp, getErr := http.Get(srv.URL + "/repository/hosted/file")
+		resp, getErr := http.Get(srv.URL + "/repository/default/hosted/file")
 		if getErr != nil {
 			t.Fatal(getErr)
 		}
@@ -553,7 +564,7 @@ func TestAFetcherFormatFetchesForItsProxies(t *testing.T) {
 		want error
 	}{{nil, nil}, {ErrNotFound, ErrNotFound}, {errors.New("boom"), ErrRemote}} {
 		f.svc = NewService(f.db, &f.authz, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), fetchingFormat{err: c.err})
-		repo, err := f.db.CreateRepository(ctx, meta.Repository{Name: "proxy" + strconv.Itoa(i), Format: "fetching", Type: meta.Proxy, BlobStoreID: f.store, RemoteURL: "http://unused", MetadataMaxAge: time.Hour})
+		repo, err := f.db.CreateRepository(ctx, meta.Repository{OrganizationID: f.org, Name: "proxy" + strconv.Itoa(i), Format: "fetching", Type: meta.Proxy, BlobStoreID: f.store, RemoteURL: "http://unused", MetadataMaxAge: time.Hour})
 		if err != nil {
 			t.Fatal(err)
 		}

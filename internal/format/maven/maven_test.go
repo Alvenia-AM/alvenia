@@ -68,7 +68,7 @@ func TestDeployingToAHostedRepository(t *testing.T) {
 	env := coretest.New(t, Format{})
 	repo := env.Repository(t, meta.Repository{Name: "releases", Format: "maven2", Type: meta.Hosted})
 	put := func(p string, body string) int {
-		return env.Do(t, http.MethodPut, "/repository/releases/"+p, strings.NewReader(body), nil).Status
+		return env.Do(t, http.MethodPut, "/repository/default/releases/"+p, strings.NewReader(body), nil).Status
 	}
 	if got := put("org/example/lib/1.0/lib-1.0.jar", "jar"); got != http.StatusCreated {
 		t.Fatalf("deploy = %d", got)
@@ -76,7 +76,7 @@ func TestDeployingToAHostedRepository(t *testing.T) {
 	if got := put("org/example/lib/1.0/lib-1.0.jar", "other jar"); got != http.StatusBadRequest {
 		t.Errorf("redeploying a release = %d, want 400", got)
 	}
-	r := env.Do(t, http.MethodGet, "/repository/releases/org/example/lib/1.0/lib-1.0.jar", nil, nil)
+	r := env.Do(t, http.MethodGet, "/repository/default/releases/org/example/lib/1.0/lib-1.0.jar", nil, nil)
 	if r.Body != "jar" || r.Header.Get("Content-Type") != "application/java-archive" {
 		t.Errorf("GET = %q %s, want the first deployment", r.Body, r.Header.Get("Content-Type"))
 	}
@@ -94,7 +94,7 @@ func TestDeployingToAHostedRepository(t *testing.T) {
 	if err != nil || a.ComponentID == 0 {
 		t.Errorf("the jar is not attached to its component: %+v, %v", a, err)
 	}
-	if got := env.Do(t, http.MethodDelete, "/repository/releases/org/example/lib/1.0/lib-1.0.jar", nil, nil).Status; got != http.StatusNoContent {
+	if got := env.Do(t, http.MethodDelete, "/repository/default/releases/org/example/lib/1.0/lib-1.0.jar", nil, nil).Status; got != http.StatusNoContent {
 		t.Errorf("DELETE = %d", got)
 	}
 	if got := put("org/example/lib/1.0/lib-1.0.jar", "rebuilt"); got != http.StatusCreated {

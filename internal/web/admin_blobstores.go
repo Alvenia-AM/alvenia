@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/alvenia-am/alvenia/internal/admin"
@@ -28,12 +29,13 @@ type s3View struct {
 type blobStoreRow struct {
 	Name string
 	Type string
+	// Owner is the slug of the organization above that provides the store, of which only the name and type show;
+	// empty for one of the organization's own, which also shows its location and usage.
+	Owner string
 	// Path is the directory of a file store; S3 is nil for one.
 	Path  string
 	S3    *s3View
 	Usage meta.Usage
-	// Users are the repositories storing their files in it.
-	Users []string
 }
 
 // Location says where the blobs live, for reading.
@@ -44,13 +46,12 @@ func (b blobStoreRow) Location() string {
 	return strings.TrimSuffix(b.S3.Endpoint+"/"+b.S3.Bucket+"/"+b.S3.Prefix, "/")
 }
 
-// newBlobStoreRow describes s, what it holds and the repositories using it.
+// newBlobStoreRow describes s and what it holds.
 func newBlobStoreRow(
 	s meta.BlobStore,
 	usage meta.Usage,
-	users []string,
 ) (blobStoreRow, error) {
-	row := blobStoreRow{Name: s.Name, Type: s.Type, Usage: usage, Users: users}
+	row := blobStoreRow{Name: s.Name, Type: s.Type, Usage: usage}
 	var err error
 	if s.Type == "s3" {
 		row.S3 = &s3View{}
@@ -65,34 +66,33 @@ func newBlobStoreRow(
 	return row, err
 }
 
-// loadBlobStores describes every blob store with what it holds and the repositories using it.
+// loadBlobStores describes the blob stores the organization's repositories may use: its own with where they live
+// and what they hold, and by name and owner only those an organization above shares with it.
 func (a *Admin) loadBlobStores(
 	r *http.Request,
 ) (any, error) {
-	ctx := r.Context()
-	stores, err := a.ui.db.BlobStores(ctx)
+	ctx, o := r.Context(), org(r)
+	stores, err := a.rules.UsableBlobStores(ctx, o.ID)
 	if err != nil {
 		return nil, err
 	}
-	ids := make([]int64, 0, len(stores))
+	var own []int64
 	for _, s := range stores {
-		ids = append(ids, s.ID)
+		if s.OrganizationID == o.ID {
+			own = append(own, s.ID)
+		}
 	}
-	usage, err := a.ui.db.BlobStoreUsage(ctx, ids)
+	usage, err := a.ui.db.BlobStoreUsage(ctx, own)
 	if err != nil {
 		return nil, err
-	}
-	repos, err := a.ui.db.Repositories(ctx)
-	if err != nil {
-		return nil, err
-	}
-	users := map[int64][]string{}
-	for _, repo := range repos {
-		users[repo.BlobStoreID] = append(users[repo.BlobStoreID], repo.Name)
 	}
 	rows := make([]blobStoreRow, 0, len(stores))
 	for _, s := range stores {
-		row, err := newBlobStoreRow(s, usage[s.ID], users[s.ID])
+		if s.OrganizationID != o.ID {
+			rows = append(rows, blobStoreRow{Name: s.Name, Type: s.Type, Owner: s.Organization})
+			continue
+		}
+		row, err := newBlobStoreRow(s, usage[s.ID])
 		if err != nil {
 			return nil, err
 		}
@@ -111,8 +111,10 @@ func (a *Admin) blobStores(
 // newBlobStoreData leads the creation in two steps: the type, then the settings.
 type newBlobStoreData struct {
 	Type string
-	// Root is the directory a file store must be created in.
+	// Root is the directory a file store must be created in, the organization's folder of the blob root.
 	Root string
+	// FileStores tells whether this instance keeps files on its own disks.
+	FileStores bool
 	// Form is what a refused form sent, shown again but for the secret key.
 	Form url.Values
 }
@@ -123,9 +125,9 @@ func (a *Admin) loadNewBlobStore(
 ) (any, error) {
 	t := r.FormValue("type")
 	// A copy without the secret key, so no page can show it back.
-	data := newBlobStoreData{Form: maps.Clone(r.PostForm), Root: a.rules.BlobRoot()}
+	data := newBlobStoreData{Form: maps.Clone(r.PostForm), Root: a.rules.BlobRoot(org(r)), FileStores: a.rules.FileStores()}
 	data.Form.Del("secret_key")
-	if t == "file" || t == "s3" {
+	if t == "s3" || (t == "file" && data.FileStores) {
 		data.Type = t
 	}
 	return data, nil
@@ -157,17 +159,24 @@ func (a *Admin) createBlobStore(
 	}
 	raw, err := json.Marshal(config)
 	if err == nil {
-		_, err = a.rules.CreateBlobStore(r.Context(), meta.BlobStore{Name: name, Type: kind, Config: raw})
+		_, err = a.rules.CreateBlobStore(r.Context(), org(r), meta.BlobStore{Name: name, Type: kind, Config: raw})
 	}
-	a.answer(w, r, err, "/admin/blob-stores/"+name, "created", "admin-blob-store-new", a.loadNewBlobStore)
+	a.answer(w, r, err, blobStoresOf(r)+"/"+name, "created", "admin-blob-store-new", a.loadNewBlobStore)
 }
 
-// loadBlobStore reads the blob store named in the path.
+// blobStoresOf is the list of the blob stores of the organization of r.
+func blobStoresOf(
+	r *http.Request,
+) string {
+	return orgBase(org(r).Slug) + "blob-stores"
+}
+
+// loadBlobStore reads the blob store the organization owns under the name in the path.
 func (a *Admin) loadBlobStore(
 	r *http.Request,
 ) (any, error) {
 	ctx := r.Context()
-	s, err := a.ui.db.BlobStoreByName(ctx, r.PathValue("name"))
+	s, err := a.ui.db.BlobStoreByName(ctx, org(r).ID, r.PathValue("name"))
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +188,57 @@ func (a *Admin) loadBlobStore(
 	if err != nil {
 		return nil, err
 	}
-	return newBlobStoreRow(s, usage[s.ID], users)
+	row, err := newBlobStoreRow(s, usage[s.ID])
+	if err != nil {
+		return nil, err
+	}
+	data := blobStoreData{blobStoreRow: row, Users: users}
+	if data.Sharing, err = a.rules.BlobStoreSharingOf(ctx, org(r), s.Name); err != nil {
+		return nil, err
+	}
+	if data.Below, err = a.ui.db.OrganizationsBelow(ctx, org(r).ID); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// blobStoreData is the page of one blob store: its row, whom it serves below its organization, and the
+// organizations it may be shared with.
+type blobStoreData struct {
+	blobStoreRow
+	// Users are the repositories storing their files in it, of the organization or of one below.
+	Users   []meta.Repository
+	Sharing admin.BlobStoreSharing
+	Below   []meta.Organization
+}
+
+// SharedWith reports whether the selected sharing names the organization slug.
+func (d blobStoreData) SharedWith(
+	slug string,
+) bool {
+	return slices.Contains(d.Sharing.Organizations, slug)
+}
+
+func (a *Admin) shareBlobStore(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	name := r.PathValue("name")
+	if err := r.ParseForm(); err != nil {
+		a.ui.fail(w, r, err)
+		return
+	}
+	sharing := meta.Sharing(r.PostFormValue("sharing"))
+	var orgs []string
+	if sharing == meta.SharingSelected {
+		orgs = r.PostForm["organizations"]
+	}
+	result, err := a.rules.ShareBlobStore(r.Context(), org(r), name, sharing, orgs)
+	done := "saved"
+	if err == nil && len(result.Stranded) > 0 {
+		done = "stranded"
+	}
+	a.answer(w, r, err, blobStoresOf(r)+"/"+name, done, "admin-blob-store", a.loadBlobStore)
 }
 
 func (a *Admin) blobStore(
@@ -207,20 +266,20 @@ func (a *Admin) updateBlobStore(
 ) {
 	name := r.PathValue("name")
 	insecure := r.PostFormValue("insecure") == "on"
-	_, err := a.rules.UpdateS3BlobStore(r.Context(), name, admin.S3Settings{
+	_, err := a.rules.UpdateS3BlobStore(r.Context(), org(r), name, admin.S3Settings{
 		Region:    optional(r, "region"),
 		AccessKey: optional(r, "access_key"),
 		SecretKey: optional(r, "secret_key"),
 		Insecure:  &insecure,
 		SpoolDir:  optional(r, "spool_dir"),
 	})
-	a.answer(w, r, err, "/admin/blob-stores/"+name, "saved", "admin-blob-store", a.loadBlobStore)
+	a.answer(w, r, err, blobStoresOf(r)+"/"+name, "saved", "admin-blob-store", a.loadBlobStore)
 }
 
 func (a *Admin) deleteBlobStore(
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
-	err := a.rules.DeleteBlobStore(r.Context(), r.PathValue("name"))
-	a.answer(w, r, err, "/admin/blob-stores", "deleted", "admin-blob-store", a.loadBlobStore)
+	err := a.rules.DeleteBlobStore(r.Context(), org(r), r.PathValue("name"))
+	a.answer(w, r, err, blobStoresOf(r), "deleted", "admin-blob-store", a.loadBlobStore)
 }

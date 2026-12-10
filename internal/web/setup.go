@@ -126,7 +126,8 @@ func clientSetup(
 	base string,
 	repo meta.Repository,
 ) setup {
-	url := base + core.RoutePrefix + repo.Name + "/"
+	address := core.Address(repo.Organization, repo.Name)
+	url := base + address
 	host := hostOf(base)
 	var s setup
 	switch repo.Format {
@@ -147,7 +148,7 @@ func clientSetup(
 	case "npm":
 		s.Install = []snippet{{
 			Title: ".npmrc",
-			Code:  "registry=" + url + "\n//" + host + core.RoutePrefix + repo.Name + "/:_authToken=alv_...",
+			Code:  "registry=" + url + "\n//" + host + address + ":_authToken=alv_...",
 		}}
 		s.Publish = []snippet{{Title: "Shell", Code: "npm publish --registry " + shellArg(url)}}
 	case "pypi":
@@ -158,7 +159,7 @@ func clientSetup(
 		// twine asks for the username and the token, which then stay out of the shell history.
 		s.Publish = []snippet{{Title: "Shell", Code: "twine upload --repository-url " + shellArg(url) + " dist/*"}}
 	case "docker":
-		image := host + "/" + repo.Name
+		image := imagePrefix(host, repo)
 		s.Install = []snippet{{
 			Title: "Shell",
 			Code:  "docker login " + shellArg(host) + "\ndocker pull " + shellArg(image+"/library/alpine:3.20"),
@@ -206,10 +207,18 @@ func versionSetup(
 			if strings.HasPrefix(c.Version, "sha256:") {
 				ref = "@" + c.Version
 			}
-			out = appendCommand(out, "docker pull", hostOf(base)+"/"+repo.Name+"/"+c.Name+ref)
+			out = appendCommand(out, "docker pull", imagePrefix(hostOf(base), repo)+"/"+c.Name+ref)
 		}
 	}
 	return append(out, snippet{Title: "This file", Code: "curl -u me -O " + shellArg(download)})
+}
+
+// imagePrefix is what an image of the Docker repository is named under, the registry's host first.
+func imagePrefix(
+	host string,
+	repo meta.Repository,
+) string {
+	return host + "/" + repo.QualifiedName()
 }
 
 // appendCommand adds "command operand" to snippets, unless the operand would read as an option:
@@ -252,8 +261,11 @@ func guideFormats(
 		if !ok {
 			names = admin.StarterNames{Hosted: "files", Group: "files-all"}
 		}
-		group := clientSetup(base, meta.Repository{Name: names.Group, Format: f.format, Type: meta.Group})
-		hosted := clientSetup(base, meta.Repository{Name: names.Hosted, Format: f.format, Type: meta.Hosted})
+		example := meta.Repository{Organization: meta.DefaultOrganization, Format: f.format}
+		example.Name, example.Type = names.Group, meta.Group
+		group := clientSetup(base, example)
+		example.Name, example.Type = names.Hosted, meta.Hosted
+		hosted := clientSetup(base, example)
 		out = append(out, guideFormat{
 			Format:  f.format,
 			Label:   f.label,

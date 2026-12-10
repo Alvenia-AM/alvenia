@@ -89,11 +89,21 @@ func parsePage(
 		},
 		"path":    escapePath,
 		"section": section,
-		"adminSection": func(page string) string {
+		"adminSection": func(page string) adminSection {
 			return adminSections[page]
 		},
-		"adminMenu": func() []adminEntry {
-			return adminMenu
+		// adminMenu is the menu of the administration a page belongs to, with each entry's full address.
+		"adminMenu": func(s adminSection, org string) []adminEntry {
+			menu, base := orgMenu, orgBase(org)
+			if s.Platform {
+				menu, base = platformMenu, platformBase
+			}
+			entries := make([]adminEntry, len(menu))
+			for i, e := range menu {
+				e.URL = base + e.URL
+				entries[i] = e
+			}
+			return entries
 		},
 		"ageUnits": func() []ageUnit {
 			return ageUnits
@@ -166,7 +176,9 @@ func section(
 	switch {
 	case page == "browse" || page == "asset":
 		return "repositories"
-	case adminSections[page] != "":
+	case adminSections[page].Platform:
+		return "platform"
+	case adminSections[page].Key != "":
 		return "admin"
 	default:
 		return page
@@ -195,7 +207,7 @@ func (u *UI) Handler(
 	}
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	mux.HandleFunc("GET /{$}", u.repositories)
-	mux.HandleFunc("GET /browse/{name}/{path...}", u.browse)
+	mux.HandleFunc("GET /browse/{org}/{name}/{path...}", u.browse)
 	mux.HandleFunc("GET /search", u.search)
 	mux.HandleFunc("GET /guide", u.guide)
 	mux.HandleFunc("GET /ws", u.live)
@@ -237,6 +249,31 @@ type page struct {
 	Error string
 	// Done confirms what the form that led here did.
 	Done string
+	// Administered are the organizations the caller administers, for the menu.
+	Administered []auth.OrganizationRole
+	// Org is the organization an administration page is about; zero elsewhere.
+	Org meta.Organization
+}
+
+// newPage describes the page name for the caller of r; a failure to read what they administer only hides the
+// administration link.
+func (u *UI) newPage(
+	r *http.Request,
+	name string,
+	data any,
+) page {
+	p := u.caller(r)
+	seen, err := u.auth.Organizations(r.Context(), p)
+	if err != nil {
+		u.logger.Warn("organizations of the caller unread", "error", err)
+	}
+	var administered []auth.OrganizationRole
+	for _, o := range seen {
+		if o.Role == meta.OrgAdmin {
+			administered = append(administered, o)
+		}
+	}
+	return page{User: p, Page: name, Data: data, Administered: administered}
 }
 
 func (u *UI) render(
@@ -246,10 +283,9 @@ func (u *UI) render(
 	name string,
 	data any,
 ) {
-	p, _ := u.auth.Authenticate(r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	if err := u.pages[name].Execute(w, page{User: p, Page: name, Data: data}); err != nil {
+	if err := u.pages[name].Execute(w, u.newPage(r, name, data)); err != nil {
 		u.logger.Warn("page rendering interrupted", "page", name, "error", err)
 	}
 }

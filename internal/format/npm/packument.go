@@ -108,7 +108,7 @@ func repositoryURL(
 	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
 		scheme = "https"
 	}
-	return scheme + "://" + r.Host + core.RoutePrefix + repo.Name
+	return scheme + "://" + r.Host + strings.TrimSuffix(core.Address(repo.Organization, repo.Name), "/")
 }
 
 func readDocument(

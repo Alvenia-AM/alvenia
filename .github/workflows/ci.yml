@@ -70,7 +70,8 @@ jobs:
       - name: Test
         env:
           TEST_DATABASE_URL: postgres://alvenia@localhost:5432/alvenia?sslmode=disable
-        run: go test -race -coverprofile=coverage.out -covermode=atomic ./...
+        # Coverage counts every package a test runs, so the store code the API tests drive is covered too.
+        run: go test -race -coverpkg=./... -coverprofile=coverage.out -covermode=atomic ./...
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: coverage
@@ -114,18 +115,40 @@ jobs:
         run: go generate ./... && git status --porcelain && test -z "$(git status --porcelain)"
       - name: Lint the contract
         run: docker run --rm -v "$PWD:/spec:ro" -w /spec "$REDOCLY" lint --config .github/redocly.yaml api/openapi.yaml
-      # A breaking change of /api/v1 is refused: it needs an /api/v2.
+      # A breaking change within a stable version (/api/v1) is refused: it needs the next one. An alpha or beta, or a
+      # move to another version, has its breaking changes listed without failing.
       - name: No breaking change
         if: github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
           git fetch --depth=1 origin "$BASE_REF"
-          if git cat-file -e "FETCH_HEAD:api/openapi.yaml" 2>/dev/null; then
-            git show "FETCH_HEAD:api/openapi.yaml" > "$RUNNER_TEMP/base.yaml"
-            docker run --rm -v "$RUNNER_TEMP:/base:ro" -v "$PWD:/head:ro" "$OASDIFF" breaking /base/base.yaml /head/api/openapi.yaml --fail-on ERR
-          else
+          if ! git cat-file -e "FETCH_HEAD:api/openapi.yaml" 2>/dev/null; then
             echo "::notice::$BASE_REF has no api/openapi.yaml: no contract to compare with"
+            exit 0
+          fi
+          git show "FETCH_HEAD:api/openapi.yaml" > "$RUNNER_TEMP/base.yaml"
+          api_version() {
+            sed -n -E 's#^  - url: *"?/api/(v[0-9]+[a-z0-9]*)"?[[:space:]]*$#\1#;T;p;q' "$1"
+          }
+          base_version=$(api_version "$RUNNER_TEMP/base.yaml")
+          head_version=$(api_version api/openapi.yaml)
+          if [ -z "$head_version" ]; then
+            echo "::error::api/openapi.yaml declares no /api/<version> server"
+            exit 1
+          fi
+          oasdiff_breaking() {
+            docker run --rm -v "$RUNNER_TEMP:/base:ro" -v "$PWD:/head:ro" "$OASDIFF" breaking /base/base.yaml /head/api/openapi.yaml "$@"
+          }
+          case "$head_version" in
+            *alpha* | *beta*) reason="$head_version is a pre-release" ;;
+            *) [ -n "$base_version" ] && [ "$base_version" != "$head_version" ] && reason="$base_version becomes $head_version" ;;
+          esac
+          if [ -n "${reason:-}" ]; then
+            echo "::notice::$reason: its breaking changes are listed, not refused"
+            oasdiff_breaking
+          else
+            oasdiff_breaking --fail-on ERR
           fi
 
   vulnerabilities:

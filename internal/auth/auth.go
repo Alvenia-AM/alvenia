@@ -80,9 +80,14 @@ const (
 type Principal struct {
 	UserID   int64
 	Username string
-	Admin    bool
+	// PlatformAdmin administers the instance: organizations and accounts. It opens no repository, and a token
+	// never carries it.
+	PlatformAdmin bool
 	// Via is empty for an anonymous caller.
 	Via Credential
+	// OrganizationID limits a caller authenticated by a token to that organization and those below it;
+	// it is zero for a password or a web session.
+	OrganizationID int64
 }
 
 // Service authenticates requests against the users and tokens of the database.
@@ -103,7 +108,7 @@ func New(
 	return &Service{pool: pool, now: time.Now, verified: map[[32]byte]time.Time{}}
 }
 
-// CreateUser adds a user with a password and returns its id.
+// CreateUser adds a user with a password, administrator of the platform when admin is set, and returns its id.
 func (s *Service) CreateUser(
 	ctx context.Context,
 	username string,
@@ -118,7 +123,7 @@ func (s *Service) CreateUser(
 		return 0, err
 	}
 	var id int64
-	err = s.pool.QueryRow(ctx, `INSERT INTO users (username, password_hash, admin) VALUES ($1, $2, $3) RETURNING id`,
+	err = s.pool.QueryRow(ctx, `INSERT INTO users (username, password_hash, platform_admin) VALUES ($1, $2, $3) RETURNING id`,
 		username, hash, admin).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("create user %s: %w", username, meta.Conflict(err))
@@ -145,24 +150,29 @@ const (
 
 // Token describes an issued token, never its value.
 type Token struct {
-	Name      string
-	CreatedAt time.Time
-	ExpiresAt *time.Time
+	Name string
+	// Organization is the slug of the organization the token reaches, with those below it.
+	Organization string
+	CreatedAt    time.Time
+	ExpiresAt    *time.Time
 }
 
-// CreateToken issues a named token for a user; only its hash is stored, so the returned value is shown once.
+// CreateToken issues a named token for a user, reaching the organization orgID and those below it; only its
+// hash is stored, so the returned value is shown once.
 func (s *Service) CreateToken(
 	ctx context.Context,
 	userID int64,
+	orgID int64,
 	name string,
 	expiresAt *time.Time,
 ) (string, error) {
-	return s.createToken(ctx, userID, name, UserToken, expiresAt)
+	return s.createToken(ctx, userID, orgID, name, UserToken, expiresAt)
 }
 
 func (s *Service) createToken(
 	ctx context.Context,
 	userID int64,
+	orgID int64,
 	name string,
 	kind TokenKind,
 	expiresAt *time.Time,
@@ -172,8 +182,8 @@ func (s *Service) createToken(
 		return "", fmt.Errorf("token secret: %w", err)
 	}
 	token := TokenPrefix + base64.RawURLEncoding.EncodeToString(secret)
-	_, err := s.pool.Exec(ctx, `INSERT INTO tokens (user_id, name, kind, token_hash, expires_at) VALUES ($1, $2, $3, $4, $5)`,
-		userID, name, kind, hashToken(token), expiresAt)
+	_, err := s.pool.Exec(ctx, `INSERT INTO tokens (user_id, organization_id, name, kind, token_hash, expires_at)
+		VALUES ($1, nullif($2::bigint, 0), $3, $4, $5, $6)`, userID, orgID, name, kind, hashToken(token), expiresAt)
 	if err != nil {
 		return "", fmt.Errorf("create token %s: %w", name, meta.Conflict(err))
 	}
@@ -185,14 +195,14 @@ func (s *Service) Tokens(
 	ctx context.Context,
 	userID int64,
 ) ([]Token, error) {
-	rows, err := s.pool.Query(ctx, `SELECT name, created_at, expires_at FROM tokens
-		WHERE user_id = $1 AND kind = $2 AND (expires_at IS NULL OR expires_at > now()) ORDER BY name`, userID, UserToken)
+	rows, err := s.pool.Query(ctx, `SELECT t.name, o.slug, t.created_at, t.expires_at FROM tokens t JOIN organizations o ON o.id = t.organization_id
+		WHERE t.user_id = $1 AND t.kind = $2 AND (t.expires_at IS NULL OR t.expires_at > now()) ORDER BY t.name`, userID, UserToken)
 	if err != nil {
 		return nil, fmt.Errorf("list tokens of user %d: %w", userID, err)
 	}
 	tokens, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Token, error) {
 		var t Token
-		err := row.Scan(&t.Name, &t.CreatedAt, &t.ExpiresAt)
+		err := row.Scan(&t.Name, &t.Organization, &t.CreatedAt, &t.ExpiresAt)
 		return t, err
 	})
 	if err != nil {
@@ -291,7 +301,7 @@ func (s *Service) Permission(
 }
 
 // UpdateUser sets whether a user is an administrator and, when password is given, replaces it and ends their
-// web sessions. The last administrator cannot lose the role.
+// web sessions. The last platform administrator cannot lose the role.
 func (s *Service) UpdateUser(
 	ctx context.Context,
 	userID int64,
@@ -312,7 +322,7 @@ func (s *Service) UpdateUser(
 				return err
 			}
 		}
-		tag, err := tx.Exec(ctx, `UPDATE users SET admin = $2, password_hash = coalesce($3, password_hash) WHERE id = $1`, userID, admin, hash)
+		tag, err := tx.Exec(ctx, `UPDATE users SET platform_admin = $2, password_hash = coalesce($3, password_hash) WHERE id = $1`, userID, admin, hash)
 		if err != nil {
 			return fmt.Errorf("update user %d: %w", userID, err)
 		}
@@ -329,7 +339,7 @@ func (s *Service) UpdateUser(
 	})
 }
 
-// DeleteUser removes a user with their tokens and permissions; the last administrator cannot be deleted.
+// DeleteUser removes a user with their tokens and permissions; the last platform administrator cannot be deleted.
 func (s *Service) DeleteUser(
 	ctx context.Context,
 	userID int64,
@@ -356,7 +366,7 @@ func keepAnAdministrator(
 	tx pgx.Tx,
 	userID int64,
 ) error {
-	rows, err := tx.Query(ctx, `SELECT id FROM users WHERE admin ORDER BY id FOR UPDATE`)
+	rows, err := tx.Query(ctx, `SELECT id FROM users WHERE platform_admin ORDER BY id FOR UPDATE`)
 	if err != nil {
 		return fmt.Errorf("lock the administrators: %w", err)
 	}
@@ -365,7 +375,7 @@ func keepAnAdministrator(
 		return fmt.Errorf("lock the administrators: %w", err)
 	}
 	if len(admins) == 1 && admins[0] == userID {
-		return fmt.Errorf("%w: this user is the last administrator: make another one first", meta.ErrConflict)
+		return fmt.Errorf("%w: this user is the last platform administrator: make another one first", meta.ErrConflict)
 	}
 	return nil
 }
@@ -374,13 +384,13 @@ func keepAnAdministrator(
 func (s *Service) Users(
 	ctx context.Context,
 ) ([]Principal, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, username, admin FROM users ORDER BY username`)
+	rows, err := s.pool.Query(ctx, `SELECT id, username, platform_admin FROM users ORDER BY username`)
 	if err != nil {
 		return nil, fmt.Errorf("list users: %w", err)
 	}
 	users, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Principal, error) {
 		var p Principal
-		err := row.Scan(&p.UserID, &p.Username, &p.Admin)
+		err := row.Scan(&p.UserID, &p.Username, &p.PlatformAdmin)
 		return p, err
 	})
 	if err != nil {
@@ -395,7 +405,7 @@ func (s *Service) UserByName(
 	username string,
 ) (Principal, error) {
 	var p Principal
-	err := s.pool.QueryRow(ctx, `SELECT id, username, admin FROM users WHERE username = $1`, username).Scan(&p.UserID, &p.Username, &p.Admin)
+	err := s.pool.QueryRow(ctx, `SELECT id, username, platform_admin FROM users WHERE username = $1`, username).Scan(&p.UserID, &p.Username, &p.PlatformAdmin)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Principal{}, fmt.Errorf("user %s: %w", username, meta.ErrNotFound)
 	}
@@ -455,7 +465,7 @@ func (s *Service) Login(
 		return "", fmt.Errorf("session name: %w", err)
 	}
 	expires := s.now().Add(SessionTTL)
-	return s.createToken(ctx, p.UserID, "session-"+hex.EncodeToString(suffix), SessionToken, &expires)
+	return s.createToken(ctx, p.UserID, 0, "session-"+hex.EncodeToString(suffix), SessionToken, &expires)
 }
 
 // Logout ends a web session by deleting its token; an unknown token is not an error.
@@ -475,9 +485,11 @@ func (s *Service) byToken(
 ) (Principal, error) {
 	var p Principal
 	var kind TokenKind
-	err := s.pool.QueryRow(ctx, `SELECT u.id, u.username, u.admin, t.kind FROM tokens t JOIN users u ON u.id = t.user_id
+	// A token limited to an organization never carries the platform administrator's right.
+	err := s.pool.QueryRow(ctx, `SELECT u.id, u.username, u.platform_admin AND t.organization_id IS NULL, t.kind, coalesce(t.organization_id, 0)
+		FROM tokens t JOIN users u ON u.id = t.user_id
 		WHERE t.token_hash = $1 AND (t.expires_at IS NULL OR t.expires_at > now())`, hashToken(token)).
-		Scan(&p.UserID, &p.Username, &p.Admin, &kind)
+		Scan(&p.UserID, &p.Username, &p.PlatformAdmin, &kind, &p.OrganizationID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Principal{}, fmt.Errorf("unknown or expired token: %w", core.ErrUnauthenticated)
 	}
@@ -502,8 +514,8 @@ func (s *Service) byPassword(
 ) (Principal, error) {
 	p := Principal{Via: ByPassword}
 	var hash string
-	err := s.pool.QueryRow(ctx, `SELECT id, username, admin, password_hash FROM users WHERE username = $1`, username).
-		Scan(&p.UserID, &p.Username, &p.Admin, &hash)
+	err := s.pool.QueryRow(ctx, `SELECT id, username, platform_admin, password_hash FROM users WHERE username = $1`, username).
+		Scan(&p.UserID, &p.Username, &p.PlatformAdmin, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Principal{}, fmt.Errorf("unknown user %s: %w", username, core.ErrUnauthenticated)
 	}
@@ -548,14 +560,24 @@ func (s *Service) remember(
 	s.verified[key] = now.Add(verifiedTTL)
 }
 
-// accessQuery yields, for every repository id, what the principal ($1 admin, $2 user id) may do on it:
-// 'write', 'read' or the empty string. It is the single statement of the access rule, read by Authorize and Readable.
-const accessQuery = `SELECT r.id,
-		CASE WHEN $1 THEN 'write'
-			WHEN p.permission IS NOT NULL THEN p.permission
+// accessQuery yields, for every repository id, what the principal ($1 user id, $2 the organization a token
+// reaches or 0) may do on it: 'write', 'read' or the empty string. An administrator of the repository's
+// organization, or of one above it, writes; otherwise a permission or anonymous read decides. A token uses the
+// user's rights only within its organization and those below it, and never reads less than anonymous. Being a
+// platform administrator opens nothing. It is the single statement of the access rule, read by Authorize and Readable.
+const accessQuery = `WITH administered AS (
+			SELECT below.id FROM memberships m, organizations_below(m.organization_id) below WHERE m.user_id = $1 AND m.role = 'admin'
+		), reach AS (
+			SELECT id FROM organizations_below($2)
+		)
+	SELECT r.id,
+		CASE WHEN r.within AND r.organization_id IN (SELECT id FROM administered) THEN 'write'
+			WHEN r.within AND p.permission IS NOT NULL THEN p.permission
 			WHEN r.anonymous_read THEN 'read'
 			ELSE '' END AS access
-	FROM repositories r LEFT JOIN repository_permissions p ON p.repository_id = r.id AND p.user_id = $2`
+	FROM (SELECT id, organization_id, anonymous_read, $2::bigint = 0 OR organization_id IN (SELECT id FROM reach) AS within
+		FROM repositories) r
+	LEFT JOIN repository_permissions p ON p.repository_id = r.id AND p.user_id = $1`
 
 // Authorize implements core.Authorizer.
 func (s *Service) Authorize(
@@ -568,7 +590,7 @@ func (s *Service) Authorize(
 		return err
 	}
 	var access string
-	err = s.pool.QueryRow(r.Context(), `SELECT access FROM (`+accessQuery+`) a WHERE a.id = $3`, p.Admin, p.UserID, repo.ID).Scan(&access)
+	err = s.pool.QueryRow(r.Context(), `SELECT access FROM (`+accessQuery+`) a WHERE a.id = $3`, p.UserID, p.OrganizationID, repo.ID).Scan(&access)
 	if err != nil {
 		return fmt.Errorf("read access of %s to %s: %w", p.Username, repo.Name, err)
 	}
@@ -586,7 +608,7 @@ func (s *Service) Readable(
 	ctx context.Context,
 	p Principal,
 ) ([]int64, error) {
-	rows, err := s.pool.Query(ctx, `SELECT a.id FROM (`+accessQuery+`) a WHERE a.access <> ''`, p.Admin, p.UserID)
+	rows, err := s.pool.Query(ctx, `SELECT a.id FROM (`+accessQuery+`) a WHERE a.access <> ''`, p.UserID, p.OrganizationID)
 	if err != nil {
 		return nil, fmt.Errorf("list repositories readable by %s: %w", p.Username, err)
 	}

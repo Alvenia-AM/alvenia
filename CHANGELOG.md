@@ -9,12 +9,18 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 - API routes to read, change and delete blob stores, to change repositories, to read the permissions on a repository, to read, change and delete users, and for each user to list and revoke their own tokens. Where data lives (a blob store's location, a repository's blob store) never changes; the last administrator cannot be deleted or demoted; a new password ends the user's web sessions.
 - The API tells what each repository holds (files and their size) and each blob store (distinct blobs and their size).
 - Web administration in sections, with a side menu: repositories, blob stores and users each have a filterable list, a step-by-step creation, and a page to change or delete one, applying the same rules as the API. A refused deletion names what still depends on the object.
+- Organizations: one instance serves several, arranged in a tree, each with its repositories, blob stores, members and administrators; an administrator of an organization administers those below it, and a blob store serves the organization's repositories, and those below it that the organization shares it with (all of them, or those it chooses), under `/organizations/{org}/blob-stores/{name}/sharing`. The platform administrator creates the organizations, manages the accounts and names each organization's administrators, without reaching the repositories and blob stores of one they are not a member of. API routes under `/api/v1beta/organizations`, web administration under `/admin/<org>/` and `/platform/`.
+- `ALVENIA_FILE_BLOB_STORES` (`true` by default) allows blob stores of type file, kept in the organization's folder of `ALVENIA_BLOB_ROOT`; a hosted offer sets it to `false` to store everything in S3.
 
 ### Changed
 
 - A deletion or a revocation in the web interface asks in a dialog of the page, its button named after the action, rather than in the browser's confirmation box.
 - The outcome of a form is a toast at the bottom right, with a bar showing the time left: 5 seconds for a success, 30 for an error, which was an alert in the page; a click closes it. The address no longer carries the confirmation (`?done=`), and a reload no longer shows it again.
 - Deleting a repository that belongs to groups is no longer refused: it leaves them, their other members keeping their order.
+- **Breaking:** the API moves from `/api/v1` to `/api/v1beta`, saying what it is: a beta, which may still break, each time listed here, until it becomes the stable `/api/v1`.
+- **Breaking:** every repository address names its organization, `/repository/<org>/<name>/` and, for Docker, `<host>/<org>/<name>/<image>`; the existing repositories move to the organization `default`, so a client configured for `/repository/<name>/` must add `default/`. The repository routes of the API move under `/api/v1beta/organizations/{org}/repositories`, and an organization the caller does not administer answers 404.
+- **Breaking:** a token is issued for one organization, named by the new required field `organization`, and reaches it and those below it only; the existing tokens reach `default`. The users' `admin` role now administers the platform, not the repositories: the existing administrators also become administrators of `default`.
+- **Breaking:** a blob store belongs to an organization, its routes moving under `/api/v1beta/organizations/{org}/blob-stores`, and a new file store or spool directory is set in the organization's folder of `ALVENIA_BLOB_ROOT`; the existing blob stores go to `default` and keep their paths.
 
 ### Security
 

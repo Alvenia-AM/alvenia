@@ -4,6 +4,8 @@ package api
 
 import (
 	"context"
+
+	"github.com/alvenia-am/alvenia/internal/auth"
 )
 
 func (a *API) ListUsers(
@@ -16,9 +18,16 @@ func (a *API) ListUsers(
 	}
 	views := make(ListUsers200JSONResponse, len(users))
 	for i, u := range users {
-		views[i] = User{Username: u.Username, Admin: u.Admin}
+		views[i] = newUser(u)
 	}
 	return views, nil
+}
+
+// newUser describes a user account as the contract names it.
+func newUser(
+	u auth.Principal,
+) User {
+	return User{Username: u.Username, Admin: u.PlatformAdmin}
 }
 
 func (a *API) CreateUser(
@@ -40,7 +49,7 @@ func (a *API) GetUser(
 	if err != nil {
 		return nil, err
 	}
-	return GetUser200JSONResponse{Username: u.Username, Admin: u.Admin}, nil
+	return GetUser200JSONResponse(newUser(u)), nil
 }
 
 func (a *API) UpdateUser(
@@ -51,7 +60,7 @@ func (a *API) UpdateUser(
 	if err != nil {
 		return nil, err
 	}
-	return UpdateUser200JSONResponse{Username: u.Username, Admin: u.Admin}, nil
+	return UpdateUser200JSONResponse(newUser(u)), nil
 }
 
 func (a *API) DeleteUser(
@@ -75,7 +84,7 @@ func (a *API) ListTokens(
 	}
 	views := make(ListTokens200JSONResponse, len(tokens))
 	for i, t := range tokens {
-		views[i] = TokenInfo{Name: t.Name, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt}
+		views[i] = TokenInfo{Name: t.Name, Organization: t.Organization, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt}
 	}
 	return views, nil
 }
@@ -96,7 +105,7 @@ func (a *API) CreateToken(
 	ctx context.Context,
 	req CreateTokenRequestObject,
 ) (CreateTokenResponseObject, error) {
-	token, err := a.admin.IssueToken(ctx, principal(ctx), req.Body.Name, req.Body.ExpiresAt)
+	token, err := a.admin.IssueToken(ctx, principal(ctx), req.Body.Organization, req.Body.Name, req.Body.ExpiresAt)
 	if err != nil {
 		return nil, err
 	}

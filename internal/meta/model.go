@@ -31,18 +31,51 @@ const (
 
 // BlobStore is a configured storage backend.
 type BlobStore struct {
-	ID     int64
-	Name   string
-	Type   string
-	Config json.RawMessage
+	ID int64
+	// OrganizationID owns the blob store, which serves its repositories and those of the organizations below it.
+	OrganizationID int64
+	// Organization is the slug of the owner, read with the blob store and never written.
+	Organization string
+	Name         string
+	Type         string
+	Config       json.RawMessage
+	// Sharing says which organizations below the owner may use it.
+	Sharing Sharing
 }
 
-// Repository is a hosted, proxy or group repository of one format.
+// Sharing is which organizations below its owner a blob store serves.
+type Sharing string
+
+const (
+	// SharingNone serves the owner's repositories only.
+	SharingNone Sharing = "none"
+	// SharingAll serves every organization below the owner.
+	SharingAll Sharing = "all"
+	// SharingSelected serves the organizations the owner chose, and those below them.
+	SharingSelected Sharing = "selected"
+)
+
+// Organization isolates repositories and their members from those of other organizations; organizations form a tree.
+type Organization struct {
+	ID int64
+	// Slug names the organization in the repository addresses, unique on the instance.
+	Slug string
+	Name string
+	// ParentID is zero for a root organization.
+	ParentID int64
+	// Parent is the slug of the parent, read with the organization and never written; empty for a root.
+	Parent string
+}
+
+// Repository is a hosted, proxy or group repository of one format, in one organization.
 type Repository struct {
-	ID     int64
-	Name   string
-	Format string
-	Type   RepositoryType
+	ID             int64
+	OrganizationID int64
+	// Organization is the slug of the organization, read with the repository, never written.
+	Organization string
+	Name         string
+	Format       string
+	Type         RepositoryType
 	// BlobStoreID is zero for a group.
 	BlobStoreID int64
 	// RemoteURL is set for a proxy only.
@@ -52,6 +85,11 @@ type Repository struct {
 	AnonymousRead bool
 	// CleanupUnusedDays deletes the assets unused for that many days; zero keeps them.
 	CleanupUnusedDays int
+}
+
+// QualifiedName names the repository on the instance, organization/repository, as the queries read it.
+func (r Repository) QualifiedName() string {
+	return r.Organization + "/" + r.Name
 }
 
 // ComponentKey identifies a component (a package version) inside a repository.

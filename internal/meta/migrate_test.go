@@ -100,14 +100,18 @@ func TestSchemaRejectsInconsistentRepositories(t *testing.T) {
 	if _, err := Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO blob_stores (name, type, config) VALUES ('default', 'file', '{}')`); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO blob_stores (organization_id, name, type, config)
+		SELECT id, 'default', 'file', '{}' FROM organizations WHERE slug = 'default'`); err != nil {
 		t.Fatal(err)
 	}
+	// Every row names the default organization, so only the inconsistency under test can refuse it.
+	const org = `(SELECT id FROM organizations WHERE slug = 'default')`
 	rejected := map[string]string{
-		"group with a blob store":   `INSERT INTO repositories (name, format, type, blob_store_id) VALUES ('g', 'raw', 'group', 1)`,
-		"hosted without blob store": `INSERT INTO repositories (name, format, type) VALUES ('h', 'raw', 'hosted')`,
-		"proxy without remote":      `INSERT INTO repositories (name, format, type, blob_store_id) VALUES ('p', 'raw', 'proxy', 1)`,
-		"hosted with a remote":      `INSERT INTO repositories (name, format, type, blob_store_id, remote_url) VALUES ('h', 'raw', 'hosted', 1, 'https://x')`,
+		"group with a blob store":   `INSERT INTO repositories (organization_id, name, format, type, blob_store_id) VALUES (` + org + `, 'g', 'raw', 'group', 1)`,
+		"hosted without blob store": `INSERT INTO repositories (organization_id, name, format, type) VALUES (` + org + `, 'h', 'raw', 'hosted')`,
+		"proxy without remote":      `INSERT INTO repositories (organization_id, name, format, type, blob_store_id) VALUES (` + org + `, 'p', 'raw', 'proxy', 1)`,
+		"hosted with a remote":      `INSERT INTO repositories (organization_id, name, format, type, blob_store_id, remote_url) VALUES (` + org + `, 'h', 'raw', 'hosted', 1, 'https://x')`,
+		"no organization":           `INSERT INTO repositories (name, format, type) VALUES ('orphan', 'raw', 'group')`,
 	}
 	for name, sql := range rejected {
 		if _, err := pool.Exec(ctx, sql); err == nil {
@@ -115,9 +119,9 @@ func TestSchemaRejectsInconsistentRepositories(t *testing.T) {
 		}
 	}
 	accepted := []string{
-		`INSERT INTO repositories (name, format, type, blob_store_id) VALUES ('hosted', 'raw', 'hosted', 1)`,
-		`INSERT INTO repositories (name, format, type, blob_store_id, remote_url) VALUES ('proxy', 'raw', 'proxy', 1, 'https://x')`,
-		`INSERT INTO repositories (name, format, type) VALUES ('group', 'raw', 'group')`,
+		`INSERT INTO repositories (organization_id, name, format, type, blob_store_id) VALUES (` + org + `, 'hosted', 'raw', 'hosted', 1)`,
+		`INSERT INTO repositories (organization_id, name, format, type, blob_store_id, remote_url) VALUES (` + org + `, 'proxy', 'raw', 'proxy', 1, 'https://x')`,
+		`INSERT INTO repositories (organization_id, name, format, type) VALUES (` + org + `, 'group', 'raw', 'group')`,
 	}
 	for _, sql := range accepted {
 		if _, err := pool.Exec(ctx, sql); err != nil {

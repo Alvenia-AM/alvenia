@@ -21,6 +21,8 @@ Most of the cost is compatibility with the real clients (`mvn`, `npm`, `docker`,
 - **Formats are compile-time modules, not runtime plugins.** Each format is an internal package implementing a common `Format` interface and registered at build time. Go's `plugin` package is Linux-only and requires the exact same toolchain and dependency versions as the host binary, which rules it out for extensions.
 - **Repository named after the product** (`alvenia`), like `gitea/gitea` or `goharbor/harbor`: it holds the whole product (server, UI, deployment, client tests), not only a backend. Future tools get their own repositories next to it (`cli`, `terraform-provider-alvenia`, `docs`).
 
+- **Organizations in one instance, named in the path.** A hosted offer serves many customers, and an on-premise one splits into departments, from one deployment: organizations form a tree, an administrator of one administers those below, and an account belongs to several with a role in each. The organization is a path segment (`/repository/<org>/<name>/`), never a subdomain, so one certificate and one DNS name serve every customer and Docker image names stay valid. Each organization owns its blob stores, and decides whether they also serve the organizations below it, all or chosen ones, so a customer brings its own bucket and a ministry lends its storage to the directorates it picks; files on the server's disks are allowed on premises and refused by a hosted offer (`ALVENIA_FILE_BLOB_STORES`). The platform administrator runs organizations and accounts but reaches no organization's repositories or storage without being a member of it.
+
 ## Layout
 
 ```

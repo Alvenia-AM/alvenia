@@ -90,7 +90,7 @@ func put(
 	defer func() {
 		env.User, env.Password = user, password
 	}()
-	if r := env.Do(t, http.MethodPut, "/repository/"+path, strings.NewReader("x"), nil); r.Status != http.StatusCreated {
+	if r := env.Do(t, http.MethodPut, "/repository/default/"+path, strings.NewReader("x"), nil); r.Status != http.StatusCreated {
 		t.Fatalf("PUT %s = %d", path, r.Status)
 	}
 }
@@ -123,7 +123,7 @@ func TestTheHomePageHearsOnlyOfFilesItsVisitorMayRead(t *testing.T) {
 	time.Sleep(time.Second)
 	put(t, env, "public/news.txt")
 	msg := next(t, messages)
-	if strings.Contains(msg, "secret") || !strings.Contains(msg, "New in public: news.txt") {
+	if strings.Contains(msg, "secret") || !strings.Contains(msg, "New in default/public: news.txt") {
 		t.Errorf("anonymous heard %s", msg)
 	}
 	if !strings.Contains(msg, `hx-get="/"`) || !strings.Contains(msg, `hx-select="#home-live"`) {
@@ -133,13 +133,13 @@ func TestTheHomePageHearsOnlyOfFilesItsVisitorMayRead(t *testing.T) {
 
 func TestAFolderPageHearsOnlyOfItsOwnFolder(t *testing.T) {
 	env := newEnv(t)
-	messages := watch(t, env, "?repository=public&prefix=docs/", "admin", coretest.AdminPassword)
+	messages := watch(t, env, "?repository=default/public&prefix=docs/", "admin", coretest.AdminPassword)
 	ready(t, env, messages, "public/docs/")
 	put(t, env, "public/elsewhere.txt")
 	time.Sleep(time.Second)
 	put(t, env, "public/docs/guide.txt")
 	msg := next(t, messages)
-	if strings.Contains(msg, "elsewhere") || !strings.Contains(msg, "docs/guide.txt") || !strings.Contains(msg, `hx-get="/browse/public/docs/"`) {
+	if strings.Contains(msg, "elsewhere") || !strings.Contains(msg, "docs/guide.txt") || !strings.Contains(msg, `hx-get="/browse/default/public/docs/"`) {
 		t.Errorf("the folder page heard %s", msg)
 	}
 }

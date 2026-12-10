@@ -83,7 +83,17 @@ func (*Format) Mutable(
 	return ok && !strings.HasPrefix(ref, digestPrefix)
 }
 
-// Front serves the API root: /v2/ answers the version check, /v2/<repository>/... goes to the repository.
+// registryPath returns the absolute registry API path of rest inside repo, for Location headers; built from the
+// constant /v2/ root, it never leads off this host.
+func registryPath(
+	repo meta.Repository,
+	rest string,
+) string {
+	return "/v2/" + repo.QualifiedName() + "/" + rest
+}
+
+// Front serves the API root: /v2/ answers the version check, /v2/<organization>/<repository>/... goes to the
+// repository, so an image is named <host>/<organization>/<repository>/<image>.
 func (*Format) Front(
 	svc *core.Service,
 ) (string, http.Handler) {
@@ -95,8 +105,9 @@ func (*Format) Front(
 			_, _ = w.Write([]byte("{}"))
 			return
 		}
+		org, rest, _ := strings.Cut(rest, "/")
 		name, rest, _ := strings.Cut(rest, "/")
-		svc.Dispatch(w, r, name, rest, Name)
+		svc.Dispatch(w, r, org, name, rest, Name)
 	})
 }
 

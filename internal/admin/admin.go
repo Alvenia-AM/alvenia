@@ -94,29 +94,41 @@ func errMetadataMaxAge() error {
 
 // Admin applies the administration rules.
 type Admin struct {
-	db   *meta.DB
-	auth *auth.Service
-	svc  *core.Service
-	// blobRoot is the directory a file blob store must be created in.
-	blobRoot string
+	db      *meta.DB
+	auth    *auth.Service
+	svc     *core.Service
+	storage Storage
 }
 
-// New builds the rules over the metadata, the users and the served formats; a file blob store is created
-// only under blobRoot, and not at all when blobRoot is not an absolute path.
+// Storage is where the blob stores of the organizations may keep files on the server.
+type Storage struct {
+	// Root holds every directory written for a blob store, in one folder per organization; nothing is written
+	// when it is not an absolute path.
+	Root string
+	// FileStores allows blob stores of type file, for an installation on its own servers; an S3 store may spool
+	// under Root either way.
+	FileStores bool
+}
+
+// New builds the rules over the metadata, the users and the served formats, with what storage allows.
 func New(
 	db *meta.DB,
 	authn *auth.Service,
 	svc *core.Service,
-	blobRoot string,
+	storage Storage,
 ) *Admin {
-	return &Admin{db: db, auth: authn, svc: svc, blobRoot: filepath.Clean(blobRoot)}
+	storage.Root = filepath.Clean(storage.Root)
+	return &Admin{db: db, auth: authn, svc: svc, storage: storage}
 }
 
 // RepositorySpec describes a repository to create, by names rather than ids.
 type RepositorySpec struct {
-	Name      string
-	Format    string
-	Type      string
+	// OrganizationID is the organization the repository belongs to.
+	OrganizationID int64
+	Name           string
+	Format         string
+	Type           string
+	// BlobStore names a blob store granted to the organization or to one above it.
 	BlobStore string
 	RemoteURL string
 	// MetadataMaxAge is nil for the default.
@@ -124,6 +136,9 @@ type RepositorySpec struct {
 	AnonymousRead     bool
 	CleanupUnusedDays int
 	Members           []string
+
+	// keptStoreID is the blob store a repository already has, which a revoked grant does not take back.
+	keptStoreID int64
 }
 
 // RepositorySettings is what may change on a repository; MetadataMaxAge is nil for the default.
@@ -140,10 +155,11 @@ type RepositorySettings struct {
 // its name, format, type, blob store and members stay as they are.
 func (a *Admin) UpdateRepository(
 	ctx context.Context,
+	orgID int64,
 	name string,
 	settings RepositorySettings,
 ) (meta.Repository, error) {
-	current, err := a.db.RepositoryByName(ctx, name)
+	current, err := a.db.RepositoryByName(ctx, orgID, name)
 	if err != nil {
 		return meta.Repository{}, err
 	}
@@ -151,6 +167,7 @@ func (a *Admin) UpdateRepository(
 		return meta.Repository{}, Invalid("repository %s is %s and its type never changes", name, current.Type)
 	}
 	spec := RepositorySpec{
+		OrganizationID:    orgID,
 		Name:              current.Name,
 		Format:            current.Format,
 		Type:              string(current.Type),
@@ -158,16 +175,10 @@ func (a *Admin) UpdateRepository(
 		MetadataMaxAge:    settings.MetadataMaxAge,
 		AnonymousRead:     settings.AnonymousRead,
 		CleanupUnusedDays: current.CleanupUnusedDays,
+		keptStoreID:       current.BlobStoreID,
 	}
 	if settings.CleanupUnusedDays != nil {
 		spec.CleanupUnusedDays = *settings.CleanupUnusedDays
-	}
-	if current.Type != meta.Group {
-		store, err := a.db.BlobStore(ctx, current.BlobStoreID)
-		if err != nil {
-			return meta.Repository{}, err
-		}
-		spec.BlobStore = store.Name
 	}
 	repo, err := a.repository(ctx, spec)
 	if err != nil {
@@ -212,6 +223,7 @@ func (a *Admin) repository(
 	spec RepositorySpec,
 ) (meta.Repository, error) {
 	repo := meta.Repository{
+		OrganizationID:    spec.OrganizationID,
 		Name:              spec.Name,
 		Format:            spec.Format,
 		Type:              meta.RepositoryType(spec.Type),
@@ -241,7 +253,11 @@ func (a *Admin) repository(
 	if repo.Type == meta.Group {
 		return repo, nil
 	}
-	stores, err := a.db.BlobStores(ctx)
+	if spec.keptStoreID != 0 {
+		repo.BlobStoreID = spec.keptStoreID
+		return repo, nil
+	}
+	stores, err := a.db.UsableBlobStores(ctx, spec.OrganizationID)
 	if err != nil {
 		return repo, err
 	}
@@ -294,7 +310,8 @@ func (a *Admin) members(
 ) ([]int64, error) {
 	ids := make([]int64, 0, len(names))
 	for _, name := range names {
-		m, err := a.db.RepositoryByName(ctx, name)
+		// Looked up in the group's organization only: a repository of another one is unknown here.
+		m, err := a.db.RepositoryByName(ctx, group.OrganizationID, name)
 		if err != nil {
 			return nil, Invalid("member %s: %v", name, err)
 		}
@@ -320,12 +337,13 @@ func memberRefusal(
 	return nil
 }
 
-// Candidates names the repositories group may take as members; a group still to create has no name yet.
+// Candidates names the repositories group may take as members, in its organization; a group still to create
+// has no name yet.
 func (a *Admin) Candidates(
 	ctx context.Context,
 	group meta.Repository,
 ) ([]string, error) {
-	repos, err := a.db.Repositories(ctx)
+	repos, err := a.db.Repositories(ctx, group.OrganizationID)
 	if err != nil {
 		return nil, err
 	}
@@ -338,13 +356,14 @@ func (a *Admin) Candidates(
 	return names, nil
 }
 
-// SetMembers replaces the members of a group, in resolution order.
+// SetMembers replaces the members of a group of the organization orgID, in resolution order.
 func (a *Admin) SetMembers(
 	ctx context.Context,
+	orgID int64,
 	groupName string,
 	names []string,
 ) (meta.Repository, error) {
-	group, err := a.db.RepositoryByName(ctx, groupName)
+	group, err := a.db.RepositoryByName(ctx, orgID, groupName)
 	if err != nil {
 		return meta.Repository{}, err
 	}
@@ -362,9 +381,10 @@ func (a *Admin) SetMembers(
 // the groups it belongs to; its blobs wait for the orphan purge.
 func (a *Admin) DeleteRepository(
 	ctx context.Context,
+	orgID int64,
 	name string,
 ) error {
-	repo, err := a.db.RepositoryByName(ctx, name)
+	repo, err := a.db.RepositoryByName(ctx, orgID, name)
 	if err != nil {
 		return err
 	}
@@ -388,7 +408,8 @@ func (a *Admin) CreateUser(
 	return err
 }
 
-// UpdateUser sets whether the user called username is an administrator and, when password is given, replaces it.
+// UpdateUser sets whether the user called username is a platform administrator and, when password is given,
+// replaces it.
 func (a *Admin) UpdateUser(
 	ctx context.Context,
 	username string,
@@ -407,7 +428,7 @@ func (a *Admin) UpdateUser(
 	if err := a.auth.UpdateUser(ctx, user.UserID, isAdmin, password); err != nil {
 		return auth.Principal{}, err
 	}
-	user.Admin = isAdmin
+	user.PlatformAdmin = isAdmin
 	return user, nil
 }
 
@@ -423,11 +444,13 @@ func (a *Admin) DeleteUser(
 	return a.auth.DeleteUser(ctx, user.UserID)
 }
 
-// IssueToken checks the name and the expiry, then issues a token to the caller and returns its value.
-// Only a password or a web session may issue one: a stolen token must not outlive itself through another.
+// IssueToken checks the name and the expiry, then issues the caller a token reaching the organization slug org,
+// one they see, and those below it; it returns the token's value. Only a password or a web session may issue
+// one: a stolen token must not outlive itself through another.
 func (a *Admin) IssueToken(
 	ctx context.Context,
 	caller auth.Principal,
+	org string,
 	name string,
 	expiresAt *time.Time,
 ) (string, error) {
@@ -440,7 +463,17 @@ func (a *Admin) IssueToken(
 	if expiresAt != nil && !expiresAt.After(time.Now()) {
 		return "", Invalid("expires_at must be in the future")
 	}
-	return a.auth.CreateToken(ctx, caller.UserID, name, expiresAt)
+	seen, err := a.auth.Organizations(ctx, caller)
+	if err != nil {
+		return "", err
+	}
+	i := slices.IndexFunc(seen, func(o auth.OrganizationRole) bool {
+		return o.Slug == org
+	})
+	if i < 0 {
+		return "", Invalid("organization %q is not one of yours", org)
+	}
+	return a.auth.CreateToken(ctx, caller.UserID, seen[i].ID, name, expiresAt)
 }
 
 // starter is the public registry a starter set proxies and the prefix of its repository names.
@@ -493,6 +526,7 @@ func (a *Admin) Starter(
 // request taking a name, leaves the repositories created so far. It returns the group.
 func (a *Admin) CreateStarterSet(
 	ctx context.Context,
+	orgID int64,
 	format string,
 	blobStore string,
 ) (meta.Repository, error) {
@@ -502,11 +536,11 @@ func (a *Admin) CreateStarterSet(
 	}
 	n := st.names()
 	specs := []RepositorySpec{
-		{Name: n.Hosted, Format: format, Type: string(meta.Hosted), BlobStore: blobStore},
-		{Name: n.Proxy, Format: format, Type: string(meta.Proxy), BlobStore: blobStore, RemoteURL: st.remote},
-		{Name: n.Group, Format: format, Type: string(meta.Group), Members: []string{n.Hosted, n.Proxy}},
+		{OrganizationID: orgID, Name: n.Hosted, Format: format, Type: string(meta.Hosted), BlobStore: blobStore},
+		{OrganizationID: orgID, Name: n.Proxy, Format: format, Type: string(meta.Proxy), BlobStore: blobStore, RemoteURL: st.remote},
+		{OrganizationID: orgID, Name: n.Group, Format: format, Type: string(meta.Group), Members: []string{n.Hosted, n.Proxy}},
 	}
-	taken, err := a.db.TakenRepositoryNames(ctx, []string{n.Hosted, n.Proxy, n.Group})
+	taken, err := a.db.TakenRepositoryNames(ctx, orgID, []string{n.Hosted, n.Proxy, n.Group})
 	if err != nil {
 		return meta.Repository{}, err
 	}
@@ -522,9 +556,10 @@ func (a *Admin) CreateStarterSet(
 	return group, nil
 }
 
-// Grant gives a user read or write on a repository, both named.
+// Grant gives a member of the organization orgID read or write on one of its repositories, both named.
 func (a *Admin) Grant(
 	ctx context.Context,
+	orgID int64,
 	repository string,
 	username string,
 	p auth.Permission,
@@ -532,63 +567,83 @@ func (a *Admin) Grant(
 	if !slices.Contains(auth.Permissions, p) {
 		return Invalid("permission must be one of %v", auth.Permissions)
 	}
-	repo, user, err := a.subjects(ctx, repository, username)
+	repo, user, err := a.subjects(ctx, orgID, repository, username)
 	if err != nil {
 		return err
 	}
 	return a.auth.Grant(ctx, user.UserID, repo.ID, p)
 }
 
-// Permissions lists who holds a permission on the repository called name.
+// Permissions lists who holds a permission on the repository called name of the organization orgID.
 func (a *Admin) Permissions(
 	ctx context.Context,
+	orgID int64,
 	name string,
 ) ([]auth.UserPermission, error) {
-	repo, err := a.db.RepositoryByName(ctx, name)
+	repo, err := a.db.RepositoryByName(ctx, orgID, name)
 	if err != nil {
 		return nil, err
 	}
 	return a.auth.Permissions(ctx, repo.ID)
 }
 
-// Permission returns the permission of a user on a repository, both named, or meta.ErrNotFound.
+// Permission returns the permission of a member on a repository of the organization orgID, both named, or
+// meta.ErrNotFound.
 func (a *Admin) Permission(
 	ctx context.Context,
+	orgID int64,
 	repository string,
 	username string,
 ) (auth.Permission, error) {
-	repo, user, err := a.subjects(ctx, repository, username)
+	repo, user, err := a.subjects(ctx, orgID, repository, username)
 	if err != nil {
 		return "", err
 	}
 	return a.auth.Permission(ctx, user.UserID, repo.ID)
 }
 
-// Revoke removes the permission of a user on a repository, both named.
+// Revoke removes the permission of a member on a repository of the organization orgID, both named.
 func (a *Admin) Revoke(
 	ctx context.Context,
+	orgID int64,
 	repository string,
 	username string,
 ) error {
-	repo, user, err := a.subjects(ctx, repository, username)
+	repo, user, err := a.subjects(ctx, orgID, repository, username)
 	if err != nil {
 		return err
 	}
 	return a.auth.Revoke(ctx, user.UserID, repo.ID)
 }
 
+// subjects finds a repository of the organization orgID and a user who is a member of it; a user who is not
+// is not found either, so an organization learns nothing of the accounts outside it.
 func (a *Admin) subjects(
 	ctx context.Context,
+	orgID int64,
 	repository string,
 	username string,
 ) (meta.Repository, auth.Principal, error) {
-	repo, err := a.db.RepositoryByName(ctx, repository)
+	repo, err := a.db.RepositoryByName(ctx, orgID, repository)
 	if err != nil {
 		return meta.Repository{}, auth.Principal{}, err
 	}
-	user, err := a.auth.UserByName(ctx, username)
+	user, err := a.member(ctx, orgID, username)
 	if err != nil {
 		return meta.Repository{}, auth.Principal{}, err
 	}
 	return repo, user, nil
+}
+
+// member finds the member of the organization orgID called username.
+func (a *Admin) member(
+	ctx context.Context,
+	orgID int64,
+	username string,
+) (auth.Principal, error) {
+	m, err := a.db.MemberByName(ctx, orgID, username)
+	if err != nil {
+		return auth.Principal{}, err
+	}
+	return auth.Principal{UserID: m.UserID, Username: m.Username}, nil
 }

@@ -2,27 +2,29 @@
 openapi: 3.1.0
 info:
   title: Alvenia API
-  version: 1.0.0
+  version: 1.0.0-beta.1
   summary: Administration of an Alvenia artifact repository manager.
   description: |
-    The contract of the Alvenia REST API: the server is generated from it, and so is the Go client.
+    The contract of the Alvenia REST API: the server is generated from it, and so is the Go client. This is a beta, served under `/api/v1beta`: it may still change in incompatible ways, each one listed in the changelog, until it becomes the stable `/api/v1`.
 
-    Every operation but `getOpenAPI` needs credentials, either a user's password (HTTP Basic) or one of their tokens (Bearer). The `admin` role in an operation's security requirement means the caller must be an administrator.
+    Every operation but `getOpenAPI` needs credentials, either a user's password (HTTP Basic) or one of their tokens (Bearer). The `admin` role in an operation's security requirement means the caller must be an administrator of the platform: organizations and accounts. The operations under `/organizations/{org}/`, its repositories, members and blob stores, need an administrator of that organization or of one above it; the platform administrator is not one unless also a member, but names the members and administrators of every organization, by password only. An organization the caller does not administer answers 404, as if it did not exist.
 
     Errors are problem details (RFC 9457), served as `application/problem+json`.
   license:
     name: EUPL-1.2
     identifier: EUPL-1.2
 servers:
-  - url: /api/v1
+  - url: /api/v1beta
 security:
   - basic: [admin]
   - bearer: [admin]
 tags:
   - name: blob-stores
-    description: Where the bytes of artifacts are stored.
+    description: Where the bytes of an organization's artifacts are stored.
+  - name: organizations
+    description: Organizations, arranged in a tree, and their members.
   - name: repositories
-    description: Hosted, proxy and group repositories, their members and permissions.
+    description: Hosted, proxy and group repositories of an organization, their members and permissions.
   - name: users
     description: Users and their tokens.
   - name: meta
@@ -43,11 +45,17 @@ paths:
                 type: object
         "401":
           $ref: "#/components/responses/Unauthenticated"
-  /blob-stores:
+  /organizations/{org}/blob-stores:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationSlug"
     get:
       operationId: listBlobStores
-      summary: List the blob stores.
+      summary: List the blob stores the organization's repositories may use.
+      description: Its own, and those of the organizations above it, each naming its owner; of two with one name, the nearest serves and the other is not listed. Where a blob store lives and how it is reached are read from the organization that owns it.
       tags: [blob-stores]
+      security:
+        - basic: []
+        - bearer: []
       responses:
         "200":
           description: The blob stores, by name.
@@ -56,15 +64,21 @@ paths:
               schema:
                 type: array
                 items:
-                  $ref: "#/components/schemas/BlobStore"
+                  $ref: "#/components/schemas/BlobStoreSummary"
+        "400":
+          $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     post:
       operationId: createBlobStore
-      summary: Create a blob store.
+      summary: Create a blob store of the organization.
+      description: A file store is refused on an instance that keeps no files on its own disks; its path, like the spool directory of an S3 store, is kept inside the organization's folder of the blob root.
       tags: [blob-stores]
+      security:
+        - basic: []
+        - bearer: []
       requestBody:
         required: true
         content:
@@ -82,19 +96,23 @@ paths:
           $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
         "413":
           $ref: "#/components/responses/TooLarge"
-  /blob-stores/{name}:
+  /organizations/{org}/blob-stores/{name}:
     parameters:
+      - $ref: "#/components/parameters/OrganizationSlug"
       - $ref: "#/components/parameters/BlobStoreName"
     get:
       operationId: getBlobStore
-      summary: Read a blob store.
+      summary: Read a blob store of the organization.
       tags: [blob-stores]
+      security:
+        - basic: []
+        - bearer: []
       responses:
         "200":
           description: The blob store, its secrets left out.
@@ -106,15 +124,16 @@ paths:
           $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
     put:
       operationId: updateBlobStore
-      summary: Change the settings of an S3 blob store.
+      summary: Change the settings of an S3 blob store of the organization.
       description: Only its credentials and access settings change; where its data lives (endpoint, bucket, prefix) never does, and a file store, whose only setting is its path, is refused with 400. Every setting is replaced, except the secret key, kept when left out since it is never served.
       tags: [blob-stores]
+      security:
+        - basic: []
+        - bearer: []
       requestBody:
         required: true
         content:
@@ -132,17 +151,18 @@ paths:
           $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "413":
           $ref: "#/components/responses/TooLarge"
     delete:
       operationId: deleteBlobStore
-      summary: Delete a blob store.
-      description: Refused while a repository uses it or it still holds blobs.
+      summary: Delete a blob store of the organization.
+      description: Refused while a repository, of the organization or of one below, uses it, or while it still holds blobs.
       tags: [blob-stores]
+      security:
+        - basic: []
+        - bearer: []
       responses:
         "204":
           description: Deleted.
@@ -150,17 +170,73 @@ paths:
           $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
-  /repositories:
+  /organizations/{org}/blob-stores/{name}/sharing:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationSlug"
+      - $ref: "#/components/parameters/BlobStoreName"
+    get:
+      operationId: getBlobStoreSharing
+      summary: Read which organizations below its owner a blob store serves.
+      tags: [blob-stores]
+      security:
+        - basic: []
+        - bearer: []
+      responses:
+        "200":
+          description: The sharing, with the repositories still storing in it without leave.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlobStoreSharingState"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: setBlobStoreSharing
+      summary: Set which organizations below its owner a blob store serves.
+      description: A withdrawn share is accepted; the repositories that still store in the blob store without leave keep working and are named in still_used_by. Organizations are named for a selected sharing only, at least one, each below the owner; anything else is refused with 400.
+      tags: [blob-stores]
+      security:
+        - basic: []
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BlobStoreSharing"
+      responses:
+        "200":
+          description: The sharing, with the repositories still storing in it without leave.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlobStoreSharingState"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+  /organizations/{org}/repositories:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationSlug"
     get:
       operationId: listRepositories
-      summary: List the repositories.
+      summary: List the repositories of an organization.
       tags: [repositories]
+      security:
+        - basic: []
+        - bearer: []
       responses:
         "200":
           description: The repositories, by name.
@@ -170,14 +246,19 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/Repository"
+        "400":
+          $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     post:
       operationId: createRepository
-      summary: Create a repository.
+      summary: Create a repository in an organization.
       tags: [repositories]
+      security:
+        - basic: []
+        - bearer: []
       requestBody:
         required: true
         content:
@@ -195,19 +276,23 @@ paths:
           $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
         "413":
           $ref: "#/components/responses/TooLarge"
-  /repositories/{name}:
+  /organizations/{org}/repositories/{name}:
     parameters:
+      - $ref: "#/components/parameters/OrganizationSlug"
       - $ref: "#/components/parameters/RepositoryName"
     get:
       operationId: getRepository
       summary: Read a repository.
       tags: [repositories]
+      security:
+        - basic: []
+        - bearer: []
       responses:
         "200":
           description: The repository.
@@ -219,8 +304,6 @@ paths:
           $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
     delete:
@@ -228,6 +311,9 @@ paths:
       summary: Delete a repository and what it holds.
       description: The repository also leaves the groups it belongs to; their other members keep their order.
       tags: [repositories]
+      security:
+        - basic: []
+        - bearer: []
       responses:
         "204":
           description: Deleted.
@@ -235,8 +321,6 @@ paths:
           $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -246,6 +330,9 @@ paths:
       summary: Change the settings of a repository.
       description: Every setting its type takes is replaced. Its name, format, type and blob store never change; a group's members change through setGroupMembers.
       tags: [repositories]
+      security:
+        - basic: []
+        - bearer: []
       requestBody:
         required: true
         content:
@@ -263,19 +350,22 @@ paths:
           $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "413":
           $ref: "#/components/responses/TooLarge"
-  /repositories/{name}/members:
+  /organizations/{org}/repositories/{name}/members:
     parameters:
+      - $ref: "#/components/parameters/OrganizationSlug"
       - $ref: "#/components/parameters/RepositoryName"
     put:
       operationId: setGroupMembers
       summary: Replace the members of a group, in the order they are tried.
+      description: The members are repositories of the group's organization.
       tags: [repositories]
+      security:
+        - basic: []
+        - bearer: []
       requestBody:
         required: true
         content:
@@ -293,19 +383,21 @@ paths:
           $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "413":
           $ref: "#/components/responses/TooLarge"
-  /repositories/{name}/permissions:
+  /organizations/{org}/repositories/{name}/permissions:
     parameters:
+      - $ref: "#/components/parameters/OrganizationSlug"
       - $ref: "#/components/parameters/RepositoryName"
     get:
       operationId: listPermissions
       summary: List the users with a permission on a repository.
       tags: [repositories]
+      security:
+        - basic: []
+        - bearer: []
       responses:
         "200":
           description: The permissions, by user name.
@@ -319,18 +411,20 @@ paths:
           $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-  /repositories/{name}/permissions/{username}:
+  /organizations/{org}/repositories/{name}/permissions/{username}:
     parameters:
+      - $ref: "#/components/parameters/OrganizationSlug"
       - $ref: "#/components/parameters/RepositoryName"
       - $ref: "#/components/parameters/Username"
     get:
       operationId: getPermission
-      summary: Read the permission of a user on a repository.
+      summary: Read the permission of a member on a repository.
       tags: [repositories]
+      security:
+        - basic: []
+        - bearer: []
       responses:
         "200":
           description: The permission.
@@ -342,14 +436,15 @@ paths:
           $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
     put:
       operationId: grantPermission
-      summary: Give a user a permission on a repository, replacing the one they had.
+      summary: Give a member of the organization a permission on a repository, replacing the one they had.
       tags: [repositories]
+      security:
+        - basic: []
+        - bearer: []
       requestBody:
         required: true
         content:
@@ -363,16 +458,17 @@ paths:
           $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "413":
           $ref: "#/components/responses/TooLarge"
     delete:
       operationId: revokePermission
-      summary: Take a user's permission on a repository away.
+      summary: Take a member's permission on a repository away.
       tags: [repositories]
+      security:
+        - basic: []
+        - bearer: []
       responses:
         "204":
           description: Revoked.
@@ -380,8 +476,174 @@ paths:
           $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /organizations:
+    get:
+      operationId: listOrganizations
+      summary: List the organizations the caller sees.
+      description: Those the caller is a member of, and every one below an organization they administer; a token narrows them to what it reaches. The platform administrator sees every organization.
+      tags: [organizations]
+      security:
+        - basic: []
+        - bearer: []
+      responses:
+        "200":
+          description: The organizations, by slug.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Organization"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+    post:
+      operationId: createOrganization
+      summary: Create an organization.
+      description: A root organization is created by the platform administrator; one under a parent, by an administrator of that parent.
+      tags: [organizations]
+      security:
+        - basic: []
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OrganizationCreate"
+      responses:
+        "201":
+          description: The organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Organization"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+  /organizations/{org}:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationSlug"
+    get:
+      operationId: getOrganization
+      summary: Read an organization.
+      tags: [organizations]
+      security:
+        - basic: []
+        - bearer: []
+      responses:
+        "200":
+          description: The organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Organization"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: deleteOrganization
+      summary: Delete an organization, with its memberships and the tokens issued for it.
+      description: Refused while it has sub-organizations, repositories or blob stores. A root organization is deleted by the platform administrator; one under a parent, by an administrator of that parent. Its own administrator is refused with 403; anyone else is told it does not exist.
+      tags: [organizations]
+      security:
+        - basic: []
+        - bearer: []
+      responses:
+        "204":
+          description: Deleted.
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /organizations/{org}/members:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationSlug"
+    get:
+      operationId: listMembers
+      summary: List the members of an organization.
+      tags: [organizations]
+      security:
+        - basic: []
+        - bearer: []
+      responses:
+        "200":
+          description: The members, by user name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Member"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /organizations/{org}/members/{username}:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationSlug"
+      - $ref: "#/components/parameters/Username"
+    put:
+      operationId: setMember
+      summary: Make a user a member of the organization, or change their role.
+      description: Allowed to an administrator of the organization or of one above it, and to the platform administrator by password or web session, never through a token. Anyone else is told the organization does not exist.
+      tags: [organizations]
+      security:
+        - basic: []
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MemberRole"
+      responses:
+        "204":
+          description: Set.
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+    delete:
+      operationId: removeMember
+      summary: Take a member out of the organization, with their permissions on its repositories and the tokens they issued for it.
+      description: Allowed to the same callers as setMember; anyone else is told the organization does not exist.
+      tags: [organizations]
+      security:
+        - basic: []
+        - bearer: []
+      responses:
+        "204":
+          description: Removed.
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
   /users:
@@ -454,7 +716,7 @@ paths:
     put:
       operationId: updateUser
       summary: Change whether a user is an administrator, and optionally their password.
-      description: A new password ends the user's web sessions. The last administrator cannot lose the role.
+      description: A new password ends the user's web sessions. The last platform administrator cannot lose the role.
       tags: [users]
       requestBody:
         required: true
@@ -484,7 +746,7 @@ paths:
     delete:
       operationId: deleteUser
       summary: Delete a user, with their tokens and permissions.
-      description: The last administrator cannot be deleted.
+      description: The last platform administrator cannot be deleted.
       tags: [users]
       responses:
         "204":
@@ -596,6 +858,13 @@ components:
       required: true
       schema:
         $ref: "#/components/schemas/Name"
+    OrganizationSlug:
+      name: org
+      in: path
+      required: true
+      description: The slug of the organization.
+      schema:
+        $ref: "#/components/schemas/Name"
     TokenName:
       name: token
       in: path
@@ -687,6 +956,8 @@ components:
           enum: [file]
         config:
           $ref: "#/components/schemas/FileBlobStoreConfig"
+        organization:
+          $ref: "#/components/schemas/BlobStoreOwner"
         usage:
           $ref: "#/components/schemas/BlobStoreUsage"
     FileBlobStoreConfig:
@@ -710,8 +981,62 @@ components:
           enum: [s3]
         config:
           $ref: "#/components/schemas/S3BlobStoreConfig"
+        organization:
+          $ref: "#/components/schemas/BlobStoreOwner"
         usage:
           $ref: "#/components/schemas/BlobStoreUsage"
+    BlobStoreOwner:
+      type: string
+      readOnly: true
+      description: The slug of the organization that owns the blob store, the one a repository may use it from or below.
+    BlobStoreSummary:
+      type: object
+      additionalProperties: false
+      required: [name, type, organization]
+      description: A blob store an organization's repositories may use; what it holds is told for the organization's own only.
+      properties:
+        name:
+          $ref: "#/components/schemas/Name"
+        type:
+          type: string
+          enum: [file, s3]
+        organization:
+          $ref: "#/components/schemas/BlobStoreOwner"
+        usage:
+          $ref: "#/components/schemas/BlobStoreUsage"
+    BlobStoreSharing:
+      type: object
+      additionalProperties: false
+      required: [sharing]
+      description: Which organizations below its owner a blob store serves.
+      properties:
+        sharing:
+          type: string
+          enum: [none, all, selected]
+          description: none serves the owner alone, all every organization below it, selected the organizations listed and those below them.
+        organizations:
+          type: array
+          maxItems: 1000
+          description: For a selected sharing, the slugs of the organizations below the owner it serves; empty otherwise.
+          items:
+            $ref: "#/components/schemas/Name"
+    BlobStoreSharingState:
+      type: object
+      additionalProperties: false
+      required: [sharing, organizations, still_used_by]
+      properties:
+        sharing:
+          type: string
+          enum: [none, all, selected]
+        organizations:
+          type: array
+          items:
+            $ref: "#/components/schemas/Name"
+        still_used_by:
+          type: array
+          description: The repositories, as organization/repository, that store in the blob store though their organization may no longer use it.
+          items:
+            type: string
     BlobStoreUsage:
       type: object
       readOnly: true
@@ -1001,6 +1326,7 @@ components:
           $ref: "#/components/schemas/Name"
         admin:
           type: boolean
+          description: Administrator of the platform, which opens no repository.
     UserCreate:
       type: object
       additionalProperties: false
@@ -1037,10 +1363,13 @@ components:
           $ref: "#/components/schemas/Permission"
     TokenInfo:
       type: object
-      required: [name, created_at]
+      required: [name, organization, created_at]
       properties:
         name:
           $ref: "#/components/schemas/Name"
+        organization:
+          $ref: "#/components/schemas/Name"
+          description: The organization the token reaches, with those below it.
         created_at:
           type: string
           format: date-time
@@ -1048,13 +1377,62 @@ components:
           type: string
           format: date-time
           description: Absent when the token never expires.
+    Organization:
+      type: object
+      required: [slug, name]
+      properties:
+        slug:
+          $ref: "#/components/schemas/Name"
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        parent:
+          $ref: "#/components/schemas/Name"
+          description: The slug of the organization above it; absent for a root.
+    OrganizationCreate:
+      type: object
+      additionalProperties: false
+      required: [slug, name]
+      properties:
+        slug:
+          $ref: "#/components/schemas/Name"
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        parent:
+          $ref: "#/components/schemas/Name"
+          description: The slug of the organization to create it under; a root when absent.
+    Role:
+      type: string
+      enum: [admin, member]
+      description: An admin administers the organization and every one below it; a member sees the repositories a permission opens.
+    Member:
+      type: object
+      required: [username, role]
+      properties:
+        username:
+          $ref: "#/components/schemas/Name"
+        role:
+          $ref: "#/components/schemas/Role"
+    MemberRole:
+      type: object
+      additionalProperties: false
+      required: [role]
+      properties:
+        role:
+          $ref: "#/components/schemas/Role"
     TokenCreate:
       type: object
       additionalProperties: false
-      required: [name]
+      required: [name, organization]
       properties:
         name:
           $ref: "#/components/schemas/Name"
+        organization:
+          $ref: "#/components/schemas/Name"
+          description: The organization the token reaches, with those below it; one the caller sees.
         expires_at:
           type: string
           format: date-time

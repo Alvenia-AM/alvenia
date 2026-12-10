@@ -4,7 +4,7 @@
     <mirror>
       <id>alvenia</id>
       <mirrorOf>*</mirrorOf>
-      <url>${env.ALVENIA_URL}/repository/maven-all/</url>
+      <url>${env.ALVENIA_URL}/repository/default/maven-all/</url>
     </mirror>
   </mirrors>
   <servers>

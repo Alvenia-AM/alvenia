@@ -7,7 +7,7 @@ SPDX-License-Identifier: EUPL-1.2
 	<div class="container-xl">
 		<div class="row g-2 align-items-center">
 			<div class="col">
-				{{block "admin-trail" .}}<div class="page-pretitle">Administration</div>{{end}}
+				{{block "admin-trail" .}}<div class="page-pretitle">{{template "admin-area" .}}</div>{{end}}
 				<h2 class="page-title">{{block "admin-title" .}}{{end}}</h2>
 				{{/* The subtitle line is always there, so the header keeps one height from page to page. */}}
 				<div class="text-secondary mt-1">{{block "admin-subtitle" .}}&nbsp;{{end}}</div>
@@ -20,11 +20,19 @@ SPDX-License-Identifier: EUPL-1.2
 	<div class="container-xl">
 		<div class="row g-4">
 			<div class="col-md-3 col-xl-2">
-				<nav class="list-group list-group-transparent" aria-label="Administration">
-					{{range adminMenu}}{{$active := eq .Key $section}}
+				<nav class="list-group list-group-transparent" aria-label="{{if $section.Platform}}Platform{{else}}Administration of {{.Org.Name}}{{end}}">
+					{{range adminMenu $section .Org.Slug}}{{$active := eq .Key $section.Key}}
 					<a class="list-group-item list-group-item-action d-flex align-items-center{{if $active}} active{{end}}" href="{{.URL}}"{{if $active}} aria-current="page"{{end}}><span class="me-2">{{template "icon" .Icon}}</span>{{.Label}}</a>
 					{{end}}
 				</nav>
+				{{if and (not $section.Platform) (gt (len .Administered) 1)}}
+				<div class="subheader mt-4 mb-2">Organizations</div>
+				<nav class="list-group list-group-transparent" aria-label="Organizations">
+					{{range .Administered}}{{$current := eq .Slug $.Org.Slug}}
+					<a class="list-group-item list-group-item-action{{if $current}} active{{end}}" href="/admin/{{.Slug}}/"{{if $current}} aria-current="true"{{end}}>{{.Name}}</a>
+					{{end}}
+				</nav>
+				{{end}}
 			</div>
 			<div class="col-md-9 col-xl-10">
 				{{template "toast" (failed .Error)}}
@@ -35,6 +43,8 @@ SPDX-License-Identifier: EUPL-1.2
 	</div>
 </div>
 {{end}}
+
+{{define "admin-area"}}{{if (adminSection .Page).Platform}}Platform{{else}}Administration · {{.Org.Name}}{{end}}{{end}}
 
 {{define "store-type"}}{{if eq . "s3"}}<span class="badge bg-orange-lt">{{template "icon" "cloud"}} S3</span>{{else if eq . "file"}}<span class="badge bg-blue-lt">{{template "icon" "folder"}} File</span>{{else}}<span class="badge">{{.}}</span>{{end}}{{end}}
 

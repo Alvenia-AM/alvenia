@@ -95,7 +95,7 @@ func putManifest(
 			return
 		}
 	}
-	w.Header().Set("Location", "/v2/"+repo.Name+"/"+manifestPath(rt.Image, digest))
+	w.Header().Set("Location", registryPath(repo, manifestPath(rt.Image, digest)))
 	w.Header().Set(digestHeader, digest)
 	w.WriteHeader(http.StatusCreated)
 }

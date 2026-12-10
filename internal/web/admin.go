@@ -3,7 +3,9 @@
 package web
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"html/template"
 	"net/http"
 	"strconv"
@@ -15,8 +17,9 @@ import (
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
 
-// Admin serves the administration, one section per kind of object, each action applying the same rule as
-// its route of the REST API. It is mounted only through Handler, every route guarded by onlyAdmins.
+// Admin serves two administrations, one section per kind of object, each action applying the same rule as its
+// route of the REST API: that of an organization under /admin/<org>/, for its administrators, and that of the
+// platform under /platform/, for the platform administrator. It is mounted only through Handler.
 type Admin struct {
 	ui      *UI
 	rules   *admin.Admin
@@ -24,7 +27,7 @@ type Admin struct {
 	pages   map[string]*template.Template
 }
 
-// adminEntry is an entry of the administration menu.
+// adminEntry is an entry of an administration menu; URL is relative to the base of its administration.
 type adminEntry struct {
 	Key   string
 	URL   string
@@ -32,24 +35,38 @@ type adminEntry struct {
 	Label string
 }
 
-var adminMenu = []adminEntry{
-	{Key: "repositories", URL: "/admin/repositories", Icon: "server", Label: "Repositories"},
-	{Key: "blob-stores", URL: "/admin/blob-stores", Icon: "database", Label: "Blob stores"},
-	{Key: "users", URL: "/admin/users", Icon: "users", Label: "Users"},
+// orgMenu is the menu of an organization's administration, under /admin/<org>/.
+var orgMenu = []adminEntry{
+	{Key: "repositories", URL: "repositories", Icon: "server", Label: "Repositories"},
+	{Key: "members", URL: "members", Icon: "users", Label: "Members"},
+	{Key: "blob-stores", URL: "blob-stores", Icon: "database", Label: "Blob stores"},
 }
 
-// adminSections are the administration pages, each drawn inside the frame of admin-frame.html, with the
-// entry of the menu each belongs to.
-var adminSections = map[string]string{
-	"admin-repositories":   "repositories",
-	"admin-repository":     "repositories",
-	"admin-repository-new": "repositories",
-	"admin-blob-stores":    "blob-stores",
-	"admin-blob-store":     "blob-stores",
-	"admin-blob-store-new": "blob-stores",
-	"admin-users":          "users",
-	"admin-user":           "users",
-	"admin-user-new":       "users",
+// platformMenu is the menu of the platform's administration, under /platform/.
+var platformMenu = []adminEntry{
+	{Key: "organizations", URL: "organizations", Icon: "sitemap", Label: "Organizations"},
+	{Key: "users", URL: "users", Icon: "users", Label: "Users"},
+}
+
+// adminSection places an administration page: its administration and its entry of that menu.
+type adminSection struct {
+	Platform bool
+	Key      string
+}
+
+// adminSections are the administration pages, each drawn inside the frame of admin-frame.html.
+var adminSections = map[string]adminSection{
+	"admin-repositories":   {Key: "repositories"},
+	"admin-repository":     {Key: "repositories"},
+	"admin-repository-new": {Key: "repositories"},
+	"admin-members":        {Key: "members"},
+	"admin-organizations":  {Platform: true, Key: "organizations"},
+	"admin-blob-stores":    {Key: "blob-stores"},
+	"admin-blob-store":     {Key: "blob-stores"},
+	"admin-blob-store-new": {Key: "blob-stores"},
+	"admin-users":          {Platform: true, Key: "users"},
+	"admin-user":           {Platform: true, Key: "users"},
+	"admin-user-new":       {Platform: true, Key: "users"},
 }
 
 // NewAdmin parses the administration pages over the shared layout.
@@ -69,36 +86,49 @@ func NewAdmin(
 	return &Admin{ui: ui, rules: rules, formats: formats, pages: pages}, nil
 }
 
-// Mount adds the administration routes to mux; a page creating something lives under /admin/create/,
-// so no name of a repository, blob store or user can hide it.
+// Mount adds the administration routes to mux; a page creating something lives under create/, so no name of a
+// repository, blob store or user can hide it.
 func (a *Admin) Mount(
 	mux *http.ServeMux,
 ) {
-	mux.Handle("GET /admin/{$}", a.onlyAdmins(a.home))
+	mux.Handle("GET /admin/{$}", a.signedIn(a.home))
+	mux.Handle("GET /admin/{org}/{$}", a.orgAdmins(a.orgHome))
 
-	mux.Handle("GET /admin/repositories", a.onlyAdmins(a.repositories))
-	mux.Handle("GET /admin/create/repository", a.onlyAdmins(a.newRepository))
-	mux.Handle("POST /admin/repositories", a.onlyAdmins(a.createRepository))
-	mux.Handle("POST /admin/starter", a.onlyAdmins(a.createStarterSet))
-	mux.Handle("GET /admin/repositories/{name}", a.onlyAdmins(a.repository))
-	mux.Handle("POST /admin/repositories/{name}", a.onlyAdmins(a.updateRepository))
-	mux.Handle("POST /admin/repositories/{name}/members", a.onlyAdmins(a.setMembers))
-	mux.Handle("POST /admin/repositories/{name}/permissions", a.onlyAdmins(a.setPermission))
-	mux.Handle("POST /admin/repositories/{name}/delete", a.onlyAdmins(a.deleteRepository))
+	mux.Handle("GET /admin/{org}/repositories", a.orgAdmins(a.repositories))
+	mux.Handle("GET /admin/{org}/create/repository", a.orgAdmins(a.newRepository))
+	mux.Handle("POST /admin/{org}/repositories", a.orgAdmins(a.createRepository))
+	mux.Handle("POST /admin/{org}/starter", a.orgAdmins(a.createStarterSet))
+	mux.Handle("GET /admin/{org}/repositories/{name}", a.orgAdmins(a.repository))
+	mux.Handle("POST /admin/{org}/repositories/{name}", a.orgAdmins(a.updateRepository))
+	mux.Handle("POST /admin/{org}/repositories/{name}/members", a.orgAdmins(a.setMembers))
+	mux.Handle("POST /admin/{org}/repositories/{name}/permissions", a.orgAdmins(a.setPermission))
+	mux.Handle("POST /admin/{org}/repositories/{name}/delete", a.orgAdmins(a.deleteRepository))
 
-	mux.Handle("GET /admin/blob-stores", a.onlyAdmins(a.blobStores))
-	mux.Handle("GET /admin/create/blob-store", a.onlyAdmins(a.newBlobStore))
-	mux.Handle("POST /admin/blob-stores", a.onlyAdmins(a.createBlobStore))
-	mux.Handle("GET /admin/blob-stores/{name}", a.onlyAdmins(a.blobStore))
-	mux.Handle("POST /admin/blob-stores/{name}", a.onlyAdmins(a.updateBlobStore))
-	mux.Handle("POST /admin/blob-stores/{name}/delete", a.onlyAdmins(a.deleteBlobStore))
+	mux.Handle("GET /admin/{org}/members", a.orgAdmins(a.members))
+	mux.Handle("POST /admin/{org}/members", a.orgAdmins(a.setMember))
+	mux.Handle("POST /admin/{org}/members/{username}/delete", a.orgAdmins(a.removeMember))
 
-	mux.Handle("GET /admin/users", a.onlyAdmins(a.users))
-	mux.Handle("GET /admin/create/user", a.onlyAdmins(a.newUser))
-	mux.Handle("POST /admin/users", a.onlyAdmins(a.createUser))
-	mux.Handle("GET /admin/users/{name}", a.onlyAdmins(a.user))
-	mux.Handle("POST /admin/users/{name}", a.onlyAdmins(a.updateUser))
-	mux.Handle("POST /admin/users/{name}/delete", a.onlyAdmins(a.deleteUser))
+	mux.Handle("GET /admin/{org}/blob-stores", a.orgAdmins(a.blobStores))
+	mux.Handle("GET /admin/{org}/create/blob-store", a.orgAdmins(a.newBlobStore))
+	mux.Handle("POST /admin/{org}/blob-stores", a.orgAdmins(a.createBlobStore))
+	mux.Handle("GET /admin/{org}/blob-stores/{name}", a.orgAdmins(a.blobStore))
+	mux.Handle("POST /admin/{org}/blob-stores/{name}", a.orgAdmins(a.updateBlobStore))
+	mux.Handle("POST /admin/{org}/blob-stores/{name}/sharing", a.orgAdmins(a.shareBlobStore))
+	mux.Handle("POST /admin/{org}/blob-stores/{name}/delete", a.orgAdmins(a.deleteBlobStore))
+
+	mux.Handle("GET /platform/{$}", a.platformAdmins(a.platformHome))
+	mux.Handle("GET /platform/organizations", a.platformAdmins(a.organizations))
+	mux.Handle("POST /platform/organizations", a.platformAdmins(a.createOrganization))
+	mux.Handle("POST /platform/organizations/{org}/delete", a.platformAdmins(a.deleteOrganization))
+	mux.Handle("POST /platform/organizations/{org}/administrators", a.platformAdmins(a.nameAdministrator))
+	mux.Handle("POST /platform/organizations/{org}/administrators/{username}/delete", a.platformAdmins(a.dismissAdministrator))
+
+	mux.Handle("GET /platform/users", a.platformAdmins(a.users))
+	mux.Handle("GET /platform/create/user", a.platformAdmins(a.newUser))
+	mux.Handle("POST /platform/users", a.platformAdmins(a.createUser))
+	mux.Handle("GET /platform/users/{name}", a.platformAdmins(a.user))
+	mux.Handle("POST /platform/users/{name}", a.platformAdmins(a.updateUser))
+	mux.Handle("POST /platform/users/{name}/delete", a.platformAdmins(a.deleteUser))
 }
 
 // doneMessages are the confirmations a successful form leaves for the next page; the cookie carries a key, and
@@ -109,31 +139,110 @@ var doneMessages = map[string]string{
 	"deleted":    "Deleted.",
 	"members":    "Members saved.",
 	"permission": "Permission saved.",
+	"stranded":   "Sharing saved. Some repositories still store here without leave: see below.",
 	"starter":    "Hosted, proxy and group repositories created.",
 	"revoked":    "Token revoked.",
 }
 
-// home opens the administration on its first section.
+// home opens the administration of the first organization the caller administers, else the platform's for its
+// administrator, or tells there is none.
 func (a *Admin) home(
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
-	http.Redirect(w, r, adminMenu[0].URL, http.StatusSeeOther)
+	p := a.ui.newPage(r, "", nil)
+	switch {
+	case len(p.Administered) > 0:
+		http.Redirect(w, r, orgBase(p.Administered[0].Slug)+orgMenu[0].URL, http.StatusSeeOther)
+	case p.User.PlatformAdmin:
+		http.Redirect(w, r, platformBase+platformMenu[0].URL, http.StatusSeeOther)
+	default:
+		a.ui.fail(w, r, fmt.Errorf("%s administers no organization: %w", p.User.Username, core.ErrForbidden))
+	}
 }
 
-func (a *Admin) onlyAdmins(
+// orgHome opens an organization's administration on its first section.
+func (a *Admin) orgHome(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	http.Redirect(w, r, orgBase(org(r).Slug)+orgMenu[0].URL, http.StatusSeeOther)
+}
+
+// platformHome opens the platform's administration on its first section.
+func (a *Admin) platformHome(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	http.Redirect(w, r, platformBase+platformMenu[0].URL, http.StatusSeeOther)
+}
+
+// orgBase is where the administration of the organization slug lives.
+func orgBase(
+	slug string,
+) string {
+	return "/admin/" + slug + "/"
+}
+
+// platformBase is where the administration of the platform lives.
+const platformBase = "/platform/"
+
+func (a *Admin) signedIn(
 	h http.HandlerFunc,
 ) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p := a.ui.caller(r)
-		switch {
-		case p.UserID == 0:
+		if a.ui.caller(r).UserID == 0 {
 			a.ui.fail(w, r, core.ErrUnauthenticated)
-		case !p.Admin:
-			a.ui.fail(w, r, core.ErrForbidden)
-		default:
-			h(w, r)
+			return
 		}
+		h(w, r)
+	})
+}
+
+type orgKey struct{}
+
+// orgAdmins serves h to an administrator of the organization the path names, which h reads with org; any
+// other caller is told it does not exist, as an organization that does not.
+func (a *Admin) orgAdmins(
+	h http.HandlerFunc,
+) http.Handler {
+	return a.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		o, err := a.rules.Organization(r.Context(), r.PathValue("org"))
+		if err != nil {
+			a.ui.fail(w, r, err)
+			return
+		}
+		ok, err := a.ui.auth.Administers(r.Context(), a.ui.caller(r), o.ID)
+		if err != nil {
+			a.ui.fail(w, r, err)
+			return
+		}
+		if !ok {
+			a.ui.fail(w, r, meta.ErrNotFound)
+			return
+		}
+		h(w, r.WithContext(context.WithValue(r.Context(), orgKey{}, o)))
+	})
+}
+
+// org is the organization orgAdmins found for the request.
+func org(
+	r *http.Request,
+) meta.Organization {
+	o, _ := r.Context().Value(orgKey{}).(meta.Organization)
+	return o
+}
+
+// platformAdmins serves h to the platform administrator signed in, not through a token.
+func (a *Admin) platformAdmins(
+	h http.HandlerFunc,
+) http.Handler {
+	return a.signedIn(func(w http.ResponseWriter, r *http.Request) {
+		if !a.ui.caller(r).PlatformAdmin {
+			a.ui.fail(w, r, core.ErrForbidden)
+			return
+		}
+		h(w, r)
 	})
 }
 
@@ -154,7 +263,10 @@ func (a *Admin) show(
 		a.ui.fail(w, r, err)
 		return
 	}
-	p := page{User: a.ui.caller(r), Page: name, Data: data, Error: refused, Done: takeDone(w, r)}
+	p := a.ui.newPage(r, name, data)
+	p.Error = refused
+	p.Done = takeDone(w, r)
+	p.Org = org(r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	if err := a.pages[name].Execute(w, p); err != nil {

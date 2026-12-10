@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/alvenia-am/alvenia/internal/admin"
 	"github.com/alvenia-am/alvenia/internal/config"
 	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/format/maven"
@@ -74,7 +75,8 @@ func serveListener(
 	}
 	// The live updates end with this context, which a failed HTTP server cancels too, not only a signal.
 	live, stopLive := context.WithCancel(ctx)
-	srv, err := server.New(live, pool, client, logger, cfg.BlobRoot, raw.Format{}, maven.Format{}, npm.Format{}, docker, pypi.Format{})
+	storage := admin.Storage{Root: cfg.BlobRoot, FileStores: cfg.FileBlobStores}
+	srv, err := server.New(live, pool, client, logger, storage, raw.Format{}, maven.Format{}, npm.Format{}, docker, pypi.Format{})
 	if err != nil {
 		stopLive()
 		_ = ln.Close()

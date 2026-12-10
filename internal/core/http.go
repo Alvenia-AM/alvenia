@@ -12,27 +12,39 @@ import (
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
 
-// RoutePrefix is where repositories are served: /repository/<name>/<path>.
+// RoutePrefix is where repositories are served: /repository/<organization>/<name>/<path>.
 const RoutePrefix = "/repository/"
 
-// Router dispatches /repository/<name>/... to the format of the named repository.
+// Address is the server-relative path, ending with a slash, under which clients reach the repository repo of
+// the organization org.
+func Address(
+	org string,
+	repo string,
+) string {
+	return RoutePrefix + org + "/" + repo + "/"
+}
+
+// Router dispatches /repository/<organization>/<name>/... to the format of the named repository.
 func (s *Service) Router() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		name, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, RoutePrefix), "/")
-		s.Dispatch(w, r, name, rest, "")
+		org, after, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, RoutePrefix), "/")
+		name, rest, _ := strings.Cut(after, "/")
+		s.Dispatch(w, r, org, name, rest, "")
 	})
 }
 
-// Dispatch authorizes r on the named repository and hands it to the repository's format, with the
-// request path made relative to the repository. A non-empty format restricts the repositories reachable.
+// Dispatch authorizes r on the repository name of the organization org and hands it to the repository's
+// format, with the request path made relative to the repository. A non-empty format restricts the
+// repositories reachable.
 func (s *Service) Dispatch(
 	w http.ResponseWriter,
 	r *http.Request,
+	org string,
 	name string,
 	rest string,
 	format string,
 ) {
-	repo, err := s.db.RepositoryByName(r.Context(), name)
+	repo, err := s.db.RepositoryAt(r.Context(), org, name)
 	if errors.Is(err, meta.ErrNotFound) || (err == nil && format != "" && repo.Format != format) {
 		http.Error(w, "repository not found", http.StatusNotFound)
 		return

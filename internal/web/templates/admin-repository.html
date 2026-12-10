@@ -2,9 +2,9 @@
 SPDX-License-Identifier: EUPL-1.2
 */ -}}
 {{define "title"}}{{.Data.Name}} - Repositories - Administration - Alvenia{{end}}
-{{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="Breadcrumb"><li class="breadcrumb-item">Administration</li><li class="breadcrumb-item"><a href="/admin/repositories">Repositories</a></li></ol>{{end}}
+{{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="Breadcrumb"><li class="breadcrumb-item">{{template "admin-area" .}}</li><li class="breadcrumb-item"><a href="/admin/{{$.Org.Slug}}/repositories">Repositories</a></li></ol>{{end}}
 {{define "admin-title"}}{{.Data.Name}} {{template "type-badge" .Data.Type}}{{end}}
-{{define "admin-actions"}}<a class="btn btn-outline-primary" href="/browse/{{.Data.Name}}/">{{template "icon" "folder"}} Browse</a>{{end}}
+{{define "admin-actions"}}<a class="btn btn-outline-primary" href="/browse/{{$.Org.Slug}}/{{.Data.Name}}/">{{template "icon" "folder"}} Browse</a>{{end}}
 {{define "admin-body"}}
 {{with .Data}}
 <div class="row row-cards">
@@ -15,15 +15,15 @@ SPDX-License-Identifier: EUPL-1.2
 				<dl class="row mb-0">
 					<dt class="col-sm-4">Format</dt><dd class="col-sm-8"><span class="text-secondary me-1">{{template "icon" (formatIcon .Format)}}</span>{{.Format}}</dd>
 					<dt class="col-sm-4">URL</dt><dd class="col-sm-8"><code>{{.URL}}</code> <button type="button" class="btn btn-ghost-secondary btn-sm" data-copy="{{.URL}}">{{template "icon" "copy"}} Copy<span class="visually-hidden"> the URL</span></button></dd>
-					{{if .BlobStore}}<dt class="col-sm-4">Blob store</dt><dd class="col-sm-8"><a href="/admin/blob-stores/{{.BlobStore}}">{{.BlobStore}}</a></dd>{{end}}
+					{{if .BlobStore}}<dt class="col-sm-4">Blob store</dt><dd class="col-sm-8">{{.BlobStore}}</dd>{{end}}
 					{{with .Usage}}<dt class="col-sm-4">Holds</dt><dd class="col-sm-8">{{count .Count "file"}}, {{size .Bytes}}</dd>{{end}}
 					{{if .CleanupUnusedDays}}<dt class="col-sm-4">Cleanup</dt><dd class="col-sm-8">files unused for {{count .CleanupDays "day"}} are deleted (set through the API)</dd>{{end}}
-					{{with .Groups}}<dt class="col-sm-4">Member of</dt><dd class="col-sm-8">{{range $i, $g := .}}{{if $i}}, {{end}}<a href="/admin/repositories/{{$g}}">{{$g}}</a>{{end}}</dd>{{end}}
+					{{with .Groups}}<dt class="col-sm-4">Member of</dt><dd class="col-sm-8">{{range $i, $g := .}}{{if $i}}, {{end}}<a href="/admin/{{$.Org.Slug}}/repositories/{{$g}}">{{$g}}</a>{{end}}</dd>{{end}}
 				</dl>
 			</div>
 		</div>
 
-		<form class="card mb-4" method="post" action="/admin/repositories/{{.Name}}">
+		<form class="card mb-4" method="post" action="/admin/{{$.Org.Slug}}/repositories/{{.Name}}">
 			<div class="card-header"><h3 class="card-title">Settings</h3></div>
 			<div class="card-body">
 				<div class="row g-3">
@@ -47,7 +47,7 @@ SPDX-License-Identifier: EUPL-1.2
 		</form>
 
 		{{if eq .Type "group"}}
-		<form class="card mb-4" method="post" action="/admin/repositories/{{.Name}}/members">
+		<form class="card mb-4" method="post" action="/admin/{{$.Org.Slug}}/repositories/{{.Name}}/members">
 			<div class="card-header"><h3 class="card-title">Members</h3></div>
 			<div class="card-body">
 				<label class="form-label required">Members, in order <input class="form-control" name="members" value="{{range $i, $m := .Members}}{{if $i}}, {{end}}{{$m}}{{end}}" required></label>
@@ -70,10 +70,10 @@ SPDX-License-Identifier: EUPL-1.2
 					<tbody>
 						{{range .Permissions}}
 						<tr>
-							<td><a href="/admin/users/{{.Username}}">{{.Username}}</a></td>
+							<td>{{.Username}}</td>
 							<td>{{.Permission}}</td>
 							<td>
-								<form method="post" action="/admin/repositories/{{$.Data.Name}}/permissions" data-confirm="Revoke the permission of {{.Username}} on {{$.Data.Name}}?">
+								<form method="post" action="/admin/{{$.Org.Slug}}/repositories/{{$.Data.Name}}/permissions" data-confirm="Revoke the permission of {{.Username}} on {{$.Data.Name}}?">
 									<input type="hidden" name="username" value="{{.Username}}">
 									<input type="hidden" name="permission" value="none">
 									<button type="submit" class="btn btn-ghost-danger btn-sm">{{template "icon" "trash"}} Revoke<span class="visually-hidden"> {{.Username}}</span></button>
@@ -88,7 +88,7 @@ SPDX-License-Identifier: EUPL-1.2
 			<div class="card-body text-secondary">Only administrators{{if .AnonymousRead}}, and anonymous readers,{{end}} reach it.</div>
 			{{end}}
 			{{if .Users}}
-			<form class="card-footer" method="post" action="/admin/repositories/{{.Name}}/permissions">
+			<form class="card-footer" method="post" action="/admin/{{$.Org.Slug}}/repositories/{{.Name}}/permissions">
 				<div class="row g-2 align-items-end">
 					<div class="col"><label class="form-label" for="grant-username">User</label><select class="form-select" id="grant-username" name="username">{{range .Users}}<option>{{.}}</option>{{end}}</select></div>
 					<div class="col"><label class="form-label" for="grant-permission">Permission</label><select class="form-select" id="grant-permission" name="permission">{{range .Levels}}<option>{{.}}</option>{{end}}</select></div>
@@ -102,7 +102,7 @@ SPDX-License-Identifier: EUPL-1.2
 			<div class="card-header"><h3 class="card-title text-danger">Delete the repository</h3></div>
 			<div class="card-body">
 				<p class="text-secondary">{{if eq .Type "group"}}The repositories it groups stay as they are.{{else}}Its files go with it; the blobs no other repository uses are purged by the worker.{{end}}{{template "leaves" .Groups}} This cannot be undone.</p>
-				<form method="post" action="/admin/repositories/{{.Name}}/delete" data-confirm="Delete the repository {{.Name}}{{with .Usage}} and its {{count .Count "file"}}{{end}}?{{template "leaves" .Groups}} This cannot be undone.">
+				<form method="post" action="/admin/{{$.Org.Slug}}/repositories/{{.Name}}/delete" data-confirm="Delete the repository {{.Name}}{{with .Usage}} and its {{count .Count "file"}}{{end}}?{{template "leaves" .Groups}} This cannot be undone.">
 					<button type="submit" class="btn btn-danger">{{template "icon" "trash"}} Delete {{.Name}}</button>
 				</form>
 			</div>

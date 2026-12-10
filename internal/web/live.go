@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,7 +27,8 @@ const (
 	liveLifetime = 10 * time.Minute
 )
 
-// liveView is the page a connection refreshes: Repository and Prefix are set on a folder page only.
+// liveView is the page a connection refreshes: Repository, as organization/repository, and Prefix are set on a
+// folder page only.
 type liveView struct {
 	Repository string
 	Prefix     string
@@ -47,7 +47,8 @@ func (v liveView) url() string {
 	if v.Repository == "" {
 		return "/"
 	}
-	return "/browse/" + url.PathEscape(v.Repository) + "/" + escapePath(v.Prefix)
+	// Repository is organization/repository, two segments that each stay escaped.
+	return "/browse/" + escapePath(v.Repository) + "/" + escapePath(v.Prefix)
 }
 
 func (v liveView) region() string {

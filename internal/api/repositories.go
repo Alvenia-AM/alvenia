@@ -40,7 +40,7 @@ func view(
 		Format:        Format(repo.Format),
 		Type:          RepositoryType(repo.Type),
 		AnonymousRead: repo.AnonymousRead,
-		Url:           core.RoutePrefix + repo.Name + "/",
+		Url:           core.Address(repo.Organization, repo.Name),
 	}
 	if repo.Type == meta.Proxy {
 		age := int(repo.MetadataMaxAge / time.Second)
@@ -68,13 +68,17 @@ func view(
 
 func (a *API) ListRepositories(
 	ctx context.Context,
-	_ ListRepositoriesRequestObject,
+	req ListRepositoriesRequestObject,
 ) (ListRepositoriesResponseObject, error) {
-	repos, err := a.db.Repositories(ctx)
+	o, err := a.administered(ctx, req.Org)
 	if err != nil {
 		return nil, err
 	}
-	members, err := a.db.GroupMemberNames(ctx)
+	repos, err := a.db.Repositories(ctx, o.ID)
+	if err != nil {
+		return nil, err
+	}
+	members, err := a.db.GroupMemberNames(ctx, o.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -101,19 +105,24 @@ func (a *API) GetRepository(
 	ctx context.Context,
 	req GetRepositoryRequestObject,
 ) (GetRepositoryResponseObject, error) {
-	v, err := a.repository(ctx, req.Name)
+	o, err := a.administered(ctx, req.Org)
+	if err != nil {
+		return nil, err
+	}
+	v, err := a.repository(ctx, o.ID, req.Name)
 	if err != nil {
 		return nil, err
 	}
 	return GetRepository200JSONResponse(v), nil
 }
 
-// repository describes the repository called name.
+// repository describes the repository called name of the organization orgID.
 func (a *API) repository(
 	ctx context.Context,
+	orgID int64,
 	name string,
 ) (Repository, error) {
-	repo, err := a.db.RepositoryByName(ctx, name)
+	repo, err := a.db.RepositoryByName(ctx, orgID, name)
 	if err != nil {
 		return Repository{}, err
 	}
@@ -142,15 +151,20 @@ func (a *API) CreateRepository(
 	ctx context.Context,
 	req CreateRepositoryRequestObject,
 ) (CreateRepositoryResponseObject, error) {
+	o, err := a.administered(ctx, req.Org)
+	if err != nil {
+		return nil, err
+	}
 	spec, err := repositorySpec(*req.Body)
 	if err != nil {
 		return nil, err
 	}
+	spec.OrganizationID = o.ID
 	created, err := a.admin.CreateRepository(ctx, spec)
 	if err != nil {
 		return nil, err
 	}
-	v, err := a.repository(ctx, created.Name)
+	v, err := a.repository(ctx, o.ID, created.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -210,14 +224,18 @@ func (a *API) UpdateRepository(
 	ctx context.Context,
 	req UpdateRepositoryRequestObject,
 ) (UpdateRepositoryResponseObject, error) {
+	o, err := a.administered(ctx, req.Org)
+	if err != nil {
+		return nil, err
+	}
 	settings, err := repositorySettings(*req.Body)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := a.admin.UpdateRepository(ctx, req.Name, settings); err != nil {
+	if _, err := a.admin.UpdateRepository(ctx, o.ID, req.Name, settings); err != nil {
 		return nil, err
 	}
-	v, err := a.repository(ctx, req.Name)
+	v, err := a.repository(ctx, o.ID, req.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +289,11 @@ func (a *API) ListPermissions(
 	ctx context.Context,
 	req ListPermissionsRequestObject,
 ) (ListPermissionsResponseObject, error) {
-	perms, err := a.admin.Permissions(ctx, req.Name)
+	o, err := a.administered(ctx, req.Org)
+	if err != nil {
+		return nil, err
+	}
+	perms, err := a.admin.Permissions(ctx, o.ID, req.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +308,11 @@ func (a *API) GetPermission(
 	ctx context.Context,
 	req GetPermissionRequestObject,
 ) (GetPermissionResponseObject, error) {
-	p, err := a.admin.Permission(ctx, req.Name, req.Username)
+	o, err := a.administered(ctx, req.Org)
+	if err != nil {
+		return nil, err
+	}
+	p, err := a.admin.Permission(ctx, o.ID, req.Name, req.Username)
 	if err != nil {
 		return nil, err
 	}
@@ -308,11 +334,15 @@ func (a *API) SetGroupMembers(
 	ctx context.Context,
 	req SetGroupMembersRequestObject,
 ) (SetGroupMembersResponseObject, error) {
-	group, err := a.admin.SetMembers(ctx, req.Name, req.Body.Members)
+	o, err := a.administered(ctx, req.Org)
 	if err != nil {
 		return nil, err
 	}
-	v, err := a.repository(ctx, group.Name)
+	group, err := a.admin.SetMembers(ctx, o.ID, req.Name, req.Body.Members)
+	if err != nil {
+		return nil, err
+	}
+	v, err := a.repository(ctx, o.ID, group.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -323,7 +353,11 @@ func (a *API) DeleteRepository(
 	ctx context.Context,
 	req DeleteRepositoryRequestObject,
 ) (DeleteRepositoryResponseObject, error) {
-	if err := a.admin.DeleteRepository(ctx, req.Name); err != nil {
+	o, err := a.administered(ctx, req.Org)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.admin.DeleteRepository(ctx, o.ID, req.Name); err != nil {
 		return nil, err
 	}
 	return DeleteRepository204Response{}, nil
@@ -333,7 +367,11 @@ func (a *API) GrantPermission(
 	ctx context.Context,
 	req GrantPermissionRequestObject,
 ) (GrantPermissionResponseObject, error) {
-	if err := a.admin.Grant(ctx, req.Name, req.Username, auth.Permission(req.Body.Permission)); err != nil {
+	o, err := a.administered(ctx, req.Org)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.admin.Grant(ctx, o.ID, req.Name, req.Username, auth.Permission(req.Body.Permission)); err != nil {
 		return nil, err
 	}
 	return GrantPermission204Response{}, nil
@@ -343,7 +381,11 @@ func (a *API) RevokePermission(
 	ctx context.Context,
 	req RevokePermissionRequestObject,
 ) (RevokePermissionResponseObject, error) {
-	if err := a.admin.Revoke(ctx, req.Name, req.Username); err != nil {
+	o, err := a.administered(ctx, req.Org)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.admin.Revoke(ctx, o.ID, req.Name, req.Username); err != nil {
 		return nil, err
 	}
 	return RevokePermission204Response{}, nil
