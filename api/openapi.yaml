@@ -1130,6 +1130,14 @@ components:
           $ref: "#/components/schemas/AnonymousRead"
         cleanup_unused_days:
           $ref: "#/components/schemas/CleanupUnusedDays"
+        max_upload_bytes:
+          $ref: "#/components/schemas/MaxUploadBytes"
+        upload_limit_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          readOnly: true
+          description: The size an upload to a hosted repository may reach, its own limit or its format's default, capped by the instance's ceiling.
         members:
           type: array
           items:
@@ -1186,6 +1194,8 @@ components:
           $ref: "#/components/schemas/AnonymousRead"
         cleanup_unused_days:
           $ref: "#/components/schemas/CleanupUnusedDays"
+        max_upload_bytes:
+          $ref: "#/components/schemas/MaxUploadBytes"
     ProxyRepositoryCreate:
       type: object
       additionalProperties: false
@@ -1252,6 +1262,8 @@ components:
           $ref: "#/components/schemas/AnonymousRead"
         cleanup_unused_days:
           $ref: "#/components/schemas/CleanupUnusedDays"
+        max_upload_bytes:
+          $ref: "#/components/schemas/MaxUploadBytes"
     ProxyRepositoryUpdate:
       type: object
       additionalProperties: false
@@ -1287,6 +1299,11 @@ components:
       minimum: 0
       maximum: 36500
       description: Assets not downloaded for this many days are deleted; none are when absent or 0.
+    MaxUploadBytes:
+      type: integer
+      format: int64
+      minimum: 0
+      description: The size an upload to a hosted repository may reach, a Docker layer counted over all its chunks; past it, the upload is answered 413. 0 or absent, in a creation or in an update, leaves the format's default, which upload_limit_bytes tells. A new value past the ceiling of the instance is refused (400).
     RemoteUrl:
       type: string
       format: uri

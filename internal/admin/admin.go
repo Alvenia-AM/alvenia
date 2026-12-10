@@ -108,6 +108,8 @@ type Storage struct {
 	// FileStores allows blob stores of type file, for an installation on its own servers; an S3 store may spool
 	// under Root either way.
 	FileStores bool
+	// MaxUpload is the most a repository's upload limit may be set to; zero sets no ceiling.
+	MaxUpload int64
 }
 
 // New builds the rules over the metadata, the users and the served formats, with what storage allows.
@@ -135,10 +137,14 @@ type RepositorySpec struct {
 	MetadataMaxAge    *time.Duration
 	AnonymousRead     bool
 	CleanupUnusedDays int
-	Members           []string
+	// MaxUploadBytes bounds an upload to a hosted repository; zero leaves the format's default.
+	MaxUploadBytes int64
+	Members        []string
 
 	// keptStoreID is the blob store a repository already has, which a revoked grant does not take back.
 	keptStoreID int64
+	// keptUploadLimit is the limit a repository already has, which a ceiling lowered since does not take back.
+	keptUploadLimit int64
 }
 
 // RepositorySettings is what may change on a repository; MetadataMaxAge is nil for the default.
@@ -149,6 +155,8 @@ type RepositorySettings struct {
 	AnonymousRead  bool
 	// CleanupUnusedDays is nil to keep the stored cleanup.
 	CleanupUnusedDays *int
+	// MaxUploadBytes is nil to keep the stored upload limit, and zero for the format's default.
+	MaxUploadBytes *int64
 }
 
 // UpdateRepository replaces the settings of the repository called name, checked by the rules of its creation;
@@ -175,10 +183,15 @@ func (a *Admin) UpdateRepository(
 		MetadataMaxAge:    settings.MetadataMaxAge,
 		AnonymousRead:     settings.AnonymousRead,
 		CleanupUnusedDays: current.CleanupUnusedDays,
+		MaxUploadBytes:    current.MaxUploadBytes,
 		keptStoreID:       current.BlobStoreID,
+		keptUploadLimit:   current.MaxUploadBytes,
 	}
 	if settings.CleanupUnusedDays != nil {
 		spec.CleanupUnusedDays = *settings.CleanupUnusedDays
+	}
+	if settings.MaxUploadBytes != nil {
+		spec.MaxUploadBytes = *settings.MaxUploadBytes
 	}
 	repo, err := a.repository(ctx, spec)
 	if err != nil {
@@ -231,6 +244,7 @@ func (a *Admin) repository(
 		MetadataMaxAge:    DefaultMetadataMaxAge,
 		AnonymousRead:     spec.AnonymousRead,
 		CleanupUnusedDays: spec.CleanupUnusedDays,
+		MaxUploadBytes:    spec.MaxUploadBytes,
 	}
 	if !ValidName(spec.Name) {
 		return repo, Invalid("name %q must match %s", spec.Name, NamePattern)
@@ -240,6 +254,9 @@ func (a *Admin) repository(
 	}
 	if spec.CleanupUnusedDays < 0 || spec.CleanupUnusedDays > MaxCleanupUnusedDays {
 		return repo, Invalid("cleanup_unused_days must be from 0 to %d", MaxCleanupUnusedDays)
+	}
+	if err := a.checkUploadLimit(spec); err != nil {
+		return repo, err
 	}
 	if spec.MetadataMaxAge != nil {
 		if err := checkMetadataMaxAge(*spec.MetadataMaxAge); err != nil {
@@ -272,10 +289,34 @@ func (a *Admin) repository(
 	return repo, nil
 }
 
+// UploadLimit is the size an upload to repo may reach, as the repository serves it.
+func (a *Admin) UploadLimit(
+	repo meta.Repository,
+) int64 {
+	return a.svc.UploadLimit(repo)
+}
+
+// checkUploadLimit refuses a negative limit, and a new one past the instance's ceiling: a limit already set
+// stays through other changes, the ceiling capping it as it serves.
+func (a *Admin) checkUploadLimit(
+	spec RepositorySpec,
+) error {
+	switch {
+	case spec.MaxUploadBytes < 0:
+		return Invalid("max_upload_bytes must be a number of bytes above zero, or zero for the format's default")
+	case a.storage.MaxUpload > 0 && spec.MaxUploadBytes > a.storage.MaxUpload && spec.MaxUploadBytes != spec.keptUploadLimit:
+		return Invalid("max_upload_bytes must be at most %d, the limit of this instance", a.storage.MaxUpload)
+	}
+	return nil
+}
+
 // checkShape enforces which fields each repository type takes.
 func checkShape(
 	spec RepositorySpec,
 ) error {
+	if spec.MaxUploadBytes > 0 && meta.RepositoryType(spec.Type) != meta.Hosted {
+		return Invalid("max_upload_bytes is only allowed on a hosted repository, the only one taking uploads")
+	}
 	switch meta.RepositoryType(spec.Type) {
 	case meta.Hosted, meta.Proxy:
 		if len(spec.Members) > 0 {

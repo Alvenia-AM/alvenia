@@ -106,6 +106,34 @@ func TestAChunkedUploadIsCheckedThenStored(t *testing.T) {
 	}
 }
 
+func TestALayerPastTheLimitIsGivenUpWhicheverChunkCrossesIt(t *testing.T) {
+	f, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := coretest.New(t, f)
+	env.Repository(t, meta.Repository{Name: "small", Format: Name, Type: meta.Hosted, MaxUploadBytes: 10})
+	start := env.Do(t, http.MethodPost, "/v2/default/small/acme/base/blobs/uploads/", nil, nil)
+	location := start.Header.Get("Location")
+	if start.Status != http.StatusAccepted {
+		t.Fatalf("POST = %d", start.Status)
+	}
+	// Each chunk fits; the second makes the layer 12 bytes, past the 10 allowed.
+	if r := env.Do(t, http.MethodPatch, location, strings.NewReader("123456"), nil); r.Status != http.StatusAccepted {
+		t.Fatalf("first PATCH = %d %s", r.Status, r.Body)
+	}
+	if r := env.Do(t, http.MethodPatch, location, strings.NewReader("789012"), nil); r.Status != http.StatusRequestEntityTooLarge {
+		t.Errorf("second PATCH = %d %s, want 413", r.Status, r.Body)
+	}
+	if r := env.Do(t, http.MethodGet, location, nil, nil); r.Status != http.StatusNotFound {
+		t.Errorf("the upload after its refusal = %d, want it given up (404)", r.Status)
+	}
+	// A layer sent in one request past the limit is refused as well.
+	if r := env.Do(t, http.MethodPost, "/v2/default/small/acme/base/blobs/uploads/?digest="+digestOf("eleven byte"), strings.NewReader("eleven byte"), nil); r.Status != http.StatusRequestEntityTooLarge {
+		t.Errorf("a monolithic upload of 11 bytes = %d, want 413", r.Status)
+	}
+}
+
 func TestAMonolithicUpload(t *testing.T) {
 	env := newEnv(t)
 	r := env.Do(t, http.MethodPost, "/v2/default/images/acme/base/blobs/uploads/?digest="+digestOf("layer"), strings.NewReader("layer"), nil)

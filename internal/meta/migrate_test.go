@@ -107,11 +107,13 @@ func TestSchemaRejectsInconsistentRepositories(t *testing.T) {
 	// Every row names the default organization, so only the inconsistency under test can refuse it.
 	const org = `(SELECT id FROM organizations WHERE slug = 'default')`
 	rejected := map[string]string{
-		"group with a blob store":   `INSERT INTO repositories (organization_id, name, format, type, blob_store_id) VALUES (` + org + `, 'g', 'raw', 'group', 1)`,
-		"hosted without blob store": `INSERT INTO repositories (organization_id, name, format, type) VALUES (` + org + `, 'h', 'raw', 'hosted')`,
-		"proxy without remote":      `INSERT INTO repositories (organization_id, name, format, type, blob_store_id) VALUES (` + org + `, 'p', 'raw', 'proxy', 1)`,
-		"hosted with a remote":      `INSERT INTO repositories (organization_id, name, format, type, blob_store_id, remote_url) VALUES (` + org + `, 'h', 'raw', 'hosted', 1, 'https://x')`,
-		"no organization":           `INSERT INTO repositories (name, format, type) VALUES ('orphan', 'raw', 'group')`,
+		"group with a blob store":    `INSERT INTO repositories (organization_id, name, format, type, blob_store_id) VALUES (` + org + `, 'g', 'raw', 'group', 1)`,
+		"proxy with an upload limit": `INSERT INTO repositories (organization_id, name, format, type, blob_store_id, remote_url, max_upload_bytes) VALUES (` + org + `, 'p', 'raw', 'proxy', 1, 'https://example.org/', 1024)`,
+		"a limit of zero":            `INSERT INTO repositories (organization_id, name, format, type, blob_store_id, max_upload_bytes) VALUES (` + org + `, 'h', 'raw', 'hosted', 1, 0)`,
+		"hosted without blob store":  `INSERT INTO repositories (organization_id, name, format, type) VALUES (` + org + `, 'h', 'raw', 'hosted')`,
+		"proxy without remote":       `INSERT INTO repositories (organization_id, name, format, type, blob_store_id) VALUES (` + org + `, 'p', 'raw', 'proxy', 1)`,
+		"hosted with a remote":       `INSERT INTO repositories (organization_id, name, format, type, blob_store_id, remote_url) VALUES (` + org + `, 'h', 'raw', 'hosted', 1, 'https://x')`,
+		"no organization":            `INSERT INTO repositories (name, format, type) VALUES ('orphan', 'raw', 'group')`,
 	}
 	for name, sql := range rejected {
 		if _, err := pool.Exec(ctx, sql); err == nil {

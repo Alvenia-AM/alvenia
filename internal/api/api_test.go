@@ -304,6 +304,8 @@ type repositoryView struct {
 	MetadataMaxAgeSeconds int      `json:"metadata_max_age_seconds"`
 	AnonymousRead         bool     `json:"anonymous_read"`
 	CleanupUnusedDays     int      `json:"cleanup_unused_days"`
+	MaxUploadBytes        int64    `json:"max_upload_bytes"`
+	UploadLimitBytes      int64    `json:"upload_limit_bytes"`
 	Members               []string `json:"members"`
 	URL                   string   `json:"url"`
 }

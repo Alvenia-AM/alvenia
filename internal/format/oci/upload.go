@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -70,25 +71,26 @@ func (f *Format) upload(
 		fail(w, http.StatusNotFound, "BLOB_UPLOAD_UNKNOWN", "unknown upload")
 		return
 	}
+	limit := svc.UploadLimit(repo)
 	switch r.Method {
 	case http.MethodPatch:
-		size, err := f.appendTo(rt.Ref, r.Body)
+		size, err := f.appendTo(rt.Ref, r.Body, limit)
 		if err != nil {
-			svc.WriteError(w, r, err)
+			f.refuse(w, r, svc, rt.Ref, err)
 			return
 		}
 		progress(w, repo, rt.Image, rt.Ref, size, http.StatusAccepted)
 	case http.MethodPut:
-		if _, err := f.appendTo(rt.Ref, r.Body); err != nil {
-			svc.WriteError(w, r, err)
+		if _, err := f.appendTo(rt.Ref, r.Body, limit); err != nil {
+			f.refuse(w, r, svc, rt.Ref, err)
 			return
 		}
 		f.complete(w, r, repo, svc, rt.Image, rt.Ref, r.URL.Query().Get("digest"))
 		f.end(rt.Ref)
 	case http.MethodGet:
-		size, err := f.appendTo(rt.Ref, http.NoBody)
+		size, err := f.appendTo(rt.Ref, http.NoBody, limit)
 		if err != nil {
-			svc.WriteError(w, r, err)
+			f.refuse(w, r, svc, rt.Ref, err)
 			return
 		}
 		progress(w, repo, rt.Image, rt.Ref, size, http.StatusNoContent)
@@ -112,9 +114,9 @@ func (f *Format) start(
 		svc.WriteError(w, r, err)
 		return
 	}
-	size, err := f.appendTo(id, r.Body)
+	size, err := f.appendTo(id, r.Body, svc.UploadLimit(repo))
 	if err != nil {
-		svc.WriteError(w, r, err)
+		f.refuse(w, r, svc, id, err)
 		return
 	}
 	if digest := r.URL.Query().Get("digest"); digest != "" {
@@ -126,6 +128,22 @@ func (f *Format) start(
 	f.uploads[id] = upload{RepositoryID: repo.ID, Image: rt.Image}
 	f.mu.Unlock()
 	progress(w, repo, rt.Image, id, size, http.StatusAccepted)
+}
+
+// refuse answers a failed append; an upload past the repository's limit is given up, its bytes deleted.
+func (f *Format) refuse(
+	w http.ResponseWriter,
+	r *http.Request,
+	svc *core.Service,
+	id string,
+	err error,
+) {
+	if core.TooLarge(err) {
+		// end forgets a session in progress; an upload refused at its first request has none, only bytes.
+		f.end(id)
+		_ = f.spool.Remove(id)
+	}
+	svc.WriteError(w, r, err)
 }
 
 // progress reports an upload in progress: where to send the next chunk and what was received.
@@ -148,23 +166,32 @@ func progress(
 func (f *Format) appendTo(
 	id string,
 	r io.Reader,
+	limit int64,
 ) (int64, error) {
 	fh, err := f.spool.OpenFile(id, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return 0, fmt.Errorf("open upload: %w", err)
 	}
-	if _, err := io.Copy(fh, r); err != nil {
+	fi, err := fh.Stat()
+	if err != nil {
+		_ = fh.Close()
+		return 0, fmt.Errorf("read upload: %w", err)
+	}
+	// The limit holds for the whole layer, chunks included: one byte past it gives the upload up. The room left is
+	// capped so that adding that byte never overflows, whatever the limit.
+	room := min(limit-fi.Size(), math.MaxInt64-1)
+	n, err := io.Copy(fh, io.LimitReader(r, room+1))
+	if err != nil {
 		_ = fh.Close()
 		return 0, fmt.Errorf("receive upload: %w", err)
 	}
-	fi, err := fh.Stat()
-	if err == nil {
-		err = fh.Close()
-	}
-	if err != nil {
+	if err := fh.Close(); err != nil {
 		return 0, fmt.Errorf("close upload: %w", err)
 	}
-	return fi.Size(), nil
+	if n > room {
+		return 0, fmt.Errorf("layer upload past %d bytes: %w", limit, core.ErrTooLarge)
+	}
+	return fi.Size() + n, nil
 }
 
 // complete checks the received bytes against the digest the client announced, then stores the blob.

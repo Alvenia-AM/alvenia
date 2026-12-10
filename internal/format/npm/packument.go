@@ -193,7 +193,7 @@ func publish(
 	}
 	var pub publication
 	if err := json.NewDecoder(r.Body).Decode(&pub); err != nil {
-		http.Error(w, "invalid publication: "+err.Error(), http.StatusBadRequest)
+		svc.BadBody(w, r, "publication", err)
 		return
 	}
 	err := store(r, repo, svc, pkg, pub)

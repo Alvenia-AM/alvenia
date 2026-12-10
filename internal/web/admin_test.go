@@ -204,6 +204,33 @@ func TestARepositoryIsCreatedStepByStep(t *testing.T) {
 	}
 }
 
+func TestTheUploadLimitOfAHostedRepositoryIsSetInReadableSizes(t *testing.T) {
+	env := newEnv(t)
+	if page := get(t, env, "/admin/default/create/repository?format=raw&type=hosted"); !strings.Contains(page, `name="max_upload"`) ||
+		!strings.Contains(page, "1.0 GiB") {
+		t.Error("the hosted form does not offer the upload limit with its 1 GiB default")
+	}
+	if page := get(t, env, "/admin/default/create/repository?format=raw&type=proxy"); strings.Contains(page, `name="max_upload"`) {
+		t.Error("a proxy, which takes no upload, is offered an upload limit")
+	}
+	redirected(t, post(t, env, "/admin/default/repositories", url.Values{"name": {"limited"}, "format": {"raw"}, "type": {"hosted"}, "blob_store": {"default"}, "max_upload": {"500MiB"}}),
+		"/admin/default/repositories/limited", "created")
+	repo, err := env.DB.RepositoryByName(t.Context(), env.Org.ID, "limited")
+	if err != nil || repo.MaxUploadBytes != 500<<20 {
+		t.Fatalf("created = %+v, %v; want a 500 MiB limit", repo, err)
+	}
+	if page := get(t, env, "/admin/default/repositories/limited"); !strings.Contains(page, `value="500MiB"`) {
+		t.Error("the page does not show the limit as it was typed")
+	}
+	if r := post(t, env, "/admin/default/repositories/limited", url.Values{"type": {"hosted"}, "max_upload": {"2GB"}}); r.Status != http.StatusBadRequest {
+		t.Errorf("a size in decimal gigabytes = %d, want 400", r.Status)
+	}
+	redirected(t, post(t, env, "/admin/default/repositories/limited", url.Values{"max_upload": {""}}), "/admin/default/repositories/limited", "saved")
+	if repo, err = env.DB.RepositoryByName(t.Context(), env.Org.ID, "limited"); err != nil || repo.MaxUploadBytes != 0 {
+		t.Errorf("emptied = %+v, %v; want the default back", repo, err)
+	}
+}
+
 func TestARepositoryIsChangedFromItsPage(t *testing.T) {
 	env := newEnv(t)
 	created := redirected(t, post(t, env, "/admin/default/repositories", url.Values{"name": {"mirror"}, "format": {"raw"}, "type": {"proxy"}, "blob_store": {"default"}, "remote_url": {"https://example.org/"}, "metadata_max_age": {"90"}, "metadata_max_age_unit": {"minutes"}}), "/admin/default/repositories/mirror", "created")

@@ -26,7 +26,3 @@ linters:
       - path: internal/format/pypi/(pypi|simple)\.go
         linters: [gosec]
         text: "G710"
-      # Memory is bounded (32 MiB, the rest spills to disk); a size limit per repository is to come.
-      - path: internal/format/pypi/upload\.go
-        linters: [gosec]
-        text: "G120"

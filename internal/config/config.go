@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/alvenia-am/alvenia/internal/bytesize"
 )
 
 // Config is the configuration shared by every command of the binary.
@@ -30,6 +32,8 @@ type Config struct {
 	// FileBlobStores allows the organizations blob stores of type file, on the server's own disks: true for an
 	// installation on its own servers, false for a hosted offer storing everything in S3.
 	FileBlobStores bool
+	// MaxUpload is the ceiling of every repository's upload limit; zero sets none.
+	MaxUpload int64
 }
 
 const defaultListen = ":8081"
@@ -42,6 +46,13 @@ func Load(
 	getenv func(string) string,
 ) (Config, error) {
 	cfg := Config{Listen: defaultListen, WorkerInterval: time.Hour, BlobRoot: DefaultBlobRoot, FileBlobStores: true}
+	if v := getenv("ALVENIA_MAX_UPLOAD"); v != "" {
+		size, err := bytesize.Parse(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("ALVENIA_MAX_UPLOAD %q: %w", v, err)
+		}
+		cfg.MaxUpload = size
+	}
 	if v := getenv("ALVENIA_FILE_BLOB_STORES"); v != "" {
 		allowed, err := strconv.ParseBool(v)
 		if err != nil {

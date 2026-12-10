@@ -44,6 +44,11 @@ func (Format) Name() string {
 	return "pypi"
 }
 
+// MaxUpload is the 100 MiB limit of pypi.org.
+func (Format) MaxUpload() int64 {
+	return 100 << 20
+}
+
 // Mutable is true for a project page, false for a file.
 func (Format) Mutable(
 	p string,

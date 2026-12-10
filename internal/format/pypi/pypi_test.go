@@ -73,6 +73,56 @@ func sha(
 	return hex.EncodeToString(sum[:])
 }
 
+func TestAnUploadPastTheLimitIsAnswered413AndABrokenOne400(t *testing.T) {
+	env := coretest.New(t, Format{})
+	env.Repository(t, meta.Repository{Name: "py", Format: "pypi", Type: meta.Hosted, MaxUploadBytes: 2048})
+	fields := map[string]string{":action": "file_upload", "name": "acme", "version": "1.0.0"}
+	body, header := form(t, fields, "acme-1.0.0.tar.gz", strings.Repeat("x", 4096))
+	if r := env.Do(t, http.MethodPost, "/repository/default/py/", body, header); r.Status != http.StatusRequestEntityTooLarge {
+		t.Errorf("a form of 4 KiB = %d %s, want 413", r.Status, r.Body)
+	}
+	if r := env.Do(t, http.MethodPost, "/repository/default/py/", strings.NewReader("not a form"), header); r.Status != http.StatusBadRequest {
+		t.Errorf("a broken form = %d, want 400", r.Status)
+	}
+}
+
+func TestAFormCutShortWhileTheFileStreamsIsTheClients(t *testing.T) {
+	env := coretest.New(t, Format{})
+	env.Repository(t, meta.Repository{Name: "py", Format: "pypi", Type: meta.Hosted})
+	body, header := form(t, map[string]string{":action": "file_upload", "name": "acme", "version": "1.0.0"}, "acme-1.0.0.tar.gz", "sdist content")
+	cut := body.Bytes()[:body.Len()-30]
+	if r := env.Do(t, http.MethodPost, "/repository/default/py/", bytes.NewReader(cut), header); r.Status != http.StatusBadRequest {
+		t.Errorf("a form cut in its file = %d %s, want 400", r.Status, r.Body)
+	}
+}
+
+func TestAFileSentBeforeTheFieldsThatNameItIsRefused(t *testing.T) {
+	env := coretest.New(t, Format{})
+	env.Repository(t, meta.Repository{Name: "py", Format: "pypi", Type: meta.Hosted})
+	var b bytes.Buffer
+	mw := multipart.NewWriter(&b)
+	fw, err := mw.CreateFormFile("content", "acme-1.0.0.tar.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fw.Write([]byte("sdist"))
+	for k, v := range map[string]string{":action": "file_upload", "name": "acme", "version": "1.0.0"} {
+		if err := mw.WriteField(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r := env.Do(t, http.MethodPost, "/repository/default/py/", &b, http.Header{"Content-Type": {mw.FormDataContentType()}})
+	if r.Status != http.StatusBadRequest {
+		t.Errorf("the file before its fields = %d %s, want 400", r.Status, r.Body)
+	}
+	if page := env.Do(t, http.MethodGet, "/repository/default/py/simple/acme/", nil, nil); page.Status == http.StatusOK && strings.Contains(page.Body, "acme-1.0.0") {
+		t.Error("the refused file is listed")
+	}
+}
+
 func TestUploadingToAHostedRepository(t *testing.T) {
 	env := coretest.New(t, Format{})
 	env.Repository(t, meta.Repository{Name: "py", Format: "pypi", Type: meta.Hosted})

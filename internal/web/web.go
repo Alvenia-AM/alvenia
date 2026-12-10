@@ -19,6 +19,7 @@ import (
 
 	"github.com/alvenia-am/alvenia/internal/admin"
 	"github.com/alvenia-am/alvenia/internal/auth"
+	"github.com/alvenia-am/alvenia/internal/bytesize"
 	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/live"
 	"github.com/alvenia-am/alvenia/internal/meta"
@@ -72,6 +73,7 @@ func parsePage(
 		"size":       humanSize,
 		"done":       doneNotice,
 		"failed":     failedNotice,
+		"byteSize":   bytesize.Format,
 		"formatIcon": formatIcon,
 		"typeInfo":   describeType,
 		"types": func() []typeInfo {

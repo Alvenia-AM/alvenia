@@ -28,6 +28,20 @@ func TestLoadDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadReadsTheCeilingOfUploads(t *testing.T) {
+	cfg, err := Load(env(map[string]string{"ALVENIA_DATABASE_URL": "postgres://db/alvenia"}))
+	if err != nil || cfg.MaxUpload != 0 {
+		t.Errorf("MaxUpload by default = %d, %v, want none", cfg.MaxUpload, err)
+	}
+	cfg, err = Load(env(map[string]string{"ALVENIA_DATABASE_URL": "postgres://db/alvenia", "ALVENIA_MAX_UPLOAD": "2GiB"}))
+	if err != nil || cfg.MaxUpload != 2<<30 {
+		t.Errorf("MaxUpload = %d, %v, want 2 GiB", cfg.MaxUpload, err)
+	}
+	if _, err := Load(env(map[string]string{"ALVENIA_DATABASE_URL": "postgres://db/alvenia", "ALVENIA_MAX_UPLOAD": "2GB"})); err == nil {
+		t.Error("a size in decimal gigabytes is accepted")
+	}
+}
+
 func TestLoadReadsAnAbsoluteBlobRoot(t *testing.T) {
 	cfg, err := Load(env(map[string]string{"ALVENIA_DATABASE_URL": "postgres://db/alvenia", "ALVENIA_BLOB_ROOT": "/srv/blobs/"}))
 	if err != nil || cfg.BlobRoot != "/srv/blobs" {

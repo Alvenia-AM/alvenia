@@ -37,6 +37,9 @@ SPDX-License-Identifier: EUPL-1.2
 						</div>
 					</div>
 					{{end}}
+					{{if eq .Type "hosted"}}
+					<div class="col-md-6"><label class="form-label">Maximum upload size <input class="form-control" name="max_upload" value="{{with .MaxUploadBytes}}{{byteSize .}}{{end}}" autocomplete="off" placeholder="{{size .UploadLimit}}"></label><div class="form-hint">Such as 500MiB or 2GiB; empty keeps the default. Uploads past {{size .UploadLimit}} are refused.</div></div>
+					{{end}}
 					<div class="col-12"><label class="form-check"><input class="form-check-input" name="anonymous_read" type="checkbox"{{if .AnonymousRead}} checked{{end}}> <span class="form-check-label">Anonymous read: clients without credentials may download from it</span></label></div>
 				</div>
 				<p class="text-secondary small mt-3 mb-0">The name, format, type and blob store of a repository never change.</p>

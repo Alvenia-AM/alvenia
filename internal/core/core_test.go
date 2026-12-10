@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alvenia-am/alvenia/internal/blob"
 	"github.com/alvenia-am/alvenia/internal/meta"
 	"github.com/alvenia-am/alvenia/internal/meta/metatest"
 )
@@ -250,6 +251,23 @@ func TestHostedStoresReplacesAndDeletes(t *testing.T) {
 	}
 	if err := f.svc.Delete(ctx, hosted, "a/b.txt"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("second Delete = %v, want ErrNotFound", err)
+	}
+}
+
+func TestContentNotMatchingItsDigestIsNotRecorded(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	hosted := f.repo(t, meta.Repository{Name: "hosted", Type: meta.Hosted})
+	if _, err := f.svc.PutDigest(ctx, hosted, "pkg/a.bin", "", nil, strings.NewReader("hello"), "00"); !errors.Is(err, ErrDigestMismatch) {
+		t.Fatalf("a wrong digest = %v, want ErrDigestMismatch", err)
+	}
+	if _, err := f.get(t, hosted, "pkg/a.bin"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the refused content = %v, want it unrecorded", err)
+	}
+	// The SHA-256 of "hello".
+	right := blob.Digest("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
+	if _, err := f.svc.PutDigest(ctx, hosted, "pkg/a.bin", "", nil, strings.NewReader("hello"), right); err != nil {
+		t.Errorf("the right digest = %v", err)
 	}
 }
 

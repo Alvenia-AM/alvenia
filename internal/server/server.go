@@ -44,6 +44,7 @@ func New(
 	db := meta.New(pool)
 	authn := auth.New(pool)
 	svc := core.NewService(db, authn, client, logger, formats...)
+	svc.UploadCeiling = storage.MaxUpload
 	adm := admin.New(db, authn, svc, storage)
 	hub := live.NewHub()
 	ui, err := web.New(db, authn, hub, logger)

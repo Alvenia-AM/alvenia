@@ -85,6 +85,8 @@ type Repository struct {
 	AnonymousRead bool
 	// CleanupUnusedDays deletes the assets unused for that many days; zero keeps them.
 	CleanupUnusedDays int
+	// MaxUploadBytes bounds an upload to a hosted repository; zero leaves the format's default.
+	MaxUploadBytes int64
 }
 
 // QualifiedName names the repository on the instance, organization/repository, as the queries read it.
