@@ -74,7 +74,7 @@ services:
     build:
       context: ${ALVENIA_REPO_ROOT:-../..}
     container_name: alvenia-migrate
-    command: ["migrate"]
+    command: ["migrate", "--pre"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -101,6 +101,18 @@ services:
         condition: service_completed_successfully
       blobs-init:
         condition: service_completed_successfully
+
+  # The post-migrations, once serve and worker of this version run: nothing older reads the schema any more.
+  migrate-post:
+    <<: *alvenia
+    container_name: alvenia-migrate-post
+    command: ["migrate", "--post"]
+    depends_on:
+      alvenia:
+        condition: service_healthy
+      worker:
+        condition: service_healthy
+    restart: "no"
 
   nginx:
     image: nginx:1.29

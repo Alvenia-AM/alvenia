@@ -234,9 +234,15 @@ jobs:
           for key in kek-1 index-1; do head -c 32 /dev/urandom | base64 > "$keys/$key"; done
           chmod 0755 "$keys"
           chmod 0444 "$keys"/*
-          docker run --rm --network host -v "$keys:/etc/alvenia/keys:ro" -e ALVENIA_DATABASE_URL="$DATABASE" alvenia:ci migrate
+          docker run --rm --network host -v "$keys:/etc/alvenia/keys:ro" -e ALVENIA_DATABASE_URL="$DATABASE" alvenia:ci migrate --pre
           docker run -d --name alvenia --network host -v "$keys:/etc/alvenia/keys:ro" -e ALVENIA_DATABASE_URL="$DATABASE" alvenia:ci serve
-          for _ in $(seq 30); do docker exec alvenia /alvenia healthcheck && exit 0; sleep 1; done
+          for _ in $(seq 30); do
+            if docker exec alvenia /alvenia healthcheck; then
+              docker run --rm --network host -v "$keys:/etc/alvenia/keys:ro" -e ALVENIA_DATABASE_URL="$DATABASE" alvenia:ci migrate --post
+              exit 0
+            fi
+            sleep 1
+          done
           docker logs alvenia
           exit 1
       # OWASP ZAP baseline: passive scan of the pages; a FAIL rule breaks the build, warnings go to the report.

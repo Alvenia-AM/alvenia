@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/alvenia-am/alvenia/internal/config"
 	"github.com/alvenia-am/alvenia/internal/meta/metatest"
 	"github.com/alvenia-am/alvenia/internal/seal"
@@ -36,7 +38,10 @@ func TestRun(t *testing.T) {
 		{name: "version prints the build version", args: []string{"version"}, code: exitOK, stdout: "dev\n"},
 		{name: "no command prints the usage", args: nil, code: exitUsage, stderr: "usage: alvenia"},
 		{name: "unknown command is named", args: []string{"nope"}, code: exitUnknownCommand, stderr: `unknown command "nope"`},
-		{name: "migrate reports an unreachable database", args: []string{"migrate"}, env: map[string]string{"ALVENIA_DATABASE_URL": "postgres://127.0.0.1:1/none?connect_timeout=2"}, code: exitFailure, stderr: "migrate failed"},
+		{name: "migrate needs --pre or --post", args: []string{"migrate"}, code: exitUsage, stderr: "migrate takes --pre or --post"},
+		{name: "migrate refuses another option", args: []string{"migrate", "--all"}, code: exitUsage, stderr: "migrate takes --pre or --post"},
+		{name: "migrate refuses both phases at once", args: []string{"migrate", "--pre", "--post"}, code: exitUsage, stderr: "migrate takes --pre or --post"},
+		{name: "migrate reports an unreachable database", args: []string{"migrate", "--pre"}, env: map[string]string{"ALVENIA_DATABASE_URL": "postgres://127.0.0.1:1/none?connect_timeout=2"}, code: exitFailure, stderr: "migrate failed"},
 		{name: "serve refuses an invalid configuration", args: []string{"serve"}, env: map[string]string{"ALVENIA_LISTEN": "nope"}, code: exitConfig, stderr: "invalid configuration"},
 	}
 	for _, tt := range tests {
@@ -140,7 +145,7 @@ func databaseEnv(
 
 func TestServeReturnsWhenItsServerFailsWhileTheContextLives(t *testing.T) {
 	getenv := databaseEnv(t)
-	if code := run(context.Background(), []string{"migrate"}, getenv, strings.NewReader(""), io.Discard, io.Discard); code != exitOK {
+	if code := run(context.Background(), []string{"migrate", "--pre"}, getenv, strings.NewReader(""), io.Discard, io.Discard); code != exitOK {
 		t.Fatalf("migrate = %d", code)
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -162,6 +167,12 @@ func TestServeReturnsWhenItsServerFailsWhileTheContextLives(t *testing.T) {
 			t.Fatal("serve never answered")
 		}
 	}
+	// The first heartbeat races the first answer: give it a moment.
+	for deadline := time.Now().Add(5 * time.Second); instances(t, getenv) != 1; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("running serve never recorded its instance")
+		}
+	}
 	_ = ln.Close()
 	select {
 	case err := <-done:
@@ -171,18 +182,34 @@ func TestServeReturnsWhenItsServerFailsWhileTheContextLives(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("serve hung after its server failed, waiting for the live updates")
 	}
+	if n := instances(t, getenv); n != 0 {
+		t.Errorf("stopped serve left %d instances, want none", n)
+	}
 }
 
 func TestMigrateBringsTheDatabaseUpToDate(t *testing.T) {
 	getenv := databaseEnv(t)
 	for i, upToDate := range []bool{false, true} {
 		var stderr bytes.Buffer
-		if code := run(context.Background(), []string{"migrate"}, getenv, strings.NewReader(""), io.Discard, &stderr); code != exitOK {
+		if code := run(context.Background(), []string{"migrate", "--pre"}, getenv, strings.NewReader(""), io.Discard, &stderr); code != exitOK {
 			t.Fatalf("code = %d, stderr %s", code, stderr.String())
 		}
 		applied := strings.Contains(stderr.String(), `"msg":"migration applied"`)
 		if applied == upToDate || strings.Contains(stderr.String(), `"applied":0`) != upToDate {
 			t.Errorf("run %d: stderr = %s, want migrations applied only on the first run", i+1, stderr.String())
+		}
+	}
+}
+
+func TestMigratePostWaitsForThePreMigrations(t *testing.T) {
+	getenv := databaseEnv(t)
+	var stderr bytes.Buffer
+	if code := run(context.Background(), []string{"migrate", "--post"}, getenv, strings.NewReader(""), io.Discard, &stderr); code != exitFailure || !strings.Contains(stderr.String(), "run migrate first") {
+		t.Errorf("--post on an empty database = %d, %s; want a failure asking for the pre-migrations", code, stderr.String())
+	}
+	for _, phase := range []string{"--pre", "--post"} {
+		if code := run(context.Background(), []string{"migrate", phase}, getenv, strings.NewReader(""), io.Discard, io.Discard); code != exitOK {
+			t.Errorf("migrate %s = %d, want %d", phase, code, exitOK)
 		}
 	}
 }
@@ -203,7 +230,7 @@ func TestTheImageHealthCheckProbesTheWorkerOnceAPassSucceeded(t *testing.T) {
 		}
 		return db(key)
 	}
-	if code := run(context.Background(), []string{"migrate"}, getenv, strings.NewReader(""), io.Discard, io.Discard); code != exitOK {
+	if code := run(context.Background(), []string{"migrate", "--pre"}, getenv, strings.NewReader(""), io.Discard, io.Discard); code != exitOK {
 		t.Fatalf("migrate = %d", code)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -249,7 +276,7 @@ func TestRotateKeysLetsTheOldMasterKeyBeRemoved(t *testing.T) {
 		}
 		return code
 	}
-	if code := command([]string{"migrate"}, ""); code != exitOK {
+	if code := command([]string{"migrate", "--pre"}, ""); code != exitOK {
 		t.Fatalf("migrate = %d", code)
 	}
 	if code := command([]string{"create-admin", "ann"}, "s3cret\n"); code != exitOK {
@@ -291,7 +318,7 @@ func TestOnlyAnOlderKeyFileNothingDependsOnIsUnused(t *testing.T) {
 
 func TestCreateAdminReadsThePasswordFromStdin(t *testing.T) {
 	getenv := databaseEnv(t)
-	if code := run(context.Background(), []string{"migrate"}, getenv, strings.NewReader(""), io.Discard, io.Discard); code != exitOK {
+	if code := run(context.Background(), []string{"migrate", "--pre"}, getenv, strings.NewReader(""), io.Discard, io.Discard); code != exitOK {
 		t.Fatalf("migrate = %d", code)
 	}
 	cases := []struct {
@@ -315,7 +342,7 @@ func TestCreateAdminReadsThePasswordFromStdin(t *testing.T) {
 
 func TestWorkerRunsUntilItsContextEnds(t *testing.T) {
 	getenv := databaseEnv(t)
-	if code := run(context.Background(), []string{"migrate"}, getenv, strings.NewReader(""), io.Discard, io.Discard); code != exitOK {
+	if code := run(context.Background(), []string{"migrate", "--pre"}, getenv, strings.NewReader(""), io.Discard, io.Discard); code != exitOK {
 		t.Fatalf("migrate = %d", code)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -325,6 +352,9 @@ func TestWorkerRunsUntilItsContextEnds(t *testing.T) {
 		done <- run(ctx, []string{"worker"}, getenv, strings.NewReader(""), io.Discard, &stderr)
 	}()
 	time.Sleep(500 * time.Millisecond)
+	if n := instances(t, getenv); n != 1 {
+		t.Errorf("running worker recorded %d instances, want 1", n)
+	}
 	cancel()
 	select {
 	case code := <-done:
@@ -334,4 +364,28 @@ func TestWorkerRunsUntilItsContextEnds(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("worker did not stop")
 	}
+	// Forgotten before its pool closed: a heartbeat outliving the pool could not delete its row.
+	if n := instances(t, getenv); n != 0 {
+		t.Errorf("stopped worker left %d instances, want none", n)
+	}
+}
+
+// instances counts the running instances recorded in the database of getenv.
+func instances(
+	t *testing.T,
+	getenv func(string) string,
+) int {
+	t.Helper()
+	conn, err := pgx.Connect(context.Background(), getenv("ALVENIA_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = conn.Close(context.Background())
+	}()
+	var n int
+	if err := conn.QueryRow(context.Background(), "SELECT count(*) FROM instances").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

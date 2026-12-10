@@ -61,7 +61,7 @@ start() {
 	sleep 2
 	dburl="postgres://postgres:clients@$DB:5432/alvenia?sslmode=disable"
 	keys="$KEYS:/etc/alvenia/keys:ro"
-	docker run --rm --network "$NET" -v "$keys" -e ALVENIA_DATABASE_URL="$dburl" alvenia:clients migrate >/dev/null 2>&1
+	docker run --rm --network "$NET" -v "$keys" -e ALVENIA_DATABASE_URL="$dburl" alvenia:clients migrate --pre >/dev/null 2>&1
 	echo "$PASSWORD" | docker run --rm -i --network "$NET" -v "$keys" -e ALVENIA_DATABASE_URL="$dburl" alvenia:clients create-admin admin >/dev/null 2>&1
 	docker run -d --name "$SERVER" --network "$NET" -p "127.0.0.1:$PORT:8081" -v "$keys" -e ALVENIA_DATABASE_URL="$dburl" alvenia:clients >/dev/null
 	until on curlimages/curl:8.11.1 -sf "$URL/healthz" >/dev/null 2>&1; do sleep 1; done

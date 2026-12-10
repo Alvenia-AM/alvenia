@@ -44,7 +44,7 @@ commands:
   create-admin <username>  create an administrator, its password read from stdin
   healthcheck              exit 0 when the local server or worker answers /healthz
   key-status               report the keys in use, the key files that no longer serve, and the keys due
-  migrate                  apply the database migrations
+  migrate --pre|--post     apply the pre-migrations, before a rollout, or the post-migrations, after it
   rotate-keys              renew every key now, under the newest master and index keys of ALVENIA_KEYS_DIR
   serve                    run the HTTP server
   version                  print the version
@@ -90,14 +90,26 @@ func run(
 			writeUsage(stderr, "create-admin takes the username\n\n")
 			return exitUsage
 		}
+		var phase migration
+		if args[0] == cmdMigrate {
+			if len(args) == 2 {
+				phase = migrationPhases[args[1]]
+			}
+			if phase == nil {
+				writeUsage(stderr, "migrate takes --pre or --post\n\n")
+				return exitUsage
+			}
+		}
 		cfg, err := config.Load(getenv)
 		if err != nil {
 			logger.Error("invalid configuration", "error", err)
 			return exitConfig
 		}
 		commands := map[string]func(context.Context, config.Config, *slog.Logger) error{
-			cmdServe:       serve,
-			cmdMigrate:     migrateDatabase,
+			cmdServe: serve,
+			cmdMigrate: func(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
+				return migrateDatabase(ctx, cfg, logger, phase)
+			},
 			cmdWorker:      work,
 			cmdHealthcheck: healthcheck,
 			cmdRotateKeys:  rotateKeys,

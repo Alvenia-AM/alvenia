@@ -27,7 +27,7 @@ mkdir keys && for k in kek-1 index-1; do head -c 32 /dev/urandom | base64 > keys
 ```
 
 ```sh
-docker run --rm -v "$PWD/keys:/etc/alvenia/keys:ro" -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia alvenia migrate
+docker run --rm -v "$PWD/keys:/etc/alvenia/keys:ro" -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia alvenia migrate --pre
 ```
 
 ```sh
@@ -44,7 +44,7 @@ docker run -d -v "$PWD/keys:/etc/alvenia/keys:ro" -e ALVENIA_DATABASE_URL=postgr
 
 | Command        | Role                                                              |
 |----------------|-------------------------------------------------------------------|
-| `migrate`      | applies the database migrations, safe to run from every instance  |
+| `migrate`      | `--pre` before a rollout, `--post` after it; see Upgrading below  |
 | `create-admin` | creates a platform administrator, the password read from stdin    |
 | `serve`        | serves the repositories, the API and the web interface            |
 | `worker`       | runs the cleanup passes, answering `/healthz` on `ALVENIA_LISTEN` |
@@ -80,6 +80,16 @@ Keys are renewed on three levels:
 `alvenia key-status` then lists the older key files nothing uses anymore. Remove them from the instances, but **archive them as long as the database backups that need them are kept**: restoring an older backup needs the keys it was sealed with.
 
 Several `serve` instances can share the database and an S3 blob store. Docker uploads in progress are held by the instance that started them, so `/v2/` needs sticky sessions behind a load balancer. The home and folder pages refresh themselves through a WebSocket on `/ws`, fed by every instance through PostgreSQL notifications: a reverse proxy must pass the `Upgrade` and `Connection` headers there, as `docker/dev-stack/nginx/default.conf.template` does.
+
+### Upgrading
+
+The schema changes in two steps, so the old and the new version run side by side during a rollout:
+
+1. `alvenia migrate --pre` with the new version, before the rollout: it only adds tables, columns and data.
+2. Roll out `serve` and `worker`.
+3. `alvenia migrate --post` once the rollout is over: it removes what no version reads any more. It refuses while a pre-migration is missing, or while a `serve` or `worker` of an older version has been seen in the last 90 seconds; every instance records the schema it reads every 30 seconds.
+
+Roll back before step 3: once the post-migrations are applied, the previous version cannot run against the database any more. Both commands are safe to run from several places at once, and a second run applies nothing.
 
 ## Setting up repositories
 

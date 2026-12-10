@@ -4,16 +4,17 @@ Runs Alvenia as in production: `serve` and `worker` from the repository's `Docke
 
 ## Layout
 
-| Service    | Image       | Role                                                                    |
-|------------|-------------|-------------------------------------------------------------------------|
-| nginx      | nginx:1.29  | HTTPS on `127.0.0.1:${HTTPS_PORT:-8447}`, to `alvenia`                  |
-| alvenia    | alvenia:dev | `serve`: repositories, API and web interface                            |
-| worker     | alvenia:dev | `worker`: cleanup pass every `${WORKER_INTERVAL:-5m}`                   |
-| migrate    | alvenia:dev | one-shot: applies the database migrations                               |
-| postgres   | postgres:17 | metadata, on `127.0.0.1:${POSTGRES_PORT:-55433}`                        |
-| cert-init  | nginx:1.29  | one-shot: self-signed cert for the dev domain                           |
-| blobs-init | alpine:3.20 | one-shot: gives the blob volume to the image's nonroot user             |
-| keys-init  | alpine:3.20 | one-shot: creates the keys once in the `keys` volume, never to be lost  |
+| Service      | Image       | Role                                                                    |
+|--------------|-------------|-------------------------------------------------------------------------|
+| nginx        | nginx:1.29  | HTTPS on `127.0.0.1:${HTTPS_PORT:-8447}`, to `alvenia`                  |
+| alvenia      | alvenia:dev | `serve`: repositories, API and web interface                            |
+| worker       | alvenia:dev | `worker`: cleanup pass every `${WORKER_INTERVAL:-5m}`                   |
+| migrate      | alvenia:dev | one-shot: `migrate --pre`, before `alvenia` and `worker` start          |
+| migrate-post | alvenia:dev | one-shot: `migrate --post`, once `alvenia` and `worker` are healthy     |
+| postgres     | postgres:17 | metadata, on `127.0.0.1:${POSTGRES_PORT:-55433}`                        |
+| cert-init    | nginx:1.29  | one-shot: self-signed cert for the dev domain                           |
+| blobs-init   | alpine:3.20 | one-shot: gives the blob volume to the image's nonroot user             |
+| keys-init    | alpine:3.20 | one-shot: creates the keys once in the `keys` volume, never to be lost  |
 
 ## First run
 
