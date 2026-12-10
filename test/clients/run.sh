@@ -16,13 +16,20 @@ URL=http://$SERVER:8081
 ORG=default
 PASSWORD=clients-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
 WORK=$(mktemp -d)
+# Throwaway keys of this run, readable by the image's user.
+KEYS=$(mktemp -d)
+for key in kek-1 index-1; do
+	head -c 32 /dev/urandom | base64 >"$KEYS/$key"
+done
+chmod 0755 "$KEYS"
+chmod 0444 "$KEYS"/*
 FAILED=0
 
 cleanup() {
 	docker rm -f "$SERVER" "$DB" >/dev/null 2>&1 || true
 	docker network rm "$NET" >/dev/null 2>&1 || true
 	docker image rm -f "127.0.0.1:$PORT/$ORG/docker-hosted/acme/base:1.0" "127.0.0.1:$PORT/$ORG/docker-all/acme/base:1.0" "127.0.0.1:$PORT/$ORG/docker-all/busybox:1.36" >/dev/null 2>&1 || true
-	rm -rf "$WORK"
+	rm -rf "$WORK" "$KEYS"
 }
 trap cleanup EXIT
 
@@ -53,9 +60,10 @@ start() {
 	until docker exec "$DB" pg_isready -q -U postgres -d alvenia; do sleep 1; done
 	sleep 2
 	dburl="postgres://postgres:clients@$DB:5432/alvenia?sslmode=disable"
-	docker run --rm --network "$NET" -e ALVENIA_DATABASE_URL="$dburl" alvenia:clients migrate >/dev/null 2>&1
-	echo "$PASSWORD" | docker run --rm -i --network "$NET" -e ALVENIA_DATABASE_URL="$dburl" alvenia:clients create-admin admin >/dev/null 2>&1
-	docker run -d --name "$SERVER" --network "$NET" -p "127.0.0.1:$PORT:8081" -e ALVENIA_DATABASE_URL="$dburl" alvenia:clients >/dev/null
+	keys="$KEYS:/etc/alvenia/keys:ro"
+	docker run --rm --network "$NET" -v "$keys" -e ALVENIA_DATABASE_URL="$dburl" alvenia:clients migrate >/dev/null 2>&1
+	echo "$PASSWORD" | docker run --rm -i --network "$NET" -v "$keys" -e ALVENIA_DATABASE_URL="$dburl" alvenia:clients create-admin admin >/dev/null 2>&1
+	docker run -d --name "$SERVER" --network "$NET" -p "127.0.0.1:$PORT:8081" -v "$keys" -e ALVENIA_DATABASE_URL="$dburl" alvenia:clients >/dev/null
 	until on curlimages/curl:8.11.1 -sf "$URL/healthz" >/dev/null 2>&1; do sleep 1; done
 	api POST "/api/v1beta/organizations/$ORG/blob-stores" '{"name":"default","type":"file","config":{"path":"clients"}}'
 }

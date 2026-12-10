@@ -20,6 +20,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/format/raw"
 	"github.com/alvenia-am/alvenia/internal/meta"
 	"github.com/alvenia-am/alvenia/internal/meta/metatest"
+	"github.com/alvenia-am/alvenia/internal/seal/sealtest"
 )
 
 // newAdmin serves the raw and maven2 formats under a blob root of its own allowing file stores, with a file blob
@@ -28,12 +29,13 @@ func newAdmin(
 	t *testing.T,
 ) (*Admin, int64) {
 	pool := metatest.Pool(t)
+	keys := sealtest.Keyring(t)
 	ctx := context.Background()
-	if _, err := meta.Migrate(ctx, pool); err != nil {
+	if _, err := meta.Migrate(ctx, pool, keys); err != nil {
 		t.Fatal(err)
 	}
-	db := meta.New(pool)
-	authn := auth.New(pool)
+	db := meta.New(pool, keys)
+	authn := auth.New(pool, keys)
 	svc := core.NewService(db, authn, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), raw.Format{}, maven.Format{})
 	a := New(db, authn, svc, Storage{Root: t.TempDir(), FileStores: true})
 	org, err := a.Organization(ctx, meta.DefaultOrganization)

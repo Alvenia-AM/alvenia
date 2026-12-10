@@ -10,15 +10,17 @@ import (
 
 	"github.com/alvenia-am/alvenia/internal/meta"
 	"github.com/alvenia-am/alvenia/internal/meta/metatest"
+	"github.com/alvenia-am/alvenia/internal/seal/sealtest"
 )
 
 func TestPermissionsAreReadAndGoWithTheirUser(t *testing.T) {
 	pool := metatest.Pool(t)
+	keys := sealtest.Keyring(t)
 	ctx := context.Background()
-	if _, err := meta.Migrate(ctx, pool); err != nil {
+	if _, err := meta.Migrate(ctx, pool, keys); err != nil {
 		t.Fatal(err)
 	}
-	db := meta.New(pool)
+	db := meta.New(pool, keys)
 	org, err := db.OrganizationBySlug(ctx, meta.DefaultOrganization)
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +33,7 @@ func TestPermissionsAreReadAndGoWithTheirUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(pool)
+	s := New(pool, keys)
 	ops, err := s.CreateUser(ctx, "ops", "ops-long-password", false)
 	if err != nil {
 		t.Fatal(err)
@@ -73,11 +75,12 @@ func TestPermissionsAreReadAndGoWithTheirUser(t *testing.T) {
 // While one transaction removes an administrator, removing the other must wait for it, then see it gone and refuse.
 func TestRemovingTheLastTwoAdministratorsAtOnceLeavesOne(t *testing.T) {
 	pool := metatest.Pool(t)
+	keys := sealtest.Keyring(t)
 	ctx := context.Background()
-	if _, err := meta.Migrate(ctx, pool); err != nil {
+	if _, err := meta.Migrate(ctx, pool, keys); err != nil {
 		t.Fatal(err)
 	}
-	s := New(pool)
+	s := New(pool, keys)
 	a, err := s.CreateUser(ctx, "a", "a-long-password", true)
 	if err != nil {
 		t.Fatal(err)

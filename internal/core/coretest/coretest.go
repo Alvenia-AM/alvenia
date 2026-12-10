@@ -19,6 +19,8 @@ import (
 	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/meta"
 	"github.com/alvenia-am/alvenia/internal/meta/metatest"
+	"github.com/alvenia-am/alvenia/internal/seal"
+	"github.com/alvenia-am/alvenia/internal/seal/sealtest"
 	"github.com/alvenia-am/alvenia/internal/server"
 )
 
@@ -32,6 +34,8 @@ type Env struct {
 	Auth *auth.Service
 	// Pool reaches the test database directly, to set up what no rule would create.
 	Pool *pgxpool.Pool
+	// Keys seal the values at rest.
+	Keys *seal.Keyring
 	// URL is the base of the server, without trailing slash.
 	URL         string
 	BlobStoreID int64
@@ -51,11 +55,12 @@ func New(
 ) *Env {
 	t.Helper()
 	pool := metatest.Pool(t)
+	keys := sealtest.Keyring(t)
 	ctx := context.Background()
-	if _, err := meta.Migrate(ctx, pool); err != nil {
+	if _, err := meta.Migrate(ctx, pool, keys); err != nil {
 		t.Fatal(err)
 	}
-	db := meta.New(pool)
+	db := meta.New(pool, keys)
 	org, err := db.OrganizationBySlug(ctx, meta.DefaultOrganization)
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +71,7 @@ func New(
 	if err != nil {
 		t.Fatal(err)
 	}
-	authn := auth.New(pool)
+	authn := auth.New(pool, keys)
 	adminID, err := authn.CreateUser(ctx, "admin", AdminPassword, true)
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +80,7 @@ func New(
 		t.Fatal(err)
 	}
 	storage := admin.Storage{Root: root, FileStores: true}
-	handler, err := server.New(t.Context(), pool, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), storage, formats...)
+	handler, err := server.New(t.Context(), pool, keys, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), storage, formats...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +88,7 @@ func New(
 	t.Cleanup(handler.Wait)
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	return &Env{DB: db, Auth: authn, Pool: pool, URL: srv.URL, BlobStoreID: bs.ID, Org: org, BlobRoot: blobRoot, User: "admin", Password: AdminPassword}
+	return &Env{DB: db, Auth: authn, Pool: pool, Keys: keys, URL: srv.URL, BlobStoreID: bs.ID, Org: org, BlobRoot: blobRoot, User: "admin", Password: AdminPassword}
 }
 
 // Repository creates a repository, in the default organization unless r names one; a hosted or proxy one gets

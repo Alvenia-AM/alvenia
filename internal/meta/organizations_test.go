@@ -13,6 +13,7 @@ import (
 	"testing/fstest"
 
 	"github.com/alvenia-am/alvenia/internal/meta/metatest"
+	"github.com/alvenia-am/alvenia/internal/seal/sealtest"
 )
 
 // tree creates parent > child, and sibling beside parent, under no organization.
@@ -241,10 +242,15 @@ func TestLeavingAnOrganizationDropsItsPermissionsAndTokensOnly(t *testing.T) {
 	db, bs, org := newDB(t)
 	ctx := context.Background()
 	_, _, other := tree(t, db)
-	var userID int64
-	if err := db.pool.QueryRow(ctx, `INSERT INTO users (username, password_hash) VALUES ('ann', 'x') RETURNING id`).Scan(&userID); err != nil {
+	ann, err := SealNewUser(ctx, db.pool, db.keys, "ann")
+	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.pool.Exec(ctx, `INSERT INTO users (`+UserNameInsertColumns+`, password_hash) OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, 'x')`,
+		ann.Values()...); err != nil {
+		t.Fatal(err)
+	}
+	userID := ann.ID
 	for i, o := range []int64{org, other.ID} {
 		if err := db.SetMembership(ctx, userID, o, OrgMember); err != nil {
 			t.Fatal(err)
@@ -297,7 +303,8 @@ func TestTheMigrationMovesAnInstanceIntoTheDefaultOrganization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := migrate(ctx, pool, before); err != nil {
+	keys := sealtest.Keyring(t)
+	if _, err := migrate(ctx, pool, before, keys); err != nil {
 		t.Fatal(err)
 	}
 	for _, sql := range []string{
@@ -311,10 +318,10 @@ func TestTheMigrationMovesAnInstanceIntoTheDefaultOrganization(t *testing.T) {
 			t.Fatalf("%s: %v", sql, err)
 		}
 	}
-	if _, err := Migrate(ctx, pool); err != nil {
+	if _, err := Migrate(ctx, pool, keys); err != nil {
 		t.Fatal(err)
 	}
-	db := New(pool)
+	db := New(pool, keys)
 	org, err := db.OrganizationBySlug(ctx, DefaultOrganization)
 	if err != nil {
 		t.Fatal(err)

@@ -34,24 +34,54 @@ type Config struct {
 	FileBlobStores bool
 	// MaxUpload is the ceiling of every repository's upload limit; zero sets none.
 	MaxUpload int64
+	// KeysDir holds the master keys (kek-<id>) and the blind index keys (index-<id>) that seal values at rest.
+	KeysDir string
+	// KeyMaxAge is how long an organization key or a DEK serves before the worker renews it.
+	KeyMaxAge time.Duration
 }
+
+// DefaultKeyMaxAge renews the organization keys and the DEKs once a year.
+const DefaultKeyMaxAge = 365 * 24 * time.Hour
 
 const defaultListen = ":8081"
 
 // DefaultBlobRoot is the volume the image declares for the file blob stores.
 const DefaultBlobRoot = "/data/blobs"
 
+// DefaultKeysDir is where the keys are mounted, from a Kubernetes Secret for instance.
+const DefaultKeysDir = "/etc/alvenia/keys"
+
 // Load reads the configuration through getenv, os.Getenv in production.
 func Load(
 	getenv func(string) string,
 ) (Config, error) {
-	cfg := Config{Listen: defaultListen, WorkerInterval: time.Hour, BlobRoot: DefaultBlobRoot, FileBlobStores: true}
+	cfg := Config{
+		Listen:         defaultListen,
+		WorkerInterval: time.Hour,
+		BlobRoot:       DefaultBlobRoot,
+		FileBlobStores: true,
+		KeysDir:        DefaultKeysDir,
+		KeyMaxAge:      DefaultKeyMaxAge,
+	}
 	if v := getenv("ALVENIA_MAX_UPLOAD"); v != "" {
 		size, err := bytesize.Parse(v)
 		if err != nil {
 			return Config{}, fmt.Errorf("ALVENIA_MAX_UPLOAD %q: %w", v, err)
 		}
 		cfg.MaxUpload = size
+	}
+	if v := getenv("ALVENIA_KEY_MAX_AGE"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("ALVENIA_KEY_MAX_AGE %q must be a positive duration such as 8760h", v)
+		}
+		cfg.KeyMaxAge = d
+	}
+	if v := getenv("ALVENIA_KEYS_DIR"); v != "" {
+		if !filepath.IsAbs(v) {
+			return Config{}, fmt.Errorf("ALVENIA_KEYS_DIR %q must be an absolute path", v)
+		}
+		cfg.KeysDir = filepath.Clean(v)
 	}
 	if v := getenv("ALVENIA_FILE_BLOB_STORES"); v != "" {
 		allowed, err := strconv.ParseBool(v)

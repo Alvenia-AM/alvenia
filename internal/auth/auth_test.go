@@ -17,6 +17,8 @@ import (
 	"github.com/alvenia-am/alvenia/internal/core/coretest"
 	"github.com/alvenia-am/alvenia/internal/format/raw"
 	"github.com/alvenia-am/alvenia/internal/meta"
+	"github.com/alvenia-am/alvenia/internal/meta/metatest"
+	"github.com/alvenia-am/alvenia/internal/seal"
 )
 
 type world struct {
@@ -175,6 +177,24 @@ func TestATokenAuthenticatesAsItsUser(t *testing.T) {
 	}
 }
 
+func TestATokenOfAUserWhoseNameDoesNotOpenAuthenticatesNobody(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	token, err := w.env.Auth.CreateToken(ctx, w.userID, w.env.Org.ID, "ci", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.env.Pool.Exec(ctx, `UPDATE users SET username_sealed = set_byte(username_sealed, length(username_sealed) - 1,
+		get_byte(username_sealed, length(username_sealed) - 1) # 255) WHERE id = $1`, w.userID); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header.Set("Authorization", "Bearer "+token)
+	if p, err := w.env.Auth.Authenticate(r); !errors.Is(err, seal.ErrOpen) || p != (auth.Principal{}) {
+		t.Errorf("a token of a user whose name is tampered = %+v, %v; want nobody and ErrOpen", p, err)
+	}
+}
+
 func TestAPermissionOnAGroupCoversItsMembers(t *testing.T) {
 	w := newWorld(t)
 	private, err := w.env.DB.RepositoryByName(context.Background(), w.env.Org.ID, "private")
@@ -201,6 +221,37 @@ func TestCreateUserRequiresCredentials(t *testing.T) {
 	}
 	if _, err := w.env.Auth.CreateUser(context.Background(), "dev", "again", false); err == nil {
 		t.Error("a second user named dev was accepted")
+	}
+}
+
+func TestANameIndexedUnderAnOlderIndexKeyStaysTaken(t *testing.T) {
+	pool := metatest.Pool(t)
+	ctx := context.Background()
+	kek, first := map[int32][]byte{1: seal.NewKey()}, seal.NewKey()
+	before, err := seal.New(kek, map[int32][]byte{1: first})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := meta.Migrate(ctx, pool, before); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := auth.New(pool, before).CreateUser(ctx, "dev", "dev-long-password", false); err != nil {
+		t.Fatal(err)
+	}
+	// The keys folder gains a second index key: dev is still indexed under the first, and new names under the second.
+	during, err := seal.New(kek, map[int32][]byte{1: first, 2: seal.NewKey()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := auth.New(pool, during)
+	if _, err := s.CreateUser(ctx, "dev", "again-long-password", false); !errors.Is(err, meta.ErrConflict) {
+		t.Errorf("a second dev, under the new index key = %v, want ErrConflict", err)
+	}
+	if _, err := s.CreateUser(ctx, "ops", "ops-long-password", false); err != nil {
+		t.Errorf("a new name under the new index key = %v", err)
+	}
+	if p, err := s.UserByName(ctx, "dev"); err != nil || p.UserID == 0 {
+		t.Errorf("dev, found under the old index key = %+v, %v", p, err)
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/meta"
 	"github.com/alvenia-am/alvenia/internal/meta/metatest"
+	"github.com/alvenia-am/alvenia/internal/seal/sealtest"
 )
 
 type plainFormat struct{}
@@ -57,12 +58,13 @@ func newFixture(
 	t *testing.T,
 ) *fixture {
 	pool := metatest.Pool(t)
+	keys := sealtest.Keyring(t)
 	ctx := context.Background()
-	if _, err := meta.Migrate(ctx, pool); err != nil {
+	if _, err := meta.Migrate(ctx, pool, keys); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	db := meta.New(pool)
+	db := meta.New(pool, keys)
 	org, err := db.OrganizationBySlug(ctx, meta.DefaultOrganization)
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +78,7 @@ func newFixture(
 		t.Fatal(err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	f := &fixture{pool: pool, db: db, auth: auth.New(pool), store: store, repos: map[string]meta.Repository{}, org: org}
+	f := &fixture{pool: pool, db: db, auth: auth.New(pool, keys), store: store, repos: map[string]meta.Repository{}, org: org}
 	f.svc = core.NewService(db, nil, http.DefaultClient, logger, plainFormat{})
 	f.worker = New(db, f.auth, logger)
 	for name, days := range map[string]int{"short": 30, "kept": 0} {
@@ -228,6 +230,20 @@ func TestExpiredTokensArePurged(t *testing.T) {
 	rep, err := f.worker.RunOnce(ctx)
 	if err != nil || rep.Tokens != 1 {
 		t.Errorf("report = %+v, %v, want the expired token only", rep, err)
+	}
+}
+
+func TestAPassRenewsTheKeysPastTheirAgeOnly(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if rep, err := f.worker.RunOnce(ctx); err != nil || rep.Keys != (meta.KeyRotation{}) {
+		t.Fatalf("a pass over fresh keys = %+v, %v; want none renewed", rep.Keys, err)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE organizations SET key_rotated_at = now() - interval '2 years'`); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := f.worker.RunOnce(ctx); err != nil || rep.Keys.OrgKeys != 1 {
+		t.Errorf("a pass with the organization key a year old = %+v, %v; want it renewed", rep.Keys, err)
 	}
 }
 

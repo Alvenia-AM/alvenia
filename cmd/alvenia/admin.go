@@ -11,8 +11,6 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/alvenia-am/alvenia/internal/auth"
 	"github.com/alvenia-am/alvenia/internal/config"
 	"github.com/alvenia-am/alvenia/internal/meta"
@@ -35,17 +33,17 @@ func createAdmin(
 	if password == "" {
 		return errors.New("no password on stdin")
 	}
-	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	pool, keys, err := openDatabase(ctx, cfg)
 	if err != nil {
-		return fmt.Errorf("connect to the database: %w", err)
+		return err
 	}
 	defer pool.Close()
-	db := meta.New(pool)
+	db := meta.New(pool, keys)
 	org, err := db.OrganizationBySlug(ctx, meta.DefaultOrganization)
 	if err != nil {
 		return fmt.Errorf("find the default organization: %w", err)
 	}
-	id, err := auth.New(pool).CreateUser(ctx, username, password, true)
+	id, err := auth.New(pool, keys).CreateUser(ctx, username, password, true)
 	if err != nil {
 		return err
 	}

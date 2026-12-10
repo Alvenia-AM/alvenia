@@ -4,8 +4,9 @@
 //
 // Each pass applies the cleanup policy of every repository (assets unused for
 // its cleanup_unused_days), then purges the blobs no asset references anymore,
-// then the expired tokens and web sessions. The order matters: assets deleted
-// by the policy leave orphan blobs the same pass reclaims.
+// then the expired tokens and web sessions, then renews the keys past their
+// age. The order matters: assets deleted by the policy leave orphan blobs the
+// same pass reclaims.
 //
 // A blob is forgotten in the database before its bytes are deleted, and only
 // once it has not been written for a grace period, which spares a blob an
@@ -32,22 +33,25 @@ type Worker struct {
 	logger *slog.Logger
 	// Grace spares the blobs written more recently than this.
 	Grace time.Duration
+	// KeyMaxAge is the age past which a pass renews an organization key or a DEK.
+	KeyMaxAge time.Duration
 }
 
-// New builds a worker with a one-hour grace.
+// New builds a worker with a one-hour grace that renews keys once a year.
 func New(
 	db *meta.DB,
 	authn *auth.Service,
 	logger *slog.Logger,
 ) *Worker {
-	return &Worker{db: db, auth: authn, logger: logger, Grace: time.Hour}
+	return &Worker{db: db, auth: authn, logger: logger, Grace: time.Hour, KeyMaxAge: 365 * 24 * time.Hour}
 }
 
-// Report counts what one pass deleted.
+// Report counts what one pass deleted and renewed.
 type Report struct {
 	Assets int64
 	Blobs  int
 	Tokens int64
+	Keys   meta.KeyRotation
 }
 
 // RunOnce runs one pass.
@@ -70,7 +74,11 @@ func (w *Worker) RunOnce(
 			return rep, err
 		}
 	}
-	rep.Tokens, err = w.auth.PurgeExpiredTokens(ctx)
+	if rep.Tokens, err = w.auth.PurgeExpiredTokens(ctx); err != nil {
+		return rep, err
+	}
+	// The names are indexed again only on demand: a new index key is the operator's to add.
+	rep.Keys, err = w.db.RotateKeys(ctx, meta.KeyRenewal{MaxAge: w.KeyMaxAge})
 	return rep, err
 }
 
@@ -104,7 +112,8 @@ func (w *Worker) Run(
 		if err != nil {
 			w.logger.Error("cleanup pass failed", "error", err)
 		} else {
-			w.logger.Info("cleanup pass done", "assets", rep.Assets, "blobs", rep.Blobs, "tokens", rep.Tokens)
+			w.logger.Info("cleanup pass done", "assets", rep.Assets, "blobs", rep.Blobs, "tokens", rep.Tokens,
+				"keys_rewrapped", rep.Keys.Rewrapped, "organization_keys_renewed", rep.Keys.OrgKeys, "deks_renewed", rep.Keys.DEKs)
 		}
 		select {
 		case <-ctx.Done():

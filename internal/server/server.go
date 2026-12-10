@@ -17,6 +17,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/live"
 	"github.com/alvenia-am/alvenia/internal/meta"
+	"github.com/alvenia-am/alvenia/internal/seal"
 	"github.com/alvenia-am/alvenia/internal/web"
 )
 
@@ -31,18 +32,20 @@ func (s *Server) Wait() {
 	<-s.stopped
 }
 
-// New serves the repositories, the administration API, the web interface and the health check;
-// client fetches from proxy remotes. The live updates of the pages are relayed until ctx ends.
+// New serves the repositories, the administration API, the web interface and the health check.
+// keys open the values sealed at rest; client fetches from proxy remotes.
+// The live updates of the pages are relayed until ctx ends.
 func New(
 	ctx context.Context,
 	pool *pgxpool.Pool,
+	keys *seal.Keyring,
 	client *http.Client,
 	logger *slog.Logger,
 	storage admin.Storage,
 	formats ...core.Format,
 ) (*Server, error) {
-	db := meta.New(pool)
-	authn := auth.New(pool)
+	db := meta.New(pool, keys)
+	authn := auth.New(pool, keys)
 	svc := core.NewService(db, authn, client, logger, formats...)
 	svc.UploadCeiling = storage.MaxUpload
 	adm := admin.New(db, authn, svc, storage)

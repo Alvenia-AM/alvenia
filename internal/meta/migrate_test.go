@@ -12,12 +12,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/alvenia-am/alvenia/internal/meta/metatest"
+	"github.com/alvenia-am/alvenia/internal/seal/sealtest"
 )
 
 func TestMigrateAppliesEachMigrationOnce(t *testing.T) {
 	pool := metatest.Pool(t)
 	ctx := context.Background()
-	first, err := Migrate(ctx, pool)
+	first, err := Migrate(ctx, pool, sealtest.Keyring(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +33,7 @@ func TestMigrateAppliesEachMigrationOnce(t *testing.T) {
 	if len(names) == 0 || !slices.Equal(first, names) {
 		t.Errorf("first run applied %v, want every migration in order: %v", first, names)
 	}
-	second, err := Migrate(ctx, pool)
+	second, err := Migrate(ctx, pool, sealtest.Keyring(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,12 +44,13 @@ func TestMigrateAppliesEachMigrationOnce(t *testing.T) {
 
 func TestConcurrentMigrationsApplyOnce(t *testing.T) {
 	pool := metatest.Pool(t)
+	keys := sealtest.Keyring(t)
 	var wg sync.WaitGroup
 	results := make([][]string, 4)
 	errs := make([]error, 4)
 	for i := range results {
 		wg.Go(func() {
-			results[i], errs[i] = Migrate(context.Background(), pool)
+			results[i], errs[i] = Migrate(context.Background(), pool, keys)
 		})
 	}
 	wg.Wait()
@@ -68,6 +70,25 @@ func TestConcurrentMigrationsApplyOnce(t *testing.T) {
 	}
 }
 
+func TestAGoStepMarkerNeedsItsStepAndAppearsOnce(t *testing.T) {
+	pool := metatest.Pool(t)
+	ctx := context.Background()
+	for name, sql := range map[string]string{
+		"a marker without a step":   "SELECT 1;\n" + goStepMarker + "\nSELECT 2;",
+		"a step marked twice":       "SELECT 1;\n" + goStepMarker + "\nSELECT 2;\n" + goStepMarker + "\nSELECT 3;",
+		"a step without its marker": "SELECT 1;",
+	} {
+		version := "0001"
+		if name != "a marker without a step" {
+			version = "0007"
+		}
+		fsys := fstest.MapFS{"migrations/" + version + "_x.sql": {Data: []byte(sql)}}
+		if _, err := migrate(ctx, pool, fsys, sealtest.Keyring(t)); err == nil {
+			t.Errorf("%s is applied", name)
+		}
+	}
+}
+
 func TestAFailedMigrationLeavesNoTrace(t *testing.T) {
 	pool := metatest.Pool(t)
 	ctx := context.Background()
@@ -75,7 +96,7 @@ func TestAFailedMigrationLeavesNoTrace(t *testing.T) {
 		"migrations/0001_ok.sql":     {Data: []byte("CREATE TABLE a (id int)")},
 		"migrations/0002_broken.sql": {Data: []byte("CREATE TABLE b (id int); SELECT * FROM missing")},
 	}
-	applied, err := migrate(ctx, pool, fsys)
+	applied, err := migrate(ctx, pool, fsys, sealtest.Keyring(t))
 	if err == nil {
 		t.Fatal("broken migration reported no error")
 	}
@@ -97,11 +118,12 @@ func TestAFailedMigrationLeavesNoTrace(t *testing.T) {
 func TestSchemaRejectsInconsistentRepositories(t *testing.T) {
 	pool := metatest.Pool(t)
 	ctx := context.Background()
-	if _, err := Migrate(ctx, pool); err != nil {
+	if _, err := Migrate(ctx, pool, sealtest.Keyring(t)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO blob_stores (organization_id, name, type, config)
-		SELECT id, 'default', 'file', '{}' FROM organizations WHERE slug = 'default'`); err != nil {
+	// The sealed values are not opened here: placeholders keep the row valid.
+	if _, err := pool.Exec(ctx, `INSERT INTO blob_stores (organization_id, name, type, dek, config_sealed)
+		SELECT id, 'default', 'file', '\x00', '\x00' FROM organizations WHERE slug = 'default'`); err != nil {
 		t.Fatal(err)
 	}
 	// Every row names the default organization, so only the inconsistency under test can refuse it.

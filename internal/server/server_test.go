@@ -14,6 +14,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/core/coretest"
 	"github.com/alvenia-am/alvenia/internal/meta"
 	"github.com/alvenia-am/alvenia/internal/meta/metatest"
+	"github.com/alvenia-am/alvenia/internal/seal/sealtest"
 	"github.com/alvenia-am/alvenia/internal/server"
 )
 
@@ -37,11 +38,12 @@ func TestEverySurfaceIsMounted(t *testing.T) {
 
 func TestTheLiveUpdatesStopWithTheirContext(t *testing.T) {
 	pool := metatest.Pool(t)
-	if _, err := meta.Migrate(t.Context(), pool); err != nil {
+	keys := sealtest.Keyring(t)
+	if _, err := meta.Migrate(t.Context(), pool, keys); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
-	srv, err := server.New(ctx, pool, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), admin.Storage{Root: t.TempDir()})
+	srv, err := server.New(ctx, pool, keys, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), admin.Storage{Root: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}

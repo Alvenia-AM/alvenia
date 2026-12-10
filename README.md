@@ -20,20 +20,26 @@ One instance serves several **organizations**, arranged in a tree (a ministry, i
 
 Alvenia is one binary (`alvenia`) with one command per role, backed by PostgreSQL. The image runs `serve` by default. The web interface needs HTTPS, usually from a reverse proxy, or `localhost`: its session cookie is never sent over plain HTTP. Build tools, which use tokens, work either way.
 
+Every command but `healthcheck` and `version` reads the keys folder, `/etc/alvenia/keys` by default, which the first step creates once:
+
 ```sh
-docker run --rm -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia alvenia migrate
+mkdir keys && for k in kek-1 index-1; do head -c 32 /dev/urandom | base64 > keys/$k; done && sudo chown -R 65532 keys && sudo chmod 0400 keys/*
 ```
 
 ```sh
-echo 'a-long-admin-password' | docker run --rm -i -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia alvenia create-admin admin
+docker run --rm -v "$PWD/keys:/etc/alvenia/keys:ro" -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia alvenia migrate
 ```
 
 ```sh
-docker run -d -p 8081:8081 -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia alvenia
+echo 'a-long-admin-password' | docker run --rm -i -v "$PWD/keys:/etc/alvenia/keys:ro" -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia alvenia create-admin admin
 ```
 
 ```sh
-docker run -d -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia alvenia worker
+docker run -d -p 8081:8081 -v "$PWD/keys:/etc/alvenia/keys:ro" -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia alvenia
+```
+
+```sh
+docker run -d -v "$PWD/keys:/etc/alvenia/keys:ro" -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia alvenia worker
 ```
 
 | Command        | Role                                                              |
@@ -42,18 +48,36 @@ docker run -d -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia 
 | `create-admin` | creates a platform administrator, the password read from stdin    |
 | `serve`        | serves the repositories, the API and the web interface            |
 | `worker`       | runs the cleanup passes                                           |
+| `rotate-keys`  | renews every key now, under the newest key files of the folder    |
+| `key-status`   | reports the keys in use, the unused key files and the keys due    |
 | `healthcheck`  | exits 0 when the local `serve` answers, the image's health check  |
 | `version`      | prints the version                                                |
 
-| Variable                       | Default       | Meaning                                                                  |
-|--------------------------------|---------------|--------------------------------------------------------------------------|
-| `ALVENIA_DATABASE_URL`         |               | PostgreSQL connection string, required                                   |
-| `ALVENIA_LISTEN`               | `:8081`       | address `serve` binds                                                    |
-| `ALVENIA_WORKER_INTERVAL`      | `1h`          | time between two cleanup passes of `worker`                              |
-| `ALVENIA_PROXY_ALLOW_NETWORKS` |               | internal networks proxies may reach, such as `10.0.0.0/8,192.168.1.0/24` |
-| `ALVENIA_BLOB_ROOT`            | `/data/blobs` | holds a folder per organization for its file stores, the image's volume  |
-| `ALVENIA_FILE_BLOB_STORES`     | `true`        | allows file blob stores; `false` on a hosted offer storing all in S3     |
-| `ALVENIA_MAX_UPLOAD`           |               | ceiling of the upload limit of every repository, such as `2GiB`          |
+| Variable                       | Default             | Meaning                                                                  |
+|--------------------------------|---------------------|--------------------------------------------------------------------------|
+| `ALVENIA_DATABASE_URL`         |                     | PostgreSQL connection string, required                                   |
+| `ALVENIA_KEYS_DIR`             | `/etc/alvenia/keys` | master keys and blind index keys that seal values at rest                |
+| `ALVENIA_KEY_MAX_AGE`          | `8760h`             | age past which `worker` renews an organization key or a data key         |
+| `ALVENIA_LISTEN`               | `:8081`             | address `serve` binds                                                    |
+| `ALVENIA_WORKER_INTERVAL`      | `1h`                | time between two cleanup passes of `worker`                              |
+| `ALVENIA_PROXY_ALLOW_NETWORKS` |                     | internal networks proxies may reach, such as `10.0.0.0/8,192.168.1.0/24` |
+| `ALVENIA_BLOB_ROOT`            | `/data/blobs`       | holds a folder per organization for its file stores, the image's volume  |
+| `ALVENIA_FILE_BLOB_STORES`     | `true`              | allows file blob stores; `false` on a hosted offer storing all in S3     |
+| `ALVENIA_MAX_UPLOAD`           |                     | ceiling of the upload limit of every repository, such as `2GiB`          |
+
+### Keys
+
+The names of the accounts and organizations and the configuration of the blob stores (S3 keys, endpoints, buckets, paths) are sealed in the database with AES-256-GCM: a copy of the database alone reveals none of them. Each row has its own data key, wrapped by its organization's key, itself wrapped by a master key of the keys folder; a user's data key is wrapped by the master key directly. Deleting an organization deletes its key, and with it whatever copy of its values remains.
+
+The keys folder holds `kek-<n>` files, the master keys, and `index-<n>` files, the keys that find an account by name without storing it in clear. Each holds 32 random bytes in base64, readable by the image's user (uid 65532); a Kubernetes Secret mounted on `/etc/alvenia/keys` fits. Of each kind, the highest number serves new values and every file present opens or finds old ones. **Keep a copy of the folder apart from the database backups: without it, the sealed values are lost for good.**
+
+Keys are renewed on three levels:
+
+- **Organization keys and data keys**: `worker` renews those older than `ALVENIA_KEY_MAX_AGE`, once a year by default, an organization per transaction and accounts by batches of 500; renewing a data key seals its values again. Nothing to do by hand.
+- **Master key**: add `kek-<n+1>` on every instance and restart them; the next `worker` pass, or `alvenia rotate-keys` at once, wraps every key under it.
+- **Index key**: add `index-<n+1>` on every instance, restart them, then run `alvenia rotate-keys`, which indexes every name again in one transaction; until then, names are looked up under both keys.
+
+`alvenia key-status` then lists the older key files nothing uses anymore. Remove them from the instances, but **archive them as long as the database backups that need them are kept**: restoring an older backup needs the keys it was sealed with.
 
 Several `serve` instances can share the database and an S3 blob store. Docker uploads in progress are held by the instance that started them, so `/v2/` needs sticky sessions behind a load balancer. The home and folder pages refresh themselves through a WebSocket on `/ws`, fed by every instance through PostgreSQL notifications: a reverse proxy must pass the `Upgrade` and `Connection` headers there, as `docker/dev-stack/nginx/default.conf.template` does.
 

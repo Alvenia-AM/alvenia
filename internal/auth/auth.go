@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +38,7 @@ import (
 
 	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/meta"
+	"github.com/alvenia-am/alvenia/internal/seal"
 )
 
 // TokenPrefix starts every token, so a token pasted as a password is recognised.
@@ -93,6 +95,7 @@ type Principal struct {
 // Service authenticates requests against the users and tokens of the database.
 type Service struct {
 	pool *pgxpool.Pool
+	keys *seal.Keyring
 	now  func() time.Time
 
 	mu       sync.Mutex
@@ -101,11 +104,12 @@ type Service struct {
 
 var _ core.Authorizer = (*Service)(nil)
 
-// New reads users from a migrated database.
+// New reads users from a migrated database; keys open their sealed names.
 func New(
 	pool *pgxpool.Pool,
+	keys *seal.Keyring,
 ) *Service {
-	return &Service{pool: pool, now: time.Now, verified: map[[32]byte]time.Time{}}
+	return &Service{pool: pool, keys: keys, now: time.Now, verified: map[[32]byte]time.Time{}}
 }
 
 // CreateUser adds a user with a password, administrator of the platform when admin is set, and returns its id.
@@ -122,13 +126,21 @@ func (s *Service) CreateUser(
 	if err != nil {
 		return 0, err
 	}
-	var id int64
-	err = s.pool.QueryRow(ctx, `INSERT INTO users (username, password_hash, platform_admin) VALUES ($1, $2, $3) RETURNING id`,
-		username, hash, admin).Scan(&id)
+	row, err := meta.SealNewUser(ctx, s.pool, s.keys, username)
 	if err != nil {
-		return 0, fmt.Errorf("create user %s: %w", username, meta.Conflict(err))
+		return 0, err
 	}
-	return id, nil
+	// While a new index key is being rolled out, the name may be indexed under an older one: Taken covers both.
+	tag, err := s.pool.Exec(ctx, `INSERT INTO users (`+meta.UserNameInsertColumns+`, password_hash, platform_admin)
+		OVERRIDING SYSTEM VALUE SELECT $1, $2, $3, $4, $5, $6, $7, $8
+		WHERE NOT EXISTS (SELECT 1 FROM users WHERE username_index = ANY($9))`, append(row.Values(), hash, admin, row.Taken)...)
+	if err != nil {
+		return 0, fmt.Errorf("create a user: %w", meta.Conflict(err))
+	}
+	if tag.RowsAffected() == 0 {
+		return 0, fmt.Errorf("create a user: %w: the name is taken", meta.ErrConflict)
+	}
+	return row.ID, nil
 }
 
 func hashToken(
@@ -266,19 +278,28 @@ func (s *Service) Permissions(
 	ctx context.Context,
 	repositoryID int64,
 ) ([]UserPermission, error) {
-	rows, err := s.pool.Query(ctx, `SELECT u.username, p.permission FROM repository_permissions p JOIN users u ON u.id = p.user_id
-		WHERE p.repository_id = $1 ORDER BY u.username`, repositoryID)
+	rows, err := s.pool.Query(ctx, `SELECT `+meta.UserNameColumns+`, p.permission FROM repository_permissions p JOIN users u ON u.id = p.user_id
+		WHERE p.repository_id = $1`, repositoryID)
 	if err != nil {
 		return nil, fmt.Errorf("list permissions on repository %d: %w", repositoryID, err)
 	}
 	perms, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (UserPermission, error) {
 		var p UserPermission
-		err := row.Scan(&p.Username, &p.Permission)
+		var name meta.SealedUserName
+		if err := row.Scan(append(name.Targets(), &p.Permission)...); err != nil {
+			return UserPermission{}, err
+		}
+		var err error
+		p.Username, err = name.Open(s.keys)
 		return p, err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list permissions on repository %d: %w", repositoryID, err)
 	}
+	// Names are sealed: they are sorted once opened.
+	slices.SortFunc(perms, func(a, b UserPermission) int {
+		return strings.Compare(a.Username, b.Username)
+	})
 	return perms, nil
 }
 
@@ -384,33 +405,45 @@ func keepAnAdministrator(
 func (s *Service) Users(
 	ctx context.Context,
 ) ([]Principal, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, username, platform_admin FROM users ORDER BY username`)
+	rows, err := s.pool.Query(ctx, `SELECT `+meta.UserNameColumns+`, u.platform_admin FROM users u`)
 	if err != nil {
 		return nil, fmt.Errorf("list users: %w", err)
 	}
 	users, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Principal, error) {
 		var p Principal
-		err := row.Scan(&p.UserID, &p.Username, &p.PlatformAdmin)
+		var name meta.SealedUserName
+		if err := row.Scan(append(name.Targets(), &p.PlatformAdmin)...); err != nil {
+			return Principal{}, err
+		}
+		var err error
+		p.UserID = name.ID
+		p.Username, err = name.Open(s.keys)
 		return p, err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list users: %w", err)
 	}
+	// Names are sealed: they are sorted once opened.
+	slices.SortFunc(users, func(a, b Principal) int {
+		return strings.Compare(a.Username, b.Username)
+	})
 	return users, nil
 }
 
-// UserByName returns a user, or meta.ErrNotFound.
+// UserByName returns a user, or meta.ErrNotFound; the name is found by its blind index.
 func (s *Service) UserByName(
 	ctx context.Context,
 	username string,
 ) (Principal, error) {
-	var p Principal
-	err := s.pool.QueryRow(ctx, `SELECT id, username, platform_admin FROM users WHERE username = $1`, username).Scan(&p.UserID, &p.Username, &p.PlatformAdmin)
+	p := Principal{Username: username}
+	err := s.pool.QueryRow(ctx, `SELECT id, platform_admin FROM users WHERE username_index = ANY($1)`, meta.UsernameIndexes(s.keys, username)).
+		Scan(&p.UserID, &p.PlatformAdmin)
+	// The name stays out of the errors, which reach the logs.
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Principal{}, fmt.Errorf("user %s: %w", username, meta.ErrNotFound)
+		return Principal{}, fmt.Errorf("user: %w", meta.ErrNotFound)
 	}
 	if err != nil {
-		return Principal{}, fmt.Errorf("read user %s: %w", username, err)
+		return Principal{}, fmt.Errorf("read a user: %w", err)
 	}
 	return p, nil
 }
@@ -485,16 +518,21 @@ func (s *Service) byToken(
 ) (Principal, error) {
 	var p Principal
 	var kind TokenKind
+	var name meta.SealedUserName
 	// A token limited to an organization never carries the platform administrator's right.
-	err := s.pool.QueryRow(ctx, `SELECT u.id, u.username, u.platform_admin AND t.organization_id IS NULL, t.kind, coalesce(t.organization_id, 0)
+	err := s.pool.QueryRow(ctx, `SELECT `+meta.UserNameColumns+`, u.platform_admin AND t.organization_id IS NULL, t.kind, coalesce(t.organization_id, 0)
 		FROM tokens t JOIN users u ON u.id = t.user_id
 		WHERE t.token_hash = $1 AND (t.expires_at IS NULL OR t.expires_at > now())`, hashToken(token)).
-		Scan(&p.UserID, &p.Username, &p.PlatformAdmin, &kind, &p.OrganizationID)
+		Scan(append(name.Targets(), &p.PlatformAdmin, &kind, &p.OrganizationID)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Principal{}, fmt.Errorf("unknown or expired token: %w", core.ErrUnauthenticated)
 	}
 	if err != nil {
 		return Principal{}, fmt.Errorf("read token: %w", err)
+	}
+	p.UserID = name.ID
+	if p.Username, err = name.Open(s.keys); err != nil {
+		return Principal{}, err
 	}
 	switch kind {
 	case UserToken:
@@ -512,15 +550,15 @@ func (s *Service) byPassword(
 	username string,
 	password string,
 ) (Principal, error) {
-	p := Principal{Via: ByPassword}
+	p := Principal{Via: ByPassword, Username: username}
 	var hash string
-	err := s.pool.QueryRow(ctx, `SELECT id, username, platform_admin, password_hash FROM users WHERE username = $1`, username).
-		Scan(&p.UserID, &p.Username, &p.PlatformAdmin, &hash)
+	err := s.pool.QueryRow(ctx, `SELECT id, platform_admin, password_hash FROM users WHERE username_index = ANY($1)`, meta.UsernameIndexes(s.keys, username)).
+		Scan(&p.UserID, &p.PlatformAdmin, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Principal{}, fmt.Errorf("unknown user %s: %w", username, core.ErrUnauthenticated)
+		return Principal{}, fmt.Errorf("unknown user: %w", core.ErrUnauthenticated)
 	}
 	if err != nil {
-		return Principal{}, fmt.Errorf("read user %s: %w", username, err)
+		return Principal{}, fmt.Errorf("read a user: %w", err)
 	}
 	key := sha256.Sum256([]byte(hash + "\x00" + password))
 	if s.recentlyVerified(key) {
@@ -528,10 +566,10 @@ func (s *Service) byPassword(
 	}
 	ok, err := verifyPassword(hash, password)
 	if err != nil {
-		return Principal{}, fmt.Errorf("password of %s: %w", username, err)
+		return Principal{}, fmt.Errorf("password of user %d: %w", p.UserID, err)
 	}
 	if !ok {
-		return Principal{}, fmt.Errorf("wrong password for %s: %w", username, core.ErrUnauthenticated)
+		return Principal{}, fmt.Errorf("wrong password for user %d: %w", p.UserID, core.ErrUnauthenticated)
 	}
 	s.remember(key)
 	return p, nil
@@ -592,7 +630,7 @@ func (s *Service) Authorize(
 	var access string
 	err = s.pool.QueryRow(r.Context(), `SELECT access FROM (`+accessQuery+`) a WHERE a.id = $3`, p.UserID, p.OrganizationID, repo.ID).Scan(&access)
 	if err != nil {
-		return fmt.Errorf("read access of %s to %s: %w", p.Username, repo.Name, err)
+		return fmt.Errorf("read access of user %d to repository %d: %w", p.UserID, repo.ID, err)
 	}
 	if access == string(Write) || (access == string(Read) && !write) {
 		return nil
@@ -600,7 +638,7 @@ func (s *Service) Authorize(
 	if p.UserID == 0 {
 		return core.ErrUnauthenticated
 	}
-	return fmt.Errorf("%s may not %s %s: %w", p.Username, map[bool]string{false: "read", true: "write"}[write], repo.Name, core.ErrForbidden)
+	return fmt.Errorf("user %d may not %s %s: %w", p.UserID, map[bool]string{false: "read", true: "write"}[write], repo.Name, core.ErrForbidden)
 }
 
 // Readable returns the ids of the repositories the principal may read.
@@ -610,11 +648,11 @@ func (s *Service) Readable(
 ) ([]int64, error) {
 	rows, err := s.pool.Query(ctx, `SELECT a.id FROM (`+accessQuery+`) a WHERE a.access <> ''`, p.UserID, p.OrganizationID)
 	if err != nil {
-		return nil, fmt.Errorf("list repositories readable by %s: %w", p.Username, err)
+		return nil, fmt.Errorf("list repositories readable by user %d: %w", p.UserID, err)
 	}
 	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
 	if err != nil {
-		return nil, fmt.Errorf("list repositories readable by %s: %w", p.Username, err)
+		return nil, fmt.Errorf("list repositories readable by user %d: %w", p.UserID, err)
 	}
 	return ids, nil
 }

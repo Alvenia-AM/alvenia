@@ -19,6 +19,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/blob"
 	"github.com/alvenia-am/alvenia/internal/meta"
 	"github.com/alvenia-am/alvenia/internal/meta/metatest"
+	"github.com/alvenia-am/alvenia/internal/seal/sealtest"
 )
 
 // testFormat treats .json files as mutable indexes, everything else as released artifacts.
@@ -125,11 +126,12 @@ func newFixture(
 	t *testing.T,
 ) *fixture {
 	pool := metatest.Pool(t)
+	keys := sealtest.Keyring(t)
 	ctx := context.Background()
-	if _, err := meta.Migrate(ctx, pool); err != nil {
+	if _, err := meta.Migrate(ctx, pool, keys); err != nil {
 		t.Fatal(err)
 	}
-	db := meta.New(pool)
+	db := meta.New(pool, keys)
 	org, err := db.OrganizationBySlug(ctx, meta.DefaultOrganization)
 	if err != nil {
 		t.Fatal(err)

@@ -31,6 +31,8 @@ const (
 	cmdCreateAdmin = "create-admin"
 	cmdWorker      = "worker"
 	cmdHealthcheck = "healthcheck"
+	cmdRotateKeys  = "rotate-keys"
+	cmdKeyStatus   = "key-status"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -41,7 +43,9 @@ const usage = `usage: alvenia <command>
 commands:
   create-admin <username>  create an administrator, its password read from stdin
   healthcheck              exit 0 when the local server answers /healthz
+  key-status               report the keys in use, the key files that no longer serve, and the keys due
   migrate                  apply the database migrations
+  rotate-keys              renew every key now, under the newest master and index keys of ALVENIA_KEYS_DIR
   serve                    run the HTTP server
   version                  print the version
   worker                   run the cleanup passes every ALVENIA_WORKER_INTERVAL
@@ -81,7 +85,7 @@ func run(
 			return exitFailure
 		}
 		return exitOK
-	case cmdServe, cmdMigrate, cmdCreateAdmin, cmdWorker, cmdHealthcheck:
+	case cmdServe, cmdMigrate, cmdCreateAdmin, cmdWorker, cmdHealthcheck, cmdRotateKeys, cmdKeyStatus:
 		if args[0] == cmdCreateAdmin && len(args) != 2 {
 			writeUsage(stderr, "create-admin takes the username\n\n")
 			return exitUsage
@@ -96,6 +100,8 @@ func run(
 			cmdMigrate:     migrateDatabase,
 			cmdWorker:      work,
 			cmdHealthcheck: healthcheck,
+			cmdRotateKeys:  rotateKeys,
+			cmdKeyStatus:   keyStatus,
 			cmdCreateAdmin: func(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 				return createAdmin(ctx, cfg, logger, args[1], stdin)
 			},

@@ -74,7 +74,7 @@ func (s *Service) Organizations(
 	}
 	orgs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (OrganizationRole, error) {
 		var role meta.Role
-		o, scanErr := meta.CollectOrganization(row, &role)
+		o, scanErr := meta.CollectOrganization(s.keys, row, &role)
 		return OrganizationRole{Organization: o, Role: role}, scanErr
 	})
 	if err != nil {

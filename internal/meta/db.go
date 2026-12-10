@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/alvenia-am/alvenia/internal/blob"
+	"github.com/alvenia-am/alvenia/internal/seal"
 )
 
 // Conflict marks a unique or foreign key violation of err with ErrConflict, and returns other errors as they are.
@@ -30,16 +31,18 @@ func Conflict(
 	return err
 }
 
-// DB reads and writes the metadata.
+// DB reads and writes the metadata; keys seal the values kept at rest.
 type DB struct {
 	pool *pgxpool.Pool
+	keys *seal.Keyring
 }
 
 // New wraps a pool whose schema is migrated.
 func New(
 	pool *pgxpool.Pool,
+	keys *seal.Keyring,
 ) *DB {
-	return &DB{pool: pool}
+	return &DB{pool: pool, keys: keys}
 }
 
 // CreateBlobStore registers a storage backend of the organization s.OrganizationID.
@@ -47,23 +50,73 @@ func (db *DB) CreateBlobStore(
 	ctx context.Context,
 	s BlobStore,
 ) (BlobStore, error) {
-	err := db.pool.QueryRow(ctx, `INSERT INTO blob_stores (organization_id, name, type, config) VALUES ($1, $2, $3, $4)
-		RETURNING id, (SELECT slug FROM organizations WHERE id = $1), sharing`, s.OrganizationID, s.Name, s.Type, s.Config).Scan(&s.ID, &s.Organization, &s.Sharing)
+	err := pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
+		orgKey, err := lockedOrgKey(ctx, tx, db.keys, s.OrganizationID)
+		if err != nil {
+			return err
+		}
+		if s.ID, err = nextID(ctx, tx, storesTable); err != nil {
+			return err
+		}
+		dek, config, err := sealConfig(orgKey, s.ID, s.Config)
+		if err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `INSERT INTO blob_stores (id, organization_id, name, type, dek, config_sealed)
+			OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6)
+			RETURNING (SELECT slug FROM organizations WHERE id = $2), sharing`, s.ID, s.OrganizationID, s.Name, s.Type, dek, config).
+			Scan(&s.Organization, &s.Sharing)
+	})
 	if err != nil {
 		return BlobStore{}, fmt.Errorf("create blob store %s: %w", s.Name, Conflict(err))
 	}
 	return s, nil
 }
 
-// blobStoreColumns are read by collectBlobStore, the owner's slug with them.
-const blobStoreColumns = `b.id, b.organization_id, (SELECT slug FROM organizations WHERE id = b.organization_id), b.name, b.type, b.config,
-	b.sharing`
+// lockedOrgKey opens the key of the organization orgID and holds its row until tx ends: a renewal of the key,
+// which locks that row too, cannot replace it under a DEK being wrapped in it.
+func lockedOrgKey(
+	ctx context.Context,
+	tx pgx.Tx,
+	keys *seal.Keyring,
+	orgID int64,
+) ([]byte, error) {
+	var kekID int32
+	var wrapped []byte
+	err := tx.QueryRow(ctx, `SELECT `+orgKeyColumns+` FROM organizations o WHERE o.id = $1 FOR SHARE`, orgID).Scan(&kekID, &wrapped)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("organization %d: %w", orgID, ErrNotFound)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the key of organization %d: %w", orgID, err)
+	}
+	return openOrgKey(keys, orgID, kekID, wrapped)
+}
 
-func collectBlobStore(
+// blobStoresTable joins each blob store b to its owner bo, whose key opens it.
+const blobStoresTable = `blob_stores b JOIN organizations bo ON bo.id = b.organization_id`
+
+// blobStoreColumns are read by collectBlobStore, from blobStoresTable.
+const blobStoreColumns = `b.id, b.organization_id, bo.slug, b.name, b.type, b.sharing, b.dek, b.config_sealed, bo.kek_id, bo.key_wrapped`
+
+func (db *DB) collectBlobStore(
 	row pgx.CollectableRow,
 ) (BlobStore, error) {
 	var s BlobStore
-	err := row.Scan(&s.ID, &s.OrganizationID, &s.Organization, &s.Name, &s.Type, &s.Config, &s.Sharing)
+	var dek, config, keyWrapped []byte
+	var kekID int32
+	if err := row.Scan(&s.ID, &s.OrganizationID, &s.Organization, &s.Name, &s.Type, &s.Sharing, &dek, &config, &kekID, &keyWrapped); err != nil {
+		return BlobStore{}, err
+	}
+	orgKey, err := openOrgKey(db.keys, s.OrganizationID, kekID, keyWrapped)
+	if err != nil {
+		return BlobStore{}, err
+	}
+	key, err := openRowKey(storesTable, s.ID, orgKey, dek)
+	if err != nil {
+		return BlobStore{}, err
+	}
+	s.Config, err = key.open(configColumn, config)
 	return s, err
 }
 
@@ -74,11 +127,11 @@ func (db *DB) blobStore(
 	where string,
 	args ...any,
 ) (BlobStore, error) {
-	rows, err := db.pool.Query(ctx, `SELECT `+blobStoreColumns+` FROM blob_stores b WHERE `+where, args...)
+	rows, err := db.pool.Query(ctx, `SELECT `+blobStoreColumns+` FROM `+blobStoresTable+` WHERE `+where, args...)
 	if err != nil {
 		return BlobStore{}, fmt.Errorf("read blob store %s: %w", what, err)
 	}
-	s, err := pgx.CollectExactlyOneRow(rows, collectBlobStore)
+	s, err := pgx.CollectExactlyOneRow(rows, db.collectBlobStore)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return BlobStore{}, fmt.Errorf("blob store %s: %w", what, ErrNotFound)
 	}
@@ -96,8 +149,8 @@ func (db *DB) BlobStore(
 	return db.blobStore(ctx, strconv.FormatInt(id, 10), `b.id = $1`, id)
 }
 
-// BlobStoreByName returns the storage backend the organization orgID owns under name; one of an organization above
-// is not found here.
+// BlobStoreByName returns the storage backend named name that the organization orgID owns; one owned by another
+// organization, even one above that shares it, is reported as ErrNotFound.
 func (db *DB) BlobStoreByName(
 	ctx context.Context,
 	orgID int64,
@@ -106,20 +159,41 @@ func (db *DB) BlobStoreByName(
 	return db.blobStore(ctx, name, `b.organization_id = $1 AND b.name = $2`, orgID, name)
 }
 
-// UpdateBlobStoreConfig replaces the configuration of a storage backend.
+// UpdateBlobStoreConfig replaces the configuration of a storage backend, sealed under a new DEK.
 func (db *DB) UpdateBlobStoreConfig(
 	ctx context.Context,
 	id int64,
 	config []byte,
 ) error {
-	tag, err := db.pool.Exec(ctx, `UPDATE blob_stores SET config = $2 WHERE id = $1`, id, config)
-	if err != nil {
-		return fmt.Errorf("update blob store %d: %w", id, err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("blob store %d: %w", id, ErrNotFound)
-	}
-	return nil
+	return pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
+		// The organization's row is locked first, as the renewal of its key does, then the blob store's by the
+		// UPDATE: in that one order, the two cannot wait on each other.
+		var orgID int64
+		err := tx.QueryRow(ctx, `SELECT organization_id FROM blob_stores WHERE id = $1`, id).Scan(&orgID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("blob store %d: %w", id, ErrNotFound)
+		}
+		if err != nil {
+			return fmt.Errorf("read blob store %d: %w", id, err)
+		}
+		orgKey, err := lockedOrgKey(ctx, tx, db.keys, orgID)
+		if err != nil {
+			return fmt.Errorf("update blob store %d: %w", id, err)
+		}
+		dek, sealed, err := sealConfig(orgKey, id, config)
+		if err != nil {
+			return fmt.Errorf("update blob store %d: %w", id, err)
+		}
+		tag, err := tx.Exec(ctx, `UPDATE blob_stores SET dek = $2, config_sealed = $3 WHERE id = $1`, id, dek, sealed)
+		if err != nil {
+			return fmt.Errorf("update blob store %d: %w", id, err)
+		}
+		// Deleted since it was read.
+		if tag.RowsAffected() == 0 {
+			return fmt.Errorf("blob store %d: %w", id, ErrNotFound)
+		}
+		return nil
+	})
 }
 
 // DeleteBlobStore removes a storage backend; the schema refuses while a repository uses it or a blob is recorded in it.
@@ -141,11 +215,11 @@ func (db *DB) DeleteBlobStore(
 func (db *DB) BlobStores(
 	ctx context.Context,
 ) ([]BlobStore, error) {
-	rows, err := db.pool.Query(ctx, `SELECT `+blobStoreColumns+` FROM blob_stores b ORDER BY b.id`)
+	rows, err := db.pool.Query(ctx, `SELECT `+blobStoreColumns+` FROM `+blobStoresTable+` ORDER BY b.id`)
 	if err != nil {
 		return nil, fmt.Errorf("list blob stores: %w", err)
 	}
-	stores, err := pgx.CollectRows(rows, collectBlobStore)
+	stores, err := pgx.CollectRows(rows, db.collectBlobStore)
 	if err != nil {
 		return nil, fmt.Errorf("list blob stores: %w", err)
 	}
