@@ -181,9 +181,13 @@ func TestThePlatformNamesMembersEverywhereButNotThroughAToken(t *testing.T) {
 func TestAnOrganizationIDBeyondThirtyTwoBitsReachesItsRepositories(t *testing.T) {
 	w := newOrgWorld(t)
 	ctx := context.Background()
-	big := meta.Organization{ID: 3_000_000_000, Slug: "big", Name: "Big"}
-	if _, err := w.env.Pool.Exec(ctx, `INSERT INTO organizations (id, slug, name) OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3)`, big.ID, big.Slug, big.Name); err != nil {
+	// The next organization takes the id 3 000 000 000, beyond a 32-bit integer.
+	if _, err := w.env.Pool.Exec(ctx, `SELECT setval(pg_get_serial_sequence('organizations', 'id'), 2999999999)`); err != nil {
 		t.Fatal(err)
+	}
+	big, err := w.env.DB.CreateOrganization(ctx, meta.Organization{Slug: "big", Name: "Big"})
+	if err != nil || big.ID != 3_000_000_000 {
+		t.Fatalf("big = %+v, %v; want the id 3 000 000 000", big, err)
 	}
 	if err := w.env.DB.SetMembership(ctx, w.bossID, big.ID, meta.OrgAdmin); err != nil {
 		t.Fatal(err)

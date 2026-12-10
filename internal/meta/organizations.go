@@ -6,8 +6,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/alvenia-am/alvenia/internal/seal"
 )
 
 // Role is what a member may do in an organization.
@@ -31,33 +35,50 @@ type Member struct {
 }
 
 // OrganizationColumns are the columns of the organization o that CollectOrganization reads, its parent's slug with them.
-const OrganizationColumns = `o.id, o.slug, o.name, coalesce(o.parent_id, 0),
-	coalesce((SELECT p.slug FROM organizations p WHERE p.id = o.parent_id), '')`
+const OrganizationColumns = `o.id, o.slug, coalesce(o.parent_id, 0),
+	coalesce((SELECT p.slug FROM organizations p WHERE p.id = o.parent_id), ''), o.kek_id, o.key_wrapped, o.dek, o.name_sealed`
 
-// CollectOrganization reads OrganizationColumns, first in the row.
+// CollectOrganization reads OrganizationColumns, first in the row, and opens the name with keys.
 func CollectOrganization(
+	keys *seal.Keyring,
 	row pgx.CollectableRow,
 	more ...any,
 ) (Organization, error) {
 	var o Organization
-	err := row.Scan(append([]any{&o.ID, &o.Slug, &o.Name, &o.ParentID, &o.Parent}, more...)...)
+	var s sealedOrganization
+	if err := row.Scan(append([]any{&o.ID, &o.Slug, &o.ParentID, &o.Parent, &s.kekID, &s.keyWrapped, &s.dek, &s.name}, more...)...); err != nil {
+		return Organization{}, err
+	}
+	var err error
+	o.Name, err = s.openName(keys, o.ID)
 	return o, err
 }
 
-func collectOrganization(
+func (db *DB) collectOrganization(
 	row pgx.CollectableRow,
 ) (Organization, error) {
-	return CollectOrganization(row)
+	return CollectOrganization(db.keys, row)
 }
 
-// CreateOrganization records an organization under its parent, or as a root when ParentID is zero.
+// CreateOrganization records an organization under its parent, or as a root when ParentID is zero, with a key of
+// its own.
 func (db *DB) CreateOrganization(
 	ctx context.Context,
 	o Organization,
 ) (Organization, error) {
-	err := db.pool.QueryRow(ctx, `INSERT INTO organizations (slug, name, parent_id) VALUES ($1, $2, $3)
-		RETURNING id, coalesce((SELECT slug FROM organizations WHERE id = $3), '')`,
-		o.Slug, o.Name, nullable(o.ParentID)).Scan(&o.ID, &o.Parent)
+	id, err := nextID(ctx, db.pool, orgsTable)
+	if err != nil {
+		return Organization{}, err
+	}
+	s, _, err := sealOrganization(db.keys, id, o.Name)
+	if err != nil {
+		return Organization{}, err
+	}
+	o.ID = id
+	err = db.pool.QueryRow(ctx, `INSERT INTO organizations (id, slug, parent_id, kek_id, key_wrapped, dek, name_sealed)
+		OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING coalesce((SELECT slug FROM organizations WHERE id = $3), '')`,
+		id, o.Slug, nullable(o.ParentID), s.kekID, s.keyWrapped, s.dek, s.name).Scan(&o.Parent)
 	if err != nil {
 		return Organization{}, fmt.Errorf("create organization %s: %w", o.Slug, Conflict(err))
 	}
@@ -73,7 +94,7 @@ func (db *DB) OrganizationBySlug(
 	if err != nil {
 		return Organization{}, fmt.Errorf("read organization %s: %w", slug, err)
 	}
-	o, err := pgx.CollectExactlyOneRow(rows, collectOrganization)
+	o, err := pgx.CollectExactlyOneRow(rows, db.collectOrganization)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Organization{}, fmt.Errorf("organization %s: %w", slug, ErrNotFound)
 	}
@@ -91,7 +112,7 @@ func (db *DB) Organizations(
 	if err != nil {
 		return nil, fmt.Errorf("list organizations: %w", err)
 	}
-	orgs, err := pgx.CollectRows(rows, collectOrganization)
+	orgs, err := pgx.CollectRows(rows, db.collectOrganization)
 	if err != nil {
 		return nil, fmt.Errorf("list organizations: %w", err)
 	}
@@ -160,20 +181,34 @@ func (db *DB) Members(
 	ctx context.Context,
 	orgID int64,
 ) ([]Member, error) {
-	rows, err := db.pool.Query(ctx, `SELECT u.id, u.username, m.role FROM memberships m JOIN users u ON u.id = m.user_id
-		WHERE m.organization_id = $1 ORDER BY u.username`, orgID)
+	rows, err := db.pool.Query(ctx, `SELECT `+UserNameColumns+`, m.role FROM memberships m JOIN users u ON u.id = m.user_id
+		WHERE m.organization_id = $1`, orgID)
 	if err != nil {
 		return nil, fmt.Errorf("list members of organization %d: %w", orgID, err)
 	}
-	members, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Member, error) {
-		var m Member
-		err := row.Scan(&m.UserID, &m.Username, &m.Role)
-		return m, err
+	members, err := pgx.CollectRows(rows, db.collectMember)
+	if err != nil {
+		return nil, fmt.Errorf("list members of organization %d: %w", orgID, err)
+	}
+	// Names are sealed: they are sorted once opened.
+	slices.SortFunc(members, func(a, b Member) int {
+		return strings.Compare(a.Username, b.Username)
 	})
-	if err != nil {
-		return nil, fmt.Errorf("list members of organization %d: %w", orgID, err)
-	}
 	return members, nil
+}
+
+func (db *DB) collectMember(
+	row pgx.CollectableRow,
+) (Member, error) {
+	var m Member
+	var name SealedUserName
+	if err := row.Scan(append(name.Targets(), &m.Role)...); err != nil {
+		return Member{}, err
+	}
+	var err error
+	m.UserID = name.ID
+	m.Username, err = name.Open(db.keys)
+	return m, err
 }
 
 // MemberByName returns the member of the organization orgID called username, or ErrNotFound.
@@ -182,37 +217,48 @@ func (db *DB) MemberByName(
 	orgID int64,
 	username string,
 ) (Member, error) {
-	var m Member
-	err := db.pool.QueryRow(ctx, `SELECT u.id, u.username, m.role FROM memberships m JOIN users u ON u.id = m.user_id
-		WHERE m.organization_id = $1 AND u.username = $2`, orgID, username).Scan(&m.UserID, &m.Username, &m.Role)
+	rows, err := db.pool.Query(ctx, `SELECT `+UserNameColumns+`, m.role FROM memberships m JOIN users u ON u.id = m.user_id
+		WHERE m.organization_id = $1 AND u.username_index = ANY($2)`, orgID, UsernameIndexes(db.keys, username))
+	// The name stays out of the errors, which reach the logs.
+	if err != nil {
+		return Member{}, fmt.Errorf("read a member of organization %d: %w", orgID, err)
+	}
+	m, err := pgx.CollectExactlyOneRow(rows, db.collectMember)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Member{}, fmt.Errorf("user %s: %w", username, ErrNotFound)
+		return Member{}, fmt.Errorf("member of organization %d: %w", orgID, ErrNotFound)
 	}
 	if err != nil {
-		return Member{}, fmt.Errorf("read member %s of organization %d: %w", username, orgID, err)
+		return Member{}, fmt.Errorf("read a member of organization %d: %w", orgID, err)
 	}
 	return m, nil
 }
 
-// Administrators names the administrators of each organization, by organization ID; one of an organization above
-// is not listed.
+// Administrators names the administrators of each organization, by organization ID and username; one of an
+// organization above is not listed.
 func (db *DB) Administrators(
 	ctx context.Context,
 ) (map[int64][]string, error) {
-	rows, err := db.pool.Query(ctx, `SELECT m.organization_id, u.username FROM memberships m
-		JOIN users u ON u.id = m.user_id WHERE m.role = 'admin' ORDER BY u.username`)
+	rows, err := db.pool.Query(ctx, `SELECT m.organization_id, `+UserNameColumns+` FROM memberships m
+		JOIN users u ON u.id = m.user_id WHERE m.role = 'admin'`)
 	if err != nil {
 		return nil, fmt.Errorf("list administrators: %w", err)
 	}
 	admins := map[int64][]string{}
 	var orgID int64
-	var name string
-	_, err = pgx.ForEachRow(rows, []any{&orgID, &name}, func() error {
+	var sealed SealedUserName
+	_, err = pgx.ForEachRow(rows, append([]any{&orgID}, sealed.Targets()...), func() error {
+		name, err := sealed.Open(db.keys)
+		if err != nil {
+			return err
+		}
 		admins[orgID] = append(admins[orgID], name)
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list administrators: %w", err)
+	}
+	for _, names := range admins {
+		slices.Sort(names)
 	}
 	return admins, nil
 }
@@ -225,12 +271,12 @@ func (db *DB) UsableBlobStores(
 	orgID int64,
 ) ([]BlobStore, error) {
 	rows, err := db.pool.Query(ctx, `SELECT DISTINCT ON (b.name) `+blobStoreColumns+`
-		FROM blob_stores b JOIN organizations_above($1) owner ON owner.id = b.organization_id
+		FROM `+blobStoresTable+` JOIN organizations_above($1) owner ON owner.id = b.organization_id
 		WHERE blob_store_usable_by(b.id, $1) ORDER BY b.name, owner.depth`, orgID)
 	if err != nil {
 		return nil, fmt.Errorf("list blob stores of organization %d: %w", orgID, err)
 	}
-	stores, err := pgx.CollectRows(rows, collectBlobStore)
+	stores, err := pgx.CollectRows(rows, db.collectBlobStore)
 	if err != nil {
 		return nil, fmt.Errorf("list blob stores of organization %d: %w", orgID, err)
 	}
@@ -301,7 +347,7 @@ func (db *DB) OrganizationsBelow(
 	if err != nil {
 		return nil, fmt.Errorf("list organizations below %d: %w", orgID, err)
 	}
-	orgs, err := pgx.CollectRows(rows, collectOrganization)
+	orgs, err := pgx.CollectRows(rows, db.collectOrganization)
 	if err != nil {
 		return nil, fmt.Errorf("list organizations below %d: %w", orgID, err)
 	}

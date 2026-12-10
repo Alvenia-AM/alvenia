@@ -14,6 +14,7 @@ x-alvenia: &alvenia
     ALVENIA_WORKER_INTERVAL: ${WORKER_INTERVAL:-5m}
   volumes:
     - blobs:/data/blobs
+    - keys:/etc/alvenia/keys:ro
   restart: unless-stopped
 
 services:
@@ -39,6 +40,15 @@ services:
     volumes:
       - blobs:/data/blobs
     entrypoint: ["chown", "65532:65532", "/data/blobs"]
+    restart: "no"
+
+  # The master key and the blind index key, created once: losing this volume loses every sealed value.
+  keys-init:
+    image: alpine:3.20
+    container_name: alvenia-keys-init
+    volumes:
+      - keys:/keys
+    entrypoint: ["/bin/sh", "-ec", "for k in kek-1 index-1; do [ -s /keys/$$k ] || { head -c 32 /dev/urandom | base64 > /keys/$$k.tmp; mv /keys/$$k.tmp /keys/$$k; }; done; chown 65532:65532 /keys/*; chmod 0400 /keys/*"]
     restart: "no"
 
   postgres:
@@ -68,6 +78,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      keys-init:
+        condition: service_completed_successfully
     restart: "no"
 
   alvenia:
@@ -111,3 +123,4 @@ services:
 volumes:
   pgdata: {}
   blobs: {}
+  keys: {}

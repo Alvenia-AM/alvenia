@@ -4,10 +4,7 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/alvenia-am/alvenia/internal/config"
 	"github.com/alvenia-am/alvenia/internal/meta"
@@ -18,12 +15,12 @@ func migrateDatabase(
 	cfg config.Config,
 	logger *slog.Logger,
 ) error {
-	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	pool, keys, err := openDatabase(ctx, cfg)
 	if err != nil {
-		return fmt.Errorf("connect to the database: %w", err)
+		return err
 	}
 	defer pool.Close()
-	applied, err := meta.Migrate(ctx, pool)
+	applied, err := meta.Migrate(ctx, pool, keys)
 	for _, name := range applied {
 		logger.Info("migration applied", "migration", name)
 	}

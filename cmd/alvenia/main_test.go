@@ -5,16 +5,21 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/alvenia-am/alvenia/internal/config"
 	"github.com/alvenia-am/alvenia/internal/meta/metatest"
+	"github.com/alvenia-am/alvenia/internal/seal"
+	"github.com/alvenia-am/alvenia/internal/seal/sealtest"
 )
 
 func TestRun(t *testing.T) {
@@ -121,14 +126,18 @@ func TestServeReportsAnAddressInUse(t *testing.T) {
 	}
 }
 
-func TestServeReturnsWhenItsServerFailsWhileTheContextLives(t *testing.T) {
-	url := metatest.URL(t)
-	getenv := func(key string) string {
-		if key == "ALVENIA_DATABASE_URL" {
-			return url
-		}
-		return ""
+// databaseEnv is the environment of a command reaching a test database, with a keys folder of its own.
+func databaseEnv(
+	t *testing.T,
+) func(string) string {
+	env := map[string]string{"ALVENIA_DATABASE_URL": metatest.URL(t), "ALVENIA_KEYS_DIR": sealtest.Dir(t)}
+	return func(key string) string {
+		return env[key]
 	}
+}
+
+func TestServeReturnsWhenItsServerFailsWhileTheContextLives(t *testing.T) {
+	getenv := databaseEnv(t)
 	if code := run(context.Background(), []string{"migrate"}, getenv, strings.NewReader(""), io.Discard, io.Discard); code != exitOK {
 		t.Fatalf("migrate = %d", code)
 	}
@@ -138,7 +147,8 @@ func TestServeReturnsWhenItsServerFailsWhileTheContextLives(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		done <- serveListener(t.Context(), ln, config.Config{DatabaseURL: url}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		cfg := config.Config{DatabaseURL: getenv("ALVENIA_DATABASE_URL"), KeysDir: getenv("ALVENIA_KEYS_DIR")}
+		done <- serveListener(t.Context(), ln, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	}()
 	// Wait until it answers, then pull the listener from under it: Serve fails, the context still lives.
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
@@ -162,13 +172,7 @@ func TestServeReturnsWhenItsServerFailsWhileTheContextLives(t *testing.T) {
 }
 
 func TestMigrateBringsTheDatabaseUpToDate(t *testing.T) {
-	url := metatest.URL(t)
-	getenv := func(key string) string {
-		if key == "ALVENIA_DATABASE_URL" {
-			return url
-		}
-		return ""
-	}
+	getenv := databaseEnv(t)
 	for i, upToDate := range []bool{false, true} {
 		var stderr bytes.Buffer
 		if code := run(context.Background(), []string{"migrate"}, getenv, strings.NewReader(""), io.Discard, &stderr); code != exitOK {
@@ -181,14 +185,60 @@ func TestMigrateBringsTheDatabaseUpToDate(t *testing.T) {
 	}
 }
 
-func TestCreateAdminReadsThePasswordFromStdin(t *testing.T) {
-	url := metatest.URL(t)
-	getenv := func(key string) string {
-		if key == "ALVENIA_DATABASE_URL" {
-			return url
+func TestRotateKeysLetsTheOldMasterKeyBeRemoved(t *testing.T) {
+	getenv := databaseEnv(t)
+	dir := getenv("ALVENIA_KEYS_DIR")
+	command := func(args []string, stdin string) int {
+		t.Helper()
+		var stderr bytes.Buffer
+		code := run(context.Background(), args, getenv, strings.NewReader(stdin), io.Discard, &stderr)
+		if code != exitOK {
+			t.Logf("%v: %s", args, stderr.String())
 		}
-		return ""
+		return code
 	}
+	if code := command([]string{"migrate"}, ""); code != exitOK {
+		t.Fatalf("migrate = %d", code)
+	}
+	if code := command([]string{"create-admin", "ann"}, "s3cret\n"); code != exitOK {
+		t.Fatalf("create-admin = %d", code)
+	}
+	for _, name := range []string{"kek-2", "index-2"} {
+		next := base64.StdEncoding.EncodeToString(seal.NewKey())
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(next), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := command([]string{"rotate-keys"}, ""); code != exitOK {
+		t.Fatalf("rotate-keys = %d", code)
+	}
+	for _, name := range []string{"kek-1", "index-1"} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// create-admin opens the default organization's key, which only kek-2 can open now, and refuses ann, whose
+	// name only index-2 can find.
+	if code := command([]string{"create-admin", "root"}, "s3cret\n"); code != exitOK {
+		t.Errorf("create-admin with the old keys removed = %d, want %d", code, exitOK)
+	}
+	if code := run(context.Background(), []string{"create-admin", "ann"}, getenv, strings.NewReader("other\n"), io.Discard, io.Discard); code != exitFailure {
+		t.Errorf("ann again, with the old index key removed = %d, want %d", code, exitFailure)
+	}
+	if code := command([]string{"key-status"}, ""); code != exitOK {
+		t.Errorf("key-status = %d", code)
+	}
+}
+
+func TestOnlyAnOlderKeyFileNothingDependsOnIsUnused(t *testing.T) {
+	got := unused([]int32{1, 2, 3}, 3, map[int32]int{2: 4})
+	if len(got) != 1 || got[0] != 1 {
+		t.Errorf("unused = %v, want [1]: 2 still wraps keys and 3 is the current key", got)
+	}
+}
+
+func TestCreateAdminReadsThePasswordFromStdin(t *testing.T) {
+	getenv := databaseEnv(t)
 	if code := run(context.Background(), []string{"migrate"}, getenv, strings.NewReader(""), io.Discard, io.Discard); code != exitOK {
 		t.Fatalf("migrate = %d", code)
 	}
@@ -212,13 +262,7 @@ func TestCreateAdminReadsThePasswordFromStdin(t *testing.T) {
 }
 
 func TestWorkerRunsUntilItsContextEnds(t *testing.T) {
-	url := metatest.URL(t)
-	getenv := func(key string) string {
-		if key == "ALVENIA_DATABASE_URL" {
-			return url
-		}
-		return ""
-	}
+	getenv := databaseEnv(t)
 	if code := run(context.Background(), []string{"migrate"}, getenv, strings.NewReader(""), io.Discard, io.Discard); code != exitOK {
 		t.Fatalf("migrate = %d", code)
 	}

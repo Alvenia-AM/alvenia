@@ -4,10 +4,7 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/alvenia-am/alvenia/internal/auth"
 	"github.com/alvenia-am/alvenia/internal/config"
@@ -21,11 +18,13 @@ func work(
 	cfg config.Config,
 	logger *slog.Logger,
 ) error {
-	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	pool, keys, err := openDatabase(ctx, cfg)
 	if err != nil {
-		return fmt.Errorf("connect to the database: %w", err)
+		return err
 	}
 	defer pool.Close()
-	task.New(meta.New(pool), auth.New(pool), logger).Run(ctx, cfg.WorkerInterval)
+	worker := task.New(meta.New(pool, keys), auth.New(pool, keys), logger)
+	worker.KeyMaxAge = cfg.KeyMaxAge
+	worker.Run(ctx, cfg.WorkerInterval)
 	return nil
 }

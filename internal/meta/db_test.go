@@ -13,6 +13,7 @@ import (
 
 	"github.com/alvenia-am/alvenia/internal/blob"
 	"github.com/alvenia-am/alvenia/internal/meta/metatest"
+	"github.com/alvenia-am/alvenia/internal/seal/sealtest"
 )
 
 // newDB migrates a test database and gives a blob store and the ID of the default organization.
@@ -21,11 +22,12 @@ func newDB(
 ) (*DB, BlobStore, int64) {
 	t.Helper()
 	pool := metatest.Pool(t)
+	keys := sealtest.Keyring(t)
 	ctx := context.Background()
-	if _, err := Migrate(ctx, pool); err != nil {
+	if _, err := Migrate(ctx, pool, keys); err != nil {
 		t.Fatal(err)
 	}
-	db := New(pool)
+	db := New(pool, keys)
 	org, err := db.OrganizationBySlug(ctx, DefaultOrganization)
 	if err != nil {
 		t.Fatal(err)

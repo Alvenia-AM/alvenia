@@ -14,6 +14,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/alvenia-am/alvenia/internal/seal"
 )
 
 //go:embed migrations/*.sql
@@ -59,19 +61,21 @@ func loadMigrations(
 	return migrations, nil
 }
 
-// Migrate applies the migrations the database lacks, each in its own transaction,
-// and returns the names of those it applied.
+// Migrate applies the migrations the database lacks, each in its own transaction, and returns the names of
+// those it applied; keys seal the values a migration moves from clear to sealed.
 func Migrate(
 	ctx context.Context,
 	pool *pgxpool.Pool,
+	keys *seal.Keyring,
 ) ([]string, error) {
-	return migrate(ctx, pool, migrationFiles)
+	return migrate(ctx, pool, migrationFiles, keys)
 }
 
 func migrate(
 	ctx context.Context,
 	pool *pgxpool.Pool,
 	fsys fs.FS,
+	keys *seal.Keyring,
 ) ([]string, error) {
 	migrations, err := loadMigrations(fsys)
 	if err != nil {
@@ -113,11 +117,7 @@ func migrate(
 			continue
 		}
 		err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, m.sql); err != nil {
-				return err
-			}
-			_, err := tx.Exec(ctx, "INSERT INTO schema_migrations (version) VALUES ($1)", m.version)
-			return err
+			return apply(ctx, tx, m, keys)
 		})
 		if err != nil {
 			return names, fmt.Errorf("apply migration %s: %w", m.name, err)
@@ -125,4 +125,36 @@ func migrate(
 		names = append(names, m.name)
 	}
 	return names, nil
+}
+
+// apply runs the migration m and records it; a Go step runs where its SQL has the marker.
+func apply(
+	ctx context.Context,
+	tx pgx.Tx,
+	m migration,
+	keys *seal.Keyring,
+) error {
+	before, after, split := strings.Cut(m.sql, goStepMarker)
+	step := goSteps[m.version]
+	switch {
+	case split && step == nil:
+		return fmt.Errorf("migration %s: a Go step marker, but no Go step registered", m.name)
+	case !split && step != nil:
+		return fmt.Errorf("migration %s: a Go step registered, but no marker", m.name)
+	case strings.Contains(after, goStepMarker):
+		return fmt.Errorf("migration %s: more than one Go step marker", m.name)
+	}
+	if _, err := tx.Exec(ctx, before); err != nil {
+		return err
+	}
+	if split {
+		if err := step(ctx, tx, keys); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, after); err != nil {
+			return err
+		}
+	}
+	_, err := tx.Exec(ctx, "INSERT INTO schema_migrations (version) VALUES ($1)", m.version)
+	return err
 }

@@ -13,8 +13,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/alvenia-am/alvenia/internal/admin"
 	"github.com/alvenia-am/alvenia/internal/config"
 	"github.com/alvenia-am/alvenia/internal/core"
@@ -48,10 +46,10 @@ func serveListener(
 	cfg config.Config,
 	logger *slog.Logger,
 ) error {
-	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	pool, keys, err := openDatabase(ctx, cfg)
 	if err != nil {
 		_ = ln.Close()
-		return fmt.Errorf("connect to the database: %w", err)
+		return err
 	}
 	defer pool.Close()
 	// No overall timeout: a proxied download of several GB is legitimate; stalls are caught per phase.
@@ -76,7 +74,7 @@ func serveListener(
 	// The live updates end with this context, which a failed HTTP server cancels too, not only a signal.
 	live, stopLive := context.WithCancel(ctx)
 	storage := admin.Storage{Root: cfg.BlobRoot, FileStores: cfg.FileBlobStores, MaxUpload: cfg.MaxUpload}
-	srv, err := server.New(live, pool, client, logger, storage, raw.Format{}, maven.Format{}, npm.Format{}, docker, pypi.Format{})
+	srv, err := server.New(live, pool, keys, client, logger, storage, raw.Format{}, maven.Format{}, npm.Format{}, docker, pypi.Format{})
 	if err != nil {
 		stopLive()
 		_ = ln.Close()

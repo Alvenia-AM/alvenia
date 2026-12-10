@@ -52,6 +52,36 @@ func TestLoadReadsAnAbsoluteBlobRoot(t *testing.T) {
 	}
 }
 
+func TestLoadReadsThePositiveMaximumAgeOfKeys(t *testing.T) {
+	cfg, err := Load(env(map[string]string{"ALVENIA_DATABASE_URL": "postgres://db/alvenia"}))
+	if err != nil || cfg.KeyMaxAge != 365*24*time.Hour {
+		t.Errorf("KeyMaxAge by default = %v, %v, want a year", cfg.KeyMaxAge, err)
+	}
+	cfg, err = Load(env(map[string]string{"ALVENIA_DATABASE_URL": "postgres://db/alvenia", "ALVENIA_KEY_MAX_AGE": "720h"}))
+	if err != nil || cfg.KeyMaxAge != 720*time.Hour {
+		t.Errorf("KeyMaxAge = %v, %v, want 720h", cfg.KeyMaxAge, err)
+	}
+	for _, v := range []string{"0s", "-1h", "a year"} {
+		if _, err := Load(env(map[string]string{"ALVENIA_DATABASE_URL": "postgres://db/alvenia", "ALVENIA_KEY_MAX_AGE": v})); err == nil {
+			t.Errorf("ALVENIA_KEY_MAX_AGE %q is accepted", v)
+		}
+	}
+}
+
+func TestLoadReadsAnAbsoluteKeysFolder(t *testing.T) {
+	cfg, err := Load(env(map[string]string{"ALVENIA_DATABASE_URL": "postgres://db/alvenia"}))
+	if err != nil || cfg.KeysDir != DefaultKeysDir {
+		t.Errorf("KeysDir by default = %q, %v, want %s", cfg.KeysDir, err, DefaultKeysDir)
+	}
+	cfg, err = Load(env(map[string]string{"ALVENIA_DATABASE_URL": "postgres://db/alvenia", "ALVENIA_KEYS_DIR": "/run/keys/"}))
+	if err != nil || cfg.KeysDir != "/run/keys" {
+		t.Errorf("KeysDir = %q, %v, want /run/keys", cfg.KeysDir, err)
+	}
+	if _, err := Load(env(map[string]string{"ALVENIA_DATABASE_URL": "postgres://db/alvenia", "ALVENIA_KEYS_DIR": "keys"})); err == nil {
+		t.Error("a relative keys folder is accepted")
+	}
+}
+
 func TestFileBlobStoresAreAllowedUnlessTheInstanceSaysNo(t *testing.T) {
 	for value, want := range map[string]bool{"": true, "true": true, "false": false, "0": false} {
 		cfg, err := Load(env(map[string]string{"ALVENIA_DATABASE_URL": "postgres://db/alvenia", "ALVENIA_FILE_BLOB_STORES": value}))
