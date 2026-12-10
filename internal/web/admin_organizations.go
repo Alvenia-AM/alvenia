@@ -24,9 +24,7 @@ func (a *Admin) loadMembers(
 	if err != nil {
 		return nil, err
 	}
-	if err := r.ParseForm(); err != nil {
-		return nil, err
-	}
+	// A refused form was read by its handler; a GET has none to show again.
 	return membersData{Members: members, Form: maps.Clone(r.PostForm)}, nil
 }
 
@@ -64,7 +62,7 @@ func (a *Admin) removeMember(
 // organizationRow is an organization as the platform's list shows it.
 type organizationRow struct {
 	meta.Organization
-	// Admins name its own administrators, whom the platform names.
+	// Admins lists the usernames of the organization's administrators.
 	Admins []string
 }
 
@@ -83,9 +81,6 @@ func (a *Admin) loadOrganizations(
 	}
 	admins, err := a.ui.db.Administrators(ctx)
 	if err != nil {
-		return nil, err
-	}
-	if err := r.ParseForm(); err != nil {
 		return nil, err
 	}
 	data := organizationsData{Form: maps.Clone(r.PostForm)}
