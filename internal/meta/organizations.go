@@ -263,16 +263,19 @@ func (db *DB) Administrators(
 	return admins, nil
 }
 
-// UsableBlobStores lists by name the blob stores the organization's repositories may use: its own and those an
-// organization above shares with it (blob_store_usable_by). Of two with one name, the nearest serves and the other
-// is not listed.
+// usableBlobStores selects by name, for the organization $1, the blob stores its repositories may use: its own
+// and those an organization above shares with it (blob_store_usable_by). Of two with one name, the nearest serves
+// and the other is not listed.
+const usableBlobStores = `SELECT DISTINCT ON (b.name) ` + blobStoreColumns + `
+	FROM ` + blobStoresTable + ` JOIN organizations_above($1) owner ON owner.id = b.organization_id
+	WHERE blob_store_usable_by(b.id, $1) ORDER BY b.name, owner.depth`
+
+// UsableBlobStores lists by name the blob stores the organization's repositories may use (usableBlobStores).
 func (db *DB) UsableBlobStores(
 	ctx context.Context,
 	orgID int64,
 ) ([]BlobStore, error) {
-	rows, err := db.pool.Query(ctx, `SELECT DISTINCT ON (b.name) `+blobStoreColumns+`
-		FROM `+blobStoresTable+` JOIN organizations_above($1) owner ON owner.id = b.organization_id
-		WHERE blob_store_usable_by(b.id, $1) ORDER BY b.name, owner.depth`, orgID)
+	rows, err := db.pool.Query(ctx, usableBlobStores, orgID)
 	if err != nil {
 		return nil, fmt.Errorf("list blob stores of organization %d: %w", orgID, err)
 	}
@@ -281,6 +284,31 @@ func (db *DB) UsableBlobStores(
 		return nil, fmt.Errorf("list blob stores of organization %d: %w", orgID, err)
 	}
 	return stores, nil
+}
+
+// UsableBlobStoresPage lists the page w of the blob stores the organization may use whose name contains name,
+// whatever its case: names are lowercase by rule.
+func (db *DB) UsableBlobStoresPage(
+	ctx context.Context,
+	orgID int64,
+	name string,
+	w Window,
+) (Page[BlobStore], error) {
+	matching := ` FROM (` + usableBlobStores + `) u WHERE strpos(u.name, lower($2)) > 0`
+	var total int
+	if err := db.pool.QueryRow(ctx, `SELECT count(*)`+matching, orgID, name).Scan(&total); err != nil {
+		return Page[BlobStore]{}, fmt.Errorf("count blob stores of organization %d: %w", orgID, err)
+	}
+	w = w.Fit(total)
+	rows, err := db.pool.Query(ctx, `SELECT u.*`+matching+` ORDER BY u.name LIMIT $3 OFFSET $4`, orgID, name, w.Size, w.Offset())
+	if err != nil {
+		return Page[BlobStore]{}, fmt.Errorf("list blob stores of organization %d: %w", orgID, err)
+	}
+	stores, err := pgx.CollectRows(rows, db.collectBlobStore)
+	if err != nil {
+		return Page[BlobStore]{}, fmt.Errorf("list blob stores of organization %d: %w", orgID, err)
+	}
+	return Page[BlobStore]{Rows: stores, Window: w, Total: total}, nil
 }
 
 // SetBlobStoreSharing records which organizations below its owner the blob store serves; the selected ones are

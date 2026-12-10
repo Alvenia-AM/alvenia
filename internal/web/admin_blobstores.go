@@ -72,10 +72,11 @@ func (a *Admin) loadBlobStores(
 	r *http.Request,
 ) (any, error) {
 	ctx, o := r.Context(), org(r)
-	stores, err := a.rules.UsableBlobStores(ctx, o.ID)
+	page, err := a.ui.db.UsableBlobStoresPage(ctx, o.ID, queryOf(r), windowOf(r))
 	if err != nil {
 		return nil, err
 	}
+	stores := page.Rows
 	var own []int64
 	for _, s := range stores {
 		if s.OrganizationID == o.ID {
@@ -98,7 +99,7 @@ func (a *Admin) loadBlobStores(
 		}
 		rows = append(rows, row)
 	}
-	return rows, nil
+	return newListData(r, page, rows, "blob stores", blobStoresOf(r)), nil
 }
 
 func (a *Admin) blobStores(

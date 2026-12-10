@@ -5,6 +5,36 @@ SPDX-License-Identifier: EUPL-1.2
 
 {{define "when"}}<time datetime="{{.Format "2006-01-02T15:04:05Z07:00"}}" title="{{.Format "2 Jan 2006 15:04 MST"}}">{{ago .}}</time>{{end}}
 
+{{/* The footer of a paginated list, see the pager type. */}}
+{{define "pager"}}
+<div class="card-footer d-flex align-items-center">
+	<p class="m-0 text-secondary">Showing {{.From}} to {{.To}} of {{.Total}} {{.Noun}}.</p>
+	{{if gt .Pages 1}}
+	<ul class="pagination m-0 ms-auto">
+		<li class="page-item{{if not .Prev}} disabled{{end}}"><a class="page-link" {{with .Prev}}href="{{.}}"{{else}}aria-disabled="true"{{end}}>Previous</a></li>
+		<li class="page-item active" aria-current="page"><span class="page-link">{{.Page}} / {{.Pages}}</span></li>
+		<li class="page-item{{if not .Next}} disabled{{end}}"><a class="page-link" {{with .Next}}href="{{.}}"{{else}}aria-disabled="true"{{end}}>Next</a></li>
+	</ul>
+	{{end}}
+</div>
+{{end}}
+
+{{/* The name filter at the head of a list: the action of the list, and the name filtered on. */}}
+{{define "name-filter"}}
+<div class="card-header">
+	<form class="row g-2 align-items-center w-100" method="get" action="{{.Action}}" role="search">
+		<div class="col-md">
+			<label class="visually-hidden" for="filter-q">Name</label>
+			<input class="form-control" id="filter-q" name="q" value="{{.Query}}" placeholder="Filter by name" autocomplete="off">
+		</div>
+		<div class="col-md-auto">
+			<button type="submit" class="btn btn-outline-primary">{{template "icon" "search"}} Filter</button>
+			{{if .Query}}<a class="btn btn-ghost-secondary" href="{{.Action}}">Reset</a>{{end}}
+		</div>
+	</form>
+</div>
+{{end}}
+
 {{/* A notice of the page, see the notice type: it leaves after its delay, its bar showing the time left, or at once when clicked. */}}
 {{define "toast"}}{{if .Text}}
 <div class="toast-container position-fixed bottom-0 end-0 p-3">

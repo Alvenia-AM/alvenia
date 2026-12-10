@@ -359,6 +359,40 @@ func (db *DB) Repositories(
 	return repos, nil
 }
 
+// RepositoryFilter narrows the repositories of an organization; an empty field keeps them all. Name matches
+// any part of the name, whatever its case: names are lowercase by rule.
+type RepositoryFilter struct {
+	Name   string
+	Type   string
+	Format string
+}
+
+// RepositoriesPage lists by name the page w of the repositories of the organization orgID that match f.
+func (db *DB) RepositoriesPage(
+	ctx context.Context,
+	orgID int64,
+	f RepositoryFilter,
+	w Window,
+) (Page[Repository], error) {
+	const matching = ` FROM repositories r WHERE r.organization_id = $1 AND strpos(r.name, lower($2)) > 0
+		AND ($3 = '' OR r.type = $3) AND ($4 = '' OR r.format = $4)`
+	args := []any{orgID, f.Name, f.Type, f.Format}
+	var total int
+	if err := db.pool.QueryRow(ctx, `SELECT count(*)`+matching, args...).Scan(&total); err != nil {
+		return Page[Repository]{}, fmt.Errorf("count repositories: %w", err)
+	}
+	w = w.Fit(total)
+	rows, err := db.pool.Query(ctx, `SELECT `+repositoryColumns+matching+` ORDER BY r.name LIMIT $5 OFFSET $6`, append(args, w.Size, w.Offset())...)
+	if err != nil {
+		return Page[Repository]{}, fmt.Errorf("list repositories: %w", err)
+	}
+	repos, err := pgx.CollectRows(rows, collectRepository)
+	if err != nil {
+		return Page[Repository]{}, fmt.Errorf("list repositories: %w", err)
+	}
+	return Page[Repository]{Rows: repos, Window: w, Total: total}, nil
+}
+
 // DeleteRepository removes a repository with its components and assets, and takes it out of the groups it
 // belongs to; its blobs wait for the orphan purge.
 func (db *DB) DeleteRepository(

@@ -55,13 +55,13 @@ SPDX-License-Identifier: EUPL-1.2
 			</tbody>
 		</table>
 	</div>
-	<div class="card-footer text-secondary">Showing {{len .Rows}} of {{.Total}} repositories.</div>
+	{{template "pager" .Pager}}
 	{{else}}
 	<div class="empty">
 		<div class="empty-icon">{{template "icon" "server"}}</div>
-		{{if .Total}}
+		{{if .Filtered}}
 		<p class="empty-title">No repository matches</p>
-		<p class="empty-subtitle text-secondary"><a href="/admin/{{$.Org.Slug}}/repositories">Reset the filters</a> to see all {{.Total}}.</p>
+		<p class="empty-subtitle text-secondary"><a href="/admin/{{$.Org.Slug}}/repositories">Reset the filters</a> to see them all.</p>
 		{{else}}
 		<p class="empty-title">No repository yet</p>
 		<p class="empty-subtitle text-secondary">Create one; for an ecosystem such as Maven, the creation also offers its hosted, proxy and group repositories at once.</p>

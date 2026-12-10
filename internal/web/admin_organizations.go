@@ -12,11 +12,13 @@ import (
 )
 
 type membersData struct {
-	Members []meta.Member
+	listData[meta.Member]
 	// Form is what a refused form sent, shown again so nothing is typed twice.
 	Form url.Values
 }
 
+// loadMembers lists the page of the members whose name holds the search of the link; names are sealed, so they
+// are filtered once opened.
 func (a *Admin) loadMembers(
 	r *http.Request,
 ) (any, error) {
@@ -24,8 +26,13 @@ func (a *Admin) loadMembers(
 	if err != nil {
 		return nil, err
 	}
+	kept := named(members, queryOf(r), func(m meta.Member) []string { return []string{m.Username} })
+	page := meta.Slice(kept, windowOf(r))
 	// A refused form was read by its handler; a GET has none to show again.
-	return membersData{Members: members, Form: maps.Clone(r.PostForm)}, nil
+	return membersData{
+		listData: newListData(r, page, page.Rows, "members", membersOf(r)),
+		Form:     maps.Clone(r.PostForm),
+	}, nil
 }
 
 func (a *Admin) members(
@@ -67,10 +74,14 @@ type organizationRow struct {
 }
 
 type organizationsData struct {
-	Organizations []organizationRow
-	Form          url.Values
+	listData[organizationRow]
+	// Parents are every organization, which the creation form offers as the parent of a new one.
+	Parents []meta.Organization
+	Form    url.Values
 }
 
+// loadOrganizations lists the page of the organizations whose identifier or name holds the search of the link;
+// names are sealed, so they are filtered once opened.
 func (a *Admin) loadOrganizations(
 	r *http.Request,
 ) (any, error) {
@@ -83,11 +94,17 @@ func (a *Admin) loadOrganizations(
 	if err != nil {
 		return nil, err
 	}
-	data := organizationsData{Form: maps.Clone(r.PostForm)}
-	for _, o := range orgs {
-		data.Organizations = append(data.Organizations, organizationRow{Organization: o, Admins: admins[o.ID]})
+	kept := named(orgs, queryOf(r), func(o meta.Organization) []string { return []string{o.Slug, o.Name} })
+	page := meta.Slice(kept, windowOf(r))
+	rows := make([]organizationRow, 0, len(page.Rows))
+	for _, o := range page.Rows {
+		rows = append(rows, organizationRow{Organization: o, Admins: admins[o.ID]})
 	}
-	return data, nil
+	return organizationsData{
+		listData: newListData(r, page, rows, "organizations", organizationsPage),
+		Parents:  orgs,
+		Form:     maps.Clone(r.PostForm),
+	}, nil
 }
 
 func (a *Admin) organizations(

@@ -6,12 +6,23 @@ import (
 	"maps"
 	"net/http"
 	"strings"
+
+	"github.com/alvenia-am/alvenia/internal/auth"
+	"github.com/alvenia-am/alvenia/internal/meta"
 )
 
+// loadUsers lists the page of the accounts whose name holds the search of the link. Names are sealed: every
+// account is opened, sorted by name and filtered before the page is cut, with or without a search.
 func (a *Admin) loadUsers(
 	r *http.Request,
 ) (any, error) {
-	return a.ui.auth.Users(r.Context())
+	users, err := a.ui.auth.Users(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	kept := named(users, queryOf(r), func(u auth.Principal) []string { return []string{u.Username} })
+	page := meta.Slice(kept, windowOf(r))
+	return newListData(r, page, page.Rows, "users", platformBase+"users"), nil
 }
 
 func (a *Admin) users(
