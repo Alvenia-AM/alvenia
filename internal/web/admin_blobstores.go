@@ -159,7 +159,7 @@ func (a *Admin) createBlobStore(
 	if err == nil {
 		_, err = a.rules.CreateBlobStore(r.Context(), meta.BlobStore{Name: name, Type: kind, Config: raw})
 	}
-	a.answer(w, r, err, "/admin/blob-stores/"+name+"?done=created", "admin-blob-store-new", a.loadNewBlobStore)
+	a.answer(w, r, err, "/admin/blob-stores/"+name, "created", "admin-blob-store-new", a.loadNewBlobStore)
 }
 
 // loadBlobStore reads the blob store named in the path.
@@ -214,7 +214,7 @@ func (a *Admin) updateBlobStore(
 		Insecure:  &insecure,
 		SpoolDir:  optional(r, "spool_dir"),
 	})
-	a.answer(w, r, err, "/admin/blob-stores/"+name+"?done=saved", "admin-blob-store", a.loadBlobStore)
+	a.answer(w, r, err, "/admin/blob-stores/"+name, "saved", "admin-blob-store", a.loadBlobStore)
 }
 
 func (a *Admin) deleteBlobStore(
@@ -222,5 +222,5 @@ func (a *Admin) deleteBlobStore(
 	r *http.Request,
 ) {
 	err := a.rules.DeleteBlobStore(r.Context(), r.PathValue("name"))
-	a.answer(w, r, err, "/admin/blob-stores?done=deleted", "admin-blob-store", a.loadBlobStore)
+	a.answer(w, r, err, "/admin/blob-stores", "deleted", "admin-blob-store", a.loadBlobStore)
 }

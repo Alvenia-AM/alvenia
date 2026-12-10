@@ -11,9 +11,9 @@ SPDX-License-Identifier: EUPL-1.2
 </div>
 <div class="page-body">
 	<div class="container-xl">
-		{{if .Error}}<div class="alert alert-danger" role="alert">{{.Error}}</div>{{end}}
+		{{template "toast" (failed .Error)}}
 		{{with .Data}}
-		{{template "toast" .Done}}
+		{{template "toast" (done .Done)}}
 		{{if .Issued}}
 		<div class="alert alert-important alert-success snippet-block" role="alert">
 			<div class="d-flex align-items-center mb-2">

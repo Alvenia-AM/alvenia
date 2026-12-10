@@ -181,7 +181,7 @@ func (a *Admin) createRepository(
 	if err == nil {
 		_, err = a.rules.CreateRepository(r.Context(), spec)
 	}
-	a.answer(w, r, err, "/admin/repositories/"+spec.Name+"?done=created", "admin-repository-new", a.loadNewRepository)
+	a.answer(w, r, err, "/admin/repositories/"+spec.Name, "created", "admin-repository-new", a.loadNewRepository)
 }
 
 func (a *Admin) createStarterSet(
@@ -189,7 +189,7 @@ func (a *Admin) createStarterSet(
 	r *http.Request,
 ) {
 	_, err := a.rules.CreateStarterSet(r.Context(), r.PostFormValue("format"), r.PostFormValue("blob_store"))
-	a.answer(w, r, err, "/admin/repositories?done=starter", "admin-repository-new", a.loadNewRepository)
+	a.answer(w, r, err, "/admin/repositories", "starter", "admin-repository-new", a.loadNewRepository)
 }
 
 type repositoryData struct {
@@ -301,7 +301,7 @@ func (a *Admin) updateRepository(
 	if err == nil {
 		_, err = a.rules.UpdateRepository(r.Context(), name, settings)
 	}
-	a.answer(w, r, err, "/admin/repositories/"+name+"?done=saved", "admin-repository", a.loadRepository)
+	a.answer(w, r, err, "/admin/repositories/"+name, "saved", "admin-repository", a.loadRepository)
 }
 
 func (a *Admin) setMembers(
@@ -310,7 +310,7 @@ func (a *Admin) setMembers(
 ) {
 	name := r.PathValue("name")
 	_, err := a.rules.SetMembers(r.Context(), name, formList(r, "members"))
-	a.answer(w, r, err, "/admin/repositories/"+name+"?done=members", "admin-repository", a.loadRepository)
+	a.answer(w, r, err, "/admin/repositories/"+name, "members", "admin-repository", a.loadRepository)
 }
 
 func (a *Admin) setPermission(
@@ -324,7 +324,7 @@ func (a *Admin) setPermission(
 	} else {
 		err = a.rules.Grant(r.Context(), name, user, auth.Permission(perm))
 	}
-	a.answer(w, r, err, "/admin/repositories/"+name+"?done=permission", "admin-repository", a.loadRepository)
+	a.answer(w, r, err, "/admin/repositories/"+name, "permission", "admin-repository", a.loadRepository)
 }
 
 func (a *Admin) deleteRepository(
@@ -332,5 +332,5 @@ func (a *Admin) deleteRepository(
 	r *http.Request,
 ) {
 	err := a.rules.DeleteRepository(r.Context(), r.PathValue("name"))
-	a.answer(w, r, err, "/admin/repositories?done=deleted", "admin-repository", a.loadRepository)
+	a.answer(w, r, err, "/admin/repositories", "deleted", "admin-repository", a.loadRepository)
 }
