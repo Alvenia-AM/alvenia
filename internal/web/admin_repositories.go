@@ -182,7 +182,7 @@ func (a *Admin) createRepository(
 	if err == nil {
 		_, err = a.rules.CreateRepository(r.Context(), spec)
 	}
-	a.answer(w, r, err, repositoriesOf(r)+"/"+spec.Name+"?done=created", "admin-repository-new", a.loadNewRepository)
+	a.answer(w, r, err, repositoriesOf(r)+"/"+spec.Name, "created", "admin-repository-new", a.loadNewRepository)
 }
 
 // repositoriesOf is the list of the repositories of the organization of r.
@@ -197,7 +197,7 @@ func (a *Admin) createStarterSet(
 	r *http.Request,
 ) {
 	_, err := a.rules.CreateStarterSet(r.Context(), org(r).ID, r.PostFormValue("format"), r.PostFormValue("blob_store"))
-	a.answer(w, r, err, repositoriesOf(r)+"?done=starter", "admin-repository-new", a.loadNewRepository)
+	a.answer(w, r, err, repositoriesOf(r), "starter", "admin-repository-new", a.loadNewRepository)
 }
 
 type repositoryData struct {
@@ -309,7 +309,7 @@ func (a *Admin) updateRepository(
 	if err == nil {
 		_, err = a.rules.UpdateRepository(r.Context(), o.ID, name, settings)
 	}
-	a.answer(w, r, err, repositoriesOf(r)+"/"+name+"?done=saved", "admin-repository", a.loadRepository)
+	a.answer(w, r, err, repositoriesOf(r)+"/"+name, "saved", "admin-repository", a.loadRepository)
 }
 
 func (a *Admin) setMembers(
@@ -318,7 +318,7 @@ func (a *Admin) setMembers(
 ) {
 	name := r.PathValue("name")
 	_, err := a.rules.SetMembers(r.Context(), org(r).ID, name, formList(r, "members"))
-	a.answer(w, r, err, repositoriesOf(r)+"/"+name+"?done=members", "admin-repository", a.loadRepository)
+	a.answer(w, r, err, repositoriesOf(r)+"/"+name, "members", "admin-repository", a.loadRepository)
 }
 
 func (a *Admin) setPermission(
@@ -332,7 +332,7 @@ func (a *Admin) setPermission(
 	} else {
 		err = a.rules.Grant(r.Context(), orgID, name, user, auth.Permission(perm))
 	}
-	a.answer(w, r, err, repositoriesOf(r)+"/"+name+"?done=permission", "admin-repository", a.loadRepository)
+	a.answer(w, r, err, repositoriesOf(r)+"/"+name, "permission", "admin-repository", a.loadRepository)
 }
 
 func (a *Admin) deleteRepository(
@@ -340,5 +340,5 @@ func (a *Admin) deleteRepository(
 	r *http.Request,
 ) {
 	err := a.rules.DeleteRepository(r.Context(), org(r).ID, r.PathValue("name"))
-	a.answer(w, r, err, repositoriesOf(r)+"?done=deleted", "admin-repository", a.loadRepository)
+	a.answer(w, r, err, repositoriesOf(r), "deleted", "admin-repository", a.loadRepository)
 }

@@ -35,8 +35,8 @@ SPDX-License-Identifier: EUPL-1.2
 				{{end}}
 			</div>
 			<div class="col-md-9 col-xl-10">
-				{{if .Error}}<div class="alert alert-danger" role="alert">{{.Error}}</div>{{end}}
-				{{template "toast" .Done}}
+				{{template "toast" (failed .Error)}}
+				{{template "toast" (done .Done)}}
 				{{block "admin-body" .}}{{end}}
 			</div>
 		</div>

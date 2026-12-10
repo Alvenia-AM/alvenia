@@ -18,3 +18,26 @@ pre.snippet {
 .page-title .badge {
 	font-size: 0.75rem;
 }
+
+/* The bar along the bottom of a toast empties over its delay, which the script sets from data-autohide. */
+.toast {
+	position: relative;
+	overflow: hidden;
+	cursor: pointer;
+}
+
+.toast-progress {
+	position: absolute;
+	left: 0;
+	bottom: 0;
+	height: 3px;
+	width: 100%;
+	transform-origin: left;
+	animation: toast-progress linear forwards;
+}
+
+@keyframes toast-progress {
+	to {
+		transform: scaleX(0);
+	}
+}

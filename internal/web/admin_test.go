@@ -33,23 +33,47 @@ func get(
 	path string,
 ) string {
 	t.Helper()
-	r := env.Do(t, http.MethodGet, path, nil, nil)
+	return getWith(t, env, path, nil)
+}
+
+// getWith reads a page as get does, with header, such as the cookie a form left.
+func getWith(
+	t *testing.T,
+	env *coretest.Env,
+	path string,
+	header http.Header,
+) string {
+	t.Helper()
+	r := env.Do(t, http.MethodGet, path, nil, header)
 	if r.Status != http.StatusOK || !strings.HasSuffix(strings.TrimSpace(r.Body), "</html>") {
 		t.Fatalf("GET %s = %d, cut short or failed: %s", path, r.Status, r.Body)
 	}
 	return r.Body
 }
 
-// redirected checks that a form succeeded and led to next.
+// redirected checks that a form succeeded and led to next, leaving the confirmation done, none if empty; it returns
+// the cookie a browser would send to next.
 func redirected(
 	t *testing.T,
 	r coretest.Response,
 	next string,
-) {
+	done string,
+) http.Header {
 	t.Helper()
 	if r.Status != http.StatusSeeOther || r.Header.Get("Location") != next {
 		t.Fatalf("form = %d to %q %s, want 303 to %q", r.Status, r.Header.Get("Location"), r.Body, next)
 	}
+	cookie := r.Header.Get("Set-Cookie")
+	if done == "" {
+		if cookie != "" {
+			t.Fatalf("the redirect to %s sets %q", next, cookie)
+		}
+		return nil
+	}
+	if !strings.HasPrefix(cookie, "alvenia_done="+done+";") {
+		t.Fatalf("the redirect to %s sets %q, want the confirmation %s", next, cookie, done)
+	}
+	return http.Header{"Cookie": {strings.SplitN(cookie, ";", 2)[0]}}
 }
 
 func TestOnlyAdministratorsReachTheAdministration(t *testing.T) {
@@ -57,9 +81,9 @@ func TestOnlyAdministratorsReachTheAdministration(t *testing.T) {
 	if page := get(t, env, "/"); !strings.Contains(page, `href="/admin/"`) {
 		t.Error("an administrator is not offered the administration link")
 	}
-	redirected(t, env.Do(t, http.MethodGet, "/admin/", nil, nil), "/admin/default/repositories")
-	redirected(t, env.Do(t, http.MethodGet, "/admin/default/", nil, nil), "/admin/default/repositories")
-	redirected(t, env.Do(t, http.MethodGet, "/platform/", nil, nil), "/platform/organizations")
+	redirected(t, env.Do(t, http.MethodGet, "/admin/", nil, nil), "/admin/default/repositories", "")
+	redirected(t, env.Do(t, http.MethodGet, "/admin/default/", nil, nil), "/admin/default/repositories", "")
+	redirected(t, env.Do(t, http.MethodGet, "/platform/", nil, nil), "/platform/organizations", "")
 
 	pages := []string{"/admin/default/repositories", "/admin/default/create/repository", "/admin/default/repositories/private", "/admin/default/members", "/platform/organizations", "/admin/default/blob-stores", "/admin/default/create/blob-store", "/admin/default/blob-stores/default", "/platform/users", "/platform/create/user", "/platform/users/dev"}
 	forms := []string{"/admin/default/repositories", "/admin/default/starter", "/admin/default/repositories/private", "/admin/default/repositories/all/members", "/admin/default/repositories/private/permissions", "/admin/default/repositories/private/delete", "/admin/default/members", "/admin/default/members/dev/delete", "/platform/organizations", "/platform/organizations/default/administrators", "/platform/organizations/default/delete", "/admin/default/blob-stores", "/admin/default/blob-stores/default", "/admin/default/blob-stores/default/delete", "/platform/users", "/platform/users/dev", "/platform/users/dev/delete"}
@@ -154,13 +178,13 @@ func TestARepositoryIsCreatedStepByStep(t *testing.T) {
 		t.Error("an unknown format reaches the settings")
 	}
 
-	redirected(t, post(t, env, "/admin/default/repositories", url.Values{"name": {"mirror"}, "format": {"raw"}, "type": {"proxy"}, "blob_store": {"default"}, "remote_url": {"https://example.org/"}, "metadata_max_age": {"90"}, "metadata_max_age_unit": {"minutes"}, "cleanup_unused_days": {"30"}}), "/admin/default/repositories/mirror?done=created")
+	redirected(t, post(t, env, "/admin/default/repositories", url.Values{"name": {"mirror"}, "format": {"raw"}, "type": {"proxy"}, "blob_store": {"default"}, "remote_url": {"https://example.org/"}, "metadata_max_age": {"90"}, "metadata_max_age_unit": {"minutes"}, "cleanup_unused_days": {"30"}}), "/admin/default/repositories/mirror", "created")
 	// The pages set no cleanup, which waits for a fuller policy: a cleanup field sent anyway is ignored.
 	repo, err := env.DB.RepositoryByName(t.Context(), env.Org.ID, "mirror")
 	if err != nil || repo.MetadataMaxAge != 90*time.Minute || repo.CleanupUnusedDays != 0 {
 		t.Errorf("created = %+v, %v", repo, err)
 	}
-	redirected(t, post(t, env, "/admin/default/repositories", url.Values{"name": {"both"}, "format": {"raw"}, "type": {"group"}, "blob_store": {"default"}, "members": {"public, mirror"}}), "/admin/default/repositories/both?done=created")
+	redirected(t, post(t, env, "/admin/default/repositories", url.Values{"name": {"both"}, "format": {"raw"}, "type": {"group"}, "blob_store": {"default"}, "members": {"public, mirror"}}), "/admin/default/repositories/both", "created")
 
 	refused := post(t, env, "/admin/default/repositories", url.Values{"name": {"Bad Name"}, "format": {"raw"}, "type": {"hosted"}, "blob_store": {"default"}})
 	if refused.Status != http.StatusBadRequest || !strings.Contains(refused.Body, "must match") || !strings.Contains(refused.Body, `value="Bad Name"`) {
@@ -182,8 +206,8 @@ func TestARepositoryIsCreatedStepByStep(t *testing.T) {
 
 func TestARepositoryIsChangedFromItsPage(t *testing.T) {
 	env := newEnv(t)
-	redirected(t, post(t, env, "/admin/default/repositories", url.Values{"name": {"mirror"}, "format": {"raw"}, "type": {"proxy"}, "blob_store": {"default"}, "remote_url": {"https://example.org/"}, "metadata_max_age": {"90"}, "metadata_max_age_unit": {"minutes"}}), "/admin/default/repositories/mirror?done=created")
-	page := get(t, env, "/admin/default/repositories/mirror?done=created")
+	created := redirected(t, post(t, env, "/admin/default/repositories", url.Values{"name": {"mirror"}, "format": {"raw"}, "type": {"proxy"}, "blob_store": {"default"}, "remote_url": {"https://example.org/"}, "metadata_max_age": {"90"}, "metadata_max_age_unit": {"minutes"}}), "/admin/default/repositories/mirror", "created")
+	page := getWith(t, env, "/admin/default/repositories/mirror", created)
 	// Shown in the largest unit holding it whole, so saving the page unchanged keeps it.
 	if !strings.Contains(page, `value="90"`) || !strings.Contains(page, "<option selected>minutes</option>") || !strings.Contains(page, "Created.") {
 		t.Errorf("the page does not show 90 minutes and the confirmation: %s", page)
@@ -197,7 +221,7 @@ func TestARepositoryIsChangedFromItsPage(t *testing.T) {
 	if page := get(t, env, "/admin/default/repositories/mirror"); !strings.Contains(page, "files unused for 30 days are deleted") || strings.Contains(page, `name="cleanup_unused_days"`) {
 		t.Error("the page does not show the cleanup set through the API, or offers to change it")
 	}
-	redirected(t, post(t, env, "/admin/default/repositories/mirror", url.Values{"remote_url": {"https://example.com/"}, "metadata_max_age": {"90"}, "metadata_max_age_unit": {"minutes"}, "anonymous_read": {"on"}, "cleanup_unused_days": {"7"}}), "/admin/default/repositories/mirror?done=saved")
+	redirected(t, post(t, env, "/admin/default/repositories/mirror", url.Values{"remote_url": {"https://example.com/"}, "metadata_max_age": {"90"}, "metadata_max_age_unit": {"minutes"}, "anonymous_read": {"on"}, "cleanup_unused_days": {"7"}}), "/admin/default/repositories/mirror", "saved")
 	repo, _ = env.DB.RepositoryByName(t.Context(), env.Org.ID, "mirror")
 	if repo.RemoteURL != "https://example.com/" || repo.MetadataMaxAge != 90*time.Minute || !repo.AnonymousRead || repo.CleanupUnusedDays != 30 {
 		t.Errorf("after saving = %+v, want the cleanup of 30 days kept", repo)
@@ -206,7 +230,7 @@ func TestARepositoryIsChangedFromItsPage(t *testing.T) {
 		t.Errorf("an unknown repository = %d, want 404", r.Status)
 	}
 
-	redirected(t, post(t, env, "/admin/default/repositories/all/members", url.Values{"members": {"public"}}), "/admin/default/repositories/all?done=members")
+	redirected(t, post(t, env, "/admin/default/repositories/all/members", url.Values{"members": {"public"}}), "/admin/default/repositories/all", "members")
 	if page := get(t, env, "/admin/default/repositories/all"); !strings.Contains(page, `value="public"`) {
 		t.Error("the group does not list its new members")
 	}
@@ -227,7 +251,7 @@ func TestPermissionsAreGrantedAndRevokedFromTheRepositoryPage(t *testing.T) {
 	if page := get(t, env, "/admin/default/repositories/private"); !strings.Contains(page, "<option>dev</option>") || strings.Contains(page, "<option>admin</option>") {
 		t.Error("the grant form does not offer the users, administrators left out")
 	}
-	redirected(t, post(t, env, "/admin/default/repositories/private/permissions", url.Values{"username": {"dev"}, "permission": {"read"}}), "/admin/default/repositories/private?done=permission")
+	redirected(t, post(t, env, "/admin/default/repositories/private/permissions", url.Values{"username": {"dev"}, "permission": {"read"}}), "/admin/default/repositories/private", "permission")
 	if got := devReads(); got != http.StatusOK {
 		t.Errorf("after grant = %d, want 200", got)
 	}
@@ -235,9 +259,36 @@ func TestPermissionsAreGrantedAndRevokedFromTheRepositoryPage(t *testing.T) {
 	if page := get(t, env, "/admin/default/repositories/private"); !strings.Contains(page, "<td>dev</td>") || strings.Contains(page, `href="/platform/users/dev"`) {
 		t.Error("the permission is not listed, or links to the platform's account page")
 	}
-	redirected(t, post(t, env, "/admin/default/repositories/private/permissions", url.Values{"username": {"dev"}, "permission": {"none"}}), "/admin/default/repositories/private?done=permission")
+	redirected(t, post(t, env, "/admin/default/repositories/private/permissions", url.Values{"username": {"dev"}, "permission": {"none"}}), "/admin/default/repositories/private", "permission")
 	if got := devReads(); got != http.StatusForbidden {
 		t.Errorf("after revoke = %d, want 403", got)
+	}
+}
+
+func TestASuccessLeavesAfterFiveSecondsAndAnErrorAfterThirty(t *testing.T) {
+	env := newEnv(t)
+	deleted := redirected(t, post(t, env, "/admin/default/repositories/public/delete", nil), "/admin/default/repositories", "deleted")
+	done := getWith(t, env, "/admin/default/repositories", deleted)
+	if !strings.Contains(done, `data-autohide="5000"`) || !strings.Contains(done, "Deleted.") || !strings.Contains(done, `class="btn-close`) || !strings.Contains(done, `class="toast-progress bg-green"`) {
+		t.Error("a success is not a toast leaving after 5 seconds, with its cross and its bar")
+	}
+	if strings.Count(done, `class="toast `) != 1 {
+		t.Error("a page without an error shows another toast than its confirmation")
+	}
+	refused := post(t, env, "/admin/default/repositories", url.Values{"name": {"Bad Name"}, "format": {"raw"}, "type": {"hosted"}, "blob_store": {"default"}})
+	if !strings.Contains(refused.Body, `data-autohide="30000"`) || !strings.Contains(refused.Body, "must match") || strings.Contains(refused.Body, "alert-danger") {
+		t.Error("an error is not a toast leaving after 30 seconds")
+	}
+}
+
+func TestADestructiveFormAsksThroughThePageDialog(t *testing.T) {
+	env := newEnv(t)
+	page := get(t, env, "/admin/default/repositories/private")
+	if !strings.Contains(page, `id="confirm-dialog"`) || !strings.Contains(page, `id="confirm-accept"`) {
+		t.Error("the page carries no confirmation dialog")
+	}
+	if !strings.Contains(page, `action="/admin/default/repositories/private/delete" data-confirm="Delete the repository private`) {
+		t.Error("the deletion form does not ask before deleting")
 	}
 }
 
@@ -247,14 +298,14 @@ func TestADeletedRepositoryLeavesItsGroups(t *testing.T) {
 	if !strings.Contains(page, `<a href="/admin/default/repositories/all">all</a>`) || !strings.Contains(page, "It leaves the groups all.") {
 		t.Errorf("the page does not say the repository leaves the group all: %s", page)
 	}
-	redirected(t, post(t, env, "/admin/default/repositories/private/delete", nil), "/admin/default/repositories?done=deleted")
+	deleted := redirected(t, post(t, env, "/admin/default/repositories/private/delete", nil), "/admin/default/repositories", "deleted")
 	if r := env.Do(t, http.MethodGet, "/admin/default/repositories/private", nil, nil); r.Status != http.StatusNotFound {
 		t.Errorf("the deleted repository = %d, want 404", r.Status)
 	}
 	if page := get(t, env, "/admin/default/repositories/all"); !strings.Contains(page, `name="members" value="public"`) {
 		t.Error("the group still lists the deleted repository, or lost its other member")
 	}
-	if page := get(t, env, "/admin/default/repositories?done=deleted"); !strings.Contains(page, "Deleted.") || !strings.Contains(page, "Showing 2 of 2") {
+	if page := getWith(t, env, "/admin/default/repositories", deleted); !strings.Contains(page, "Deleted.") || !strings.Contains(page, "Showing 2 of 2") {
 		t.Error("the list does not confirm the deletion")
 	}
 }
@@ -264,11 +315,11 @@ func TestBlobStoresAreCreatedChangedAndDeletedFromTheirPages(t *testing.T) {
 	if page := get(t, env, "/admin/default/create/blob-store"); !strings.Contains(page, `href="/admin/default/create/blob-store?type=s3"`) {
 		t.Error("the first step does not offer the types")
 	}
-	redirected(t, post(t, env, "/admin/default/blob-stores", url.Values{"name": {"disk"}, "type": {"file"}, "path": {"disk"}}), "/admin/default/blob-stores/disk?done=created")
+	redirected(t, post(t, env, "/admin/default/blob-stores", url.Values{"name": {"disk"}, "type": {"file"}, "path": {"disk"}}), "/admin/default/blob-stores/disk", "created")
 	if r := post(t, env, "/admin/default/blob-stores", url.Values{"name": {"out"}, "type": {"file"}, "path": {"../acme/disk"}}); r.Status != http.StatusBadRequest {
 		t.Errorf("a path out of the organization's folder = %d, want 400", r.Status)
 	}
-	redirected(t, post(t, env, "/admin/default/blob-stores", url.Values{"name": {"bucket"}, "type": {"s3"}, "endpoint": {"s3.example.org"}, "bucket": {"b"}, "prefix": {"p/"}, "access_key": {"id"}, "secret_key": {"TOPSECRET"}}), "/admin/default/blob-stores/bucket?done=created")
+	redirected(t, post(t, env, "/admin/default/blob-stores", url.Values{"name": {"bucket"}, "type": {"s3"}, "endpoint": {"s3.example.org"}, "bucket": {"b"}, "prefix": {"p/"}, "access_key": {"id"}, "secret_key": {"TOPSECRET"}}), "/admin/default/blob-stores/bucket", "created")
 	if r := post(t, env, "/admin/default/blob-stores", url.Values{"name": {"nobucket"}, "type": {"s3"}, "endpoint": {"s3.example.org"}, "secret_key": {"TOPSECRET"}}); r.Status != http.StatusBadRequest || strings.Contains(r.Body, "TOPSECRET") || !strings.Contains(r.Body, `value="nobucket"`) {
 		t.Errorf("an s3 store without bucket = %d, want the form again without the secret", r.Status)
 	}
@@ -280,7 +331,7 @@ func TestBlobStoresAreCreatedChangedAndDeletedFromTheirPages(t *testing.T) {
 	if list := get(t, env, "/admin/default/blob-stores"); !strings.Contains(list, "s3.example.org/b/p") || strings.Contains(list, "TOPSECRET") {
 		t.Error("the list misses the location or shows the secret")
 	}
-	redirected(t, post(t, env, "/admin/default/blob-stores/bucket", url.Values{"region": {"eu"}, "access_key": {"id2"}}), "/admin/default/blob-stores/bucket?done=saved")
+	redirected(t, post(t, env, "/admin/default/blob-stores/bucket", url.Values{"region": {"eu"}, "access_key": {"id2"}}), "/admin/default/blob-stores/bucket", "saved")
 	stored, _ := env.DB.BlobStoreByName(t.Context(), env.Org.ID, "bucket")
 	var config map[string]any
 	if err := json.Unmarshal(stored.Config, &config); err != nil {
@@ -297,7 +348,7 @@ func TestBlobStoresAreCreatedChangedAndDeletedFromTheirPages(t *testing.T) {
 	if refused.Status != http.StatusConflict || !strings.Contains(refused.Body, "used by") {
 		t.Errorf("a blob store in use = %d, want 409 naming its repositories", refused.Status)
 	}
-	redirected(t, post(t, env, "/admin/default/blob-stores/bucket/delete", nil), "/admin/default/blob-stores?done=deleted")
+	redirected(t, post(t, env, "/admin/default/blob-stores/bucket/delete", nil), "/admin/default/blob-stores", "deleted")
 	if r := env.Do(t, http.MethodGet, "/admin/default/blob-stores/bucket", nil, nil); r.Status != http.StatusNotFound {
 		t.Errorf("the deleted blob store = %d, want 404", r.Status)
 	}
@@ -305,7 +356,7 @@ func TestBlobStoresAreCreatedChangedAndDeletedFromTheirPages(t *testing.T) {
 
 func TestUsersAreCreatedChangedAndDeletedFromTheirPages(t *testing.T) {
 	env := newEnv(t)
-	redirected(t, post(t, env, "/platform/users", url.Values{"username": {"ops"}, "password": {"ops-password-long"}}), "/platform/users/ops?done=created")
+	redirected(t, post(t, env, "/platform/users", url.Values{"username": {"ops"}, "password": {"ops-password-long"}}), "/platform/users/ops", "created")
 	if r := post(t, env, "/platform/users", url.Values{"username": {"ops"}, "password": {"ops-password-long"}}); r.Status != http.StatusConflict {
 		t.Errorf("duplicate user = %d, want 409", r.Status)
 	}
@@ -316,12 +367,12 @@ func TestUsersAreCreatedChangedAndDeletedFromTheirPages(t *testing.T) {
 		t.Error("the new user is not listed")
 	}
 
-	redirected(t, post(t, env, "/platform/users/ops", url.Values{"admin": {"on"}, "password": {"another-password-long"}}), "/platform/users/ops?done=saved")
+	redirected(t, post(t, env, "/platform/users/ops", url.Values{"admin": {"on"}, "password": {"another-password-long"}}), "/platform/users/ops", "saved")
 	env.User, env.Password = "ops", "another-password-long"
 	get(t, env, "/platform/users")
 	env.User, env.Password = "admin", coretest.AdminPassword
 
-	redirected(t, post(t, env, "/platform/users/ops/delete", nil), "/platform/users?done=deleted")
+	redirected(t, post(t, env, "/platform/users/ops/delete", nil), "/platform/users", "deleted")
 	if r := env.Do(t, http.MethodGet, "/platform/users/ops", nil, nil); r.Status != http.StatusNotFound {
 		t.Errorf("the deleted user = %d, want 404", r.Status)
 	}
@@ -347,24 +398,28 @@ func TestAnAdministratorsFormsCannotBePostedFromAnotherSite(t *testing.T) {
 	}
 }
 
-func TestOnlyKnownConfirmationsAreShown(t *testing.T) {
+func TestAConfirmationIsShownOnceAndOnlyAKnownOne(t *testing.T) {
 	env := newEnv(t)
-	if page := get(t, env, "/platform/users?done=created"); !strings.Contains(page, "Created.") {
-		t.Error("the confirmation is missing")
+	first := env.Do(t, http.MethodGet, "/platform/users", nil, http.Header{"Cookie": {"alvenia_done=created"}})
+	if !strings.Contains(first.Body, "Created.") || !strings.Contains(first.Header.Get("Set-Cookie"), "alvenia_done=; Path=/; Max-Age=0") {
+		t.Errorf("the confirmation is missing, or not taken back: %q", first.Header.Get("Set-Cookie"))
 	}
-	if page := get(t, env, "/platform/users?done=Call+0800"); strings.Contains(page, "0800") || strings.Contains(page, `class="toast`) {
-		t.Error("the page shows a confirmation the link wrote")
+	if page := getWith(t, env, "/platform/users", http.Header{"Cookie": {"alvenia_done=Call0800"}}); strings.Contains(page, "0800") || strings.Contains(page, `class="toast`) {
+		t.Error("the page shows a confirmation the cookie wrote")
+	}
+	if page := get(t, env, "/platform/users?done=created"); strings.Contains(page, `class="toast`) {
+		t.Error("the address still makes the page confirm something")
 	}
 }
 
 func TestThePlatformCreatesAnOrganizationAndNamesItsAdministrator(t *testing.T) {
 	env := newEnv(t)
 	// Its slug sorts after default, where dev is a member only: the administration opens on treasury all the same.
-	redirected(t, post(t, env, "/platform/organizations", url.Values{"slug": {"treasury"}, "name": {"Treasury"}}), "/platform/organizations?done=created")
+	redirected(t, post(t, env, "/platform/organizations", url.Values{"slug": {"treasury"}, "name": {"Treasury"}}), "/platform/organizations", "created")
 	if r := post(t, env, "/platform/organizations", url.Values{"slug": {"Bad Slug"}, "name": {"x"}}); r.Status != http.StatusBadRequest || !strings.Contains(r.Body, `value="x"`) {
 		t.Errorf("a bad slug = %d, want 400 with the form kept", r.Status)
 	}
-	redirected(t, post(t, env, "/platform/organizations/treasury/administrators", url.Values{"username": {"dev"}}), "/platform/organizations?done=saved")
+	redirected(t, post(t, env, "/platform/organizations/treasury/administrators", url.Values{"username": {"dev"}}), "/platform/organizations", "saved")
 	if page := get(t, env, "/platform/organizations"); !strings.Contains(page, `action="/platform/organizations/treasury/administrators/dev/delete"`) {
 		t.Error("the list does not show treasury's administrator")
 	}
@@ -374,7 +429,7 @@ func TestThePlatformCreatesAnOrganizationAndNamesItsAdministrator(t *testing.T) 
 	}
 
 	env.User, env.Password = "dev", "dev-password"
-	redirected(t, env.Do(t, http.MethodGet, "/admin/", nil, nil), "/admin/treasury/repositories")
+	redirected(t, env.Do(t, http.MethodGet, "/admin/", nil, nil), "/admin/treasury/repositories", "")
 	// A root organization has no blob store but its own: default's is neither offered nor accepted.
 	if page := get(t, env, "/admin/treasury/create/repository?format=raw&type=hosted"); strings.Contains(page, `>default</option>`) || !strings.Contains(page, "create one") {
 		t.Error("treasury is offered default's blob store")
@@ -382,8 +437,8 @@ func TestThePlatformCreatesAnOrganizationAndNamesItsAdministrator(t *testing.T) 
 	if r := post(t, env, "/admin/treasury/repositories", url.Values{"name": {"files"}, "format": {"raw"}, "type": {"hosted"}, "blob_store": {"default"}}); r.Status != http.StatusBadRequest {
 		t.Errorf("treasury storing in default's blob store = %d, want 400", r.Status)
 	}
-	redirected(t, post(t, env, "/admin/treasury/blob-stores", url.Values{"name": {"disk"}, "type": {"file"}, "path": {"disk"}}), "/admin/treasury/blob-stores/disk?done=created")
-	redirected(t, post(t, env, "/admin/treasury/repositories", url.Values{"name": {"files"}, "format": {"raw"}, "type": {"hosted"}, "blob_store": {"disk"}}), "/admin/treasury/repositories/files?done=created")
+	redirected(t, post(t, env, "/admin/treasury/blob-stores", url.Values{"name": {"disk"}, "type": {"file"}, "path": {"disk"}}), "/admin/treasury/blob-stores/disk", "created")
+	redirected(t, post(t, env, "/admin/treasury/repositories", url.Values{"name": {"files"}, "format": {"raw"}, "type": {"hosted"}, "blob_store": {"disk"}}), "/admin/treasury/repositories/files", "created")
 	if page := get(t, env, "/admin/treasury/blob-stores"); !strings.Contains(page, `href="/admin/treasury/blob-stores/disk"`) || strings.Contains(page, ">default<") {
 		t.Error("treasury's blob stores do not show its own alone")
 	}
@@ -395,7 +450,7 @@ func TestThePlatformCreatesAnOrganizationAndNamesItsAdministrator(t *testing.T) 
 	if r := post(t, env, "/platform/organizations/treasury/delete", nil); r.Status != http.StatusConflict {
 		t.Errorf("deleting treasury with a repository = %d, want 409", r.Status)
 	}
-	redirected(t, post(t, env, "/platform/organizations/treasury/administrators/dev/delete", nil), "/platform/organizations?done=deleted")
+	redirected(t, post(t, env, "/platform/organizations/treasury/administrators/dev/delete", nil), "/platform/organizations", "deleted")
 	env.User, env.Password = "dev", "dev-password"
 	if r := env.Do(t, http.MethodGet, "/admin/treasury/repositories", nil, nil); r.Status != http.StatusNotFound {
 		t.Errorf("dev once taken out of treasury = %d, want 404", r.Status)
@@ -404,19 +459,19 @@ func TestThePlatformCreatesAnOrganizationAndNamesItsAdministrator(t *testing.T) 
 
 func TestABlobStoreIsSharedFromItsPageAndAWithdrawalNamesWhatItLeaves(t *testing.T) {
 	env := newEnv(t)
-	redirected(t, post(t, env, "/platform/organizations", url.Values{"slug": {"treasury"}, "name": {"Treasury"}, "parent": {"default"}}), "/platform/organizations?done=created")
+	redirected(t, post(t, env, "/platform/organizations", url.Values{"slug": {"treasury"}, "name": {"Treasury"}, "parent": {"default"}}), "/platform/organizations", "created")
 	page := get(t, env, "/admin/default/blob-stores/default")
 	if !strings.Contains(page, `name="sharing" value="none" checked`) || !strings.Contains(page, `name="organizations" value="treasury"`) {
 		t.Error("the sharing card does not start unshared, offering the treasury")
 	}
-	redirected(t, post(t, env, "/admin/default/blob-stores/default/sharing", url.Values{"sharing": {"selected"}, "organizations": {"treasury"}}), "/admin/default/blob-stores/default?done=saved")
+	redirected(t, post(t, env, "/admin/default/blob-stores/default/sharing", url.Values{"sharing": {"selected"}, "organizations": {"treasury"}}), "/admin/default/blob-stores/default", "saved")
 	if page := get(t, env, "/admin/default/blob-stores/default"); !strings.Contains(page, `value="treasury" checked`) {
 		t.Error("the treasury is not shown as chosen")
 	}
-	redirected(t, post(t, env, "/admin/treasury/repositories", url.Values{"name": {"files"}, "format": {"raw"}, "type": {"hosted"}, "blob_store": {"default"}}), "/admin/treasury/repositories/files?done=created")
+	redirected(t, post(t, env, "/admin/treasury/repositories", url.Values{"name": {"files"}, "format": {"raw"}, "type": {"hosted"}, "blob_store": {"default"}}), "/admin/treasury/repositories/files", "created")
 
-	redirected(t, post(t, env, "/admin/default/blob-stores/default/sharing", url.Values{"sharing": {"none"}, "organizations": {"treasury"}}), "/admin/default/blob-stores/default?done=stranded")
-	if page := get(t, env, "/admin/default/blob-stores/default?done=stranded"); !strings.Contains(page, "without leave") || !strings.Contains(page, `<a href="/admin/treasury/repositories/files"><code>treasury/files</code></a>`) {
+	stranded := redirected(t, post(t, env, "/admin/default/blob-stores/default/sharing", url.Values{"sharing": {"none"}, "organizations": {"treasury"}}), "/admin/default/blob-stores/default", "stranded")
+	if page := getWith(t, env, "/admin/default/blob-stores/default", stranded); !strings.Contains(page, "without leave") || !strings.Contains(page, `<a href="/admin/treasury/repositories/files"><code>treasury/files</code></a>`) {
 		t.Error("the withdrawal does not warn about treasury/files")
 	}
 	if r := post(t, env, "/admin/default/blob-stores/default/sharing", url.Values{"sharing": {"selected"}}); r.Status != http.StatusBadRequest {
@@ -462,9 +517,9 @@ func TestAnAccountInNoOrganizationIsToldWhyItCannotCreateAToken(t *testing.T) {
 
 func TestTheAdministrationOpensOnThePlatformForItsAdministratorAlone(t *testing.T) {
 	env := newEnv(t)
-	redirected(t, post(t, env, "/platform/users", url.Values{"username": {"root"}, "password": {"root-password-long"}, "admin": {"on"}}), "/platform/users/root?done=created")
+	redirected(t, post(t, env, "/platform/users", url.Values{"username": {"root"}, "password": {"root-password-long"}, "admin": {"on"}}), "/platform/users/root", "created")
 	env.User, env.Password = "root", "root-password-long"
-	redirected(t, env.Do(t, http.MethodGet, "/admin/", nil, nil), "/platform/organizations")
+	redirected(t, env.Do(t, http.MethodGet, "/admin/", nil, nil), "/platform/organizations", "")
 	env.User, env.Password = "dev", "dev-password"
 	if r := env.Do(t, http.MethodGet, "/admin/", nil, nil); r.Status != http.StatusForbidden {
 		t.Errorf("a member administering nothing = %d, want 403", r.Status)
@@ -480,12 +535,12 @@ func TestAnAdministratorManagesTheMembersOfTheirOrganization(t *testing.T) {
 	if r := post(t, env, "/admin/default/members", url.Values{"username": {"dev"}, "role": {"owner"}}); r.Status != http.StatusBadRequest {
 		t.Errorf("an unknown role = %d, want 400", r.Status)
 	}
-	redirected(t, post(t, env, "/admin/default/members", url.Values{"username": {"dev"}, "role": {"admin"}}), "/admin/default/members?done=saved")
+	redirected(t, post(t, env, "/admin/default/members", url.Values{"username": {"dev"}, "role": {"admin"}}), "/admin/default/members", "saved")
 	env.User, env.Password = "dev", "dev-password"
 	get(t, env, "/admin/default/repositories")
 
 	env.User, env.Password = "admin", coretest.AdminPassword
-	redirected(t, post(t, env, "/admin/default/members/dev/delete", nil), "/admin/default/members?done=deleted")
+	redirected(t, post(t, env, "/admin/default/members/dev/delete", nil), "/admin/default/members", "deleted")
 	env.User, env.Password = "dev", "dev-password"
 	if r := env.Do(t, http.MethodGet, "/admin/default/repositories", nil, nil); r.Status != http.StatusNotFound {
 		t.Errorf("dev once removed = %d, want 404", r.Status)

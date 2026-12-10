@@ -161,7 +161,7 @@ func (a *Admin) createBlobStore(
 	if err == nil {
 		_, err = a.rules.CreateBlobStore(r.Context(), org(r), meta.BlobStore{Name: name, Type: kind, Config: raw})
 	}
-	a.answer(w, r, err, blobStoresOf(r)+"/"+name+"?done=created", "admin-blob-store-new", a.loadNewBlobStore)
+	a.answer(w, r, err, blobStoresOf(r)+"/"+name, "created", "admin-blob-store-new", a.loadNewBlobStore)
 }
 
 // blobStoresOf is the list of the blob stores of the organization of r.
@@ -238,7 +238,7 @@ func (a *Admin) shareBlobStore(
 	if err == nil && len(result.Stranded) > 0 {
 		done = "stranded"
 	}
-	a.answer(w, r, err, blobStoresOf(r)+"/"+name+"?done="+done, "admin-blob-store", a.loadBlobStore)
+	a.answer(w, r, err, blobStoresOf(r)+"/"+name, done, "admin-blob-store", a.loadBlobStore)
 }
 
 func (a *Admin) blobStore(
@@ -273,7 +273,7 @@ func (a *Admin) updateBlobStore(
 		Insecure:  &insecure,
 		SpoolDir:  optional(r, "spool_dir"),
 	})
-	a.answer(w, r, err, blobStoresOf(r)+"/"+name+"?done=saved", "admin-blob-store", a.loadBlobStore)
+	a.answer(w, r, err, blobStoresOf(r)+"/"+name, "saved", "admin-blob-store", a.loadBlobStore)
 }
 
 func (a *Admin) deleteBlobStore(
@@ -281,5 +281,5 @@ func (a *Admin) deleteBlobStore(
 	r *http.Request,
 ) {
 	err := a.rules.DeleteBlobStore(r.Context(), org(r), r.PathValue("name"))
-	a.answer(w, r, err, blobStoresOf(r)+"?done=deleted", "admin-blob-store", a.loadBlobStore)
+	a.answer(w, r, err, blobStoresOf(r), "deleted", "admin-blob-store", a.loadBlobStore)
 }

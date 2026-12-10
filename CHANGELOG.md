@@ -14,6 +14,8 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 
 ### Changed
 
+- A deletion or a revocation in the web interface asks in a dialog of the page, its button named after the action, rather than in the browser's confirmation box.
+- The outcome of a form is a toast at the bottom right, with a bar showing the time left: 5 seconds for a success, 30 for an error, which was an alert in the page; a click closes it. The address no longer carries the confirmation (`?done=`), and a reload no longer shows it again.
 - Deleting a repository that belongs to groups is no longer refused: it leaves them, their other members keeping their order.
 - **Breaking:** the API moves from `/api/v1` to `/api/v1beta`, saying what it is: a beta, which may still break, each time listed here, until it becomes the stable `/api/v1`.
 - **Breaking:** every repository address names its organization, `/repository/<org>/<name>/` and, for Docker, `<host>/<org>/<name>/<image>`; the existing repositories move to the organization `default`, so a client configured for `/repository/<name>/` must add `default/`. The repository routes of the API move under `/api/v1beta/organizations/{org}/repositories`, and an organization the caller does not administer answers 404.

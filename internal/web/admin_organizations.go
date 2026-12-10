@@ -50,7 +50,7 @@ func (a *Admin) setMember(
 ) {
 	username := strings.TrimSpace(r.PostFormValue("username"))
 	err := a.rules.SetMember(r.Context(), org(r).ID, username, meta.Role(r.PostFormValue("role")))
-	a.answer(w, r, err, membersOf(r)+"?done=saved", "admin-members", a.loadMembers)
+	a.answer(w, r, err, membersOf(r), "saved", "admin-members", a.loadMembers)
 }
 
 func (a *Admin) removeMember(
@@ -58,7 +58,7 @@ func (a *Admin) removeMember(
 	r *http.Request,
 ) {
 	err := a.rules.RemoveMember(r.Context(), org(r).ID, r.PathValue("username"))
-	a.answer(w, r, err, membersOf(r)+"?done=deleted", "admin-members", a.loadMembers)
+	a.answer(w, r, err, membersOf(r), "deleted", "admin-members", a.loadMembers)
 }
 
 // organizationRow is an organization as the platform's list shows it.
@@ -111,7 +111,7 @@ func (a *Admin) createOrganization(
 ) {
 	slug, name := strings.TrimSpace(r.PostFormValue("slug")), r.PostFormValue("name")
 	_, err := a.rules.CreateOrganization(r.Context(), slug, name, r.PostFormValue("parent"))
-	a.answer(w, r, err, organizationsPage+"?done=created", "admin-organizations", a.loadOrganizations)
+	a.answer(w, r, err, organizationsPage, "created", "admin-organizations", a.loadOrganizations)
 }
 
 func (a *Admin) deleteOrganization(
@@ -119,7 +119,7 @@ func (a *Admin) deleteOrganization(
 	r *http.Request,
 ) {
 	err := a.rules.DeleteOrganization(r.Context(), r.PathValue("org"))
-	a.answer(w, r, err, organizationsPage+"?done=deleted", "admin-organizations", a.loadOrganizations)
+	a.answer(w, r, err, organizationsPage, "deleted", "admin-organizations", a.loadOrganizations)
 }
 
 // nameAdministrator makes a user an administrator of an organization, from the platform.
@@ -130,7 +130,7 @@ func (a *Admin) nameAdministrator(
 	err := a.platformMember(r, func(orgID int64) error {
 		return a.rules.SetMember(r.Context(), orgID, strings.TrimSpace(r.PostFormValue("username")), meta.OrgAdmin)
 	})
-	a.answer(w, r, err, organizationsPage+"?done=saved", "admin-organizations", a.loadOrganizations)
+	a.answer(w, r, err, organizationsPage, "saved", "admin-organizations", a.loadOrganizations)
 }
 
 // dismissAdministrator takes an administrator out of an organization, from the platform.
@@ -141,7 +141,7 @@ func (a *Admin) dismissAdministrator(
 	err := a.platformMember(r, func(orgID int64) error {
 		return a.rules.RemoveMember(r.Context(), orgID, r.PathValue("username"))
 	})
-	a.answer(w, r, err, organizationsPage+"?done=deleted", "admin-organizations", a.loadOrganizations)
+	a.answer(w, r, err, organizationsPage, "deleted", "admin-organizations", a.loadOrganizations)
 }
 
 // platformMember runs change on the organization named in the path.

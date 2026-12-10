@@ -5,12 +5,16 @@ SPDX-License-Identifier: EUPL-1.2
 
 {{define "when"}}<time datetime="{{.Format "2006-01-02T15:04:05Z07:00"}}" title="{{.Format "2 Jan 2006 15:04 MST"}}">{{ago .}}</time>{{end}}
 
-{{define "toast"}}{{if .}}
-<div class="toast-container position-fixed top-0 end-0 p-3 mt-5">
-	<output class="toast show d-block" aria-live="polite" data-autohide>
+{{/* A notice of the page, see the notice type: it leaves after its delay, its bar showing the time left, or at once when clicked. */}}
+{{define "toast"}}{{if .Text}}
+<div class="toast-container position-fixed bottom-0 end-0 p-3">
+	<output class="toast show border-{{.Tone}}" aria-live="{{.Live}}" data-autohide="{{.Delay}}">
 		<span class="toast-body d-flex align-items-center">
-			<span class="text-green me-2">{{template "icon" "check"}}</span>{{.}}
+			<span class="text-{{.Tone}} me-2">{{template "icon" .Icon}}</span>
+			<span class="me-auto">{{.Text}}</span>
+			<button type="button" class="btn-close ms-3" aria-label="Close"></button>
 		</span>
+		<span class="toast-progress bg-{{.Tone}}"></span>
 	</output>
 </div>
 {{end}}{{end}}
@@ -24,7 +28,7 @@ SPDX-License-Identifier: EUPL-1.2
 
 {{define "live-update"}}
 <div hx-swap-oob="innerHTML:#live-refresh"><span hx-get="{{.URL}}" hx-select="#{{.Region}}" hx-target="#{{.Region}}" hx-swap="outerHTML" hx-trigger="load"></span></div>
-<div hx-swap-oob="innerHTML:#live-toast">{{template "toast" .Message}}</div>
+<div hx-swap-oob="innerHTML:#live-toast">{{template "toast" (done .Message)}}</div>
 {{end}}
 
 {{define "stat"}}

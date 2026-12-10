@@ -75,11 +75,7 @@ func (a *Account) tokens(
 	r *http.Request,
 	p auth.Principal,
 ) {
-	done := ""
-	if r.URL.Query().Get("done") == "revoked" {
-		done = "Token revoked."
-	}
-	a.render(w, r, p, http.StatusOK, tokensData{Done: done}, nil)
+	a.render(w, r, p, http.StatusOK, tokensData{Done: takeDone(w, r)}, nil)
 }
 
 func (a *Account) issue(
@@ -122,7 +118,7 @@ func (a *Account) revoke(
 		a.ui.fail(w, r, err)
 		return
 	}
-	http.Redirect(w, r, "/tokens?done=revoked", http.StatusSeeOther)
+	redirectDone(w, r, "/tokens", "revoked")
 }
 
 // render shows the tokens of p; a refused form is shown again with its reason.

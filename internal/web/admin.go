@@ -131,8 +131,8 @@ func (a *Admin) Mount(
 	mux.Handle("POST /platform/users/{name}/delete", a.platformAdmins(a.deleteUser))
 }
 
-// doneMessages are the confirmations a successful form redirects to; any other value of done shows none,
-// so a link cannot make the page say something else.
+// doneMessages are the confirmations a successful form leaves for the next page; the cookie carries a key, and
+// any other value shows none, so a forged cookie can only pick one of these texts.
 var doneMessages = map[string]string{
 	"created":    "Created.",
 	"saved":      "Saved.",
@@ -141,6 +141,7 @@ var doneMessages = map[string]string{
 	"permission": "Permission saved.",
 	"stranded":   "Sharing saved. Some repositories still store here without leave: see below.",
 	"starter":    "Hosted, proxy and group repositories created.",
+	"revoked":    "Token revoked.",
 }
 
 // home opens the administration of the first organization the caller administers, else the platform's for its
@@ -248,7 +249,7 @@ func (a *Admin) platformAdmins(
 // loader reads what a page shows, for its first display or to show it again with a refusal.
 type loader func(r *http.Request) (any, error)
 
-// show renders the page name with data, the confirmation its link asks for and, after a refused form, the reason.
+// show renders the page name with data, the confirmation a form left for it and, after a refused form, the reason.
 func (a *Admin) show(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -264,7 +265,7 @@ func (a *Admin) show(
 	}
 	p := a.ui.newPage(r, name, data)
 	p.Error = refused
-	p.Done = doneMessages[r.URL.Query().Get("done")]
+	p.Done = takeDone(w, r)
 	p.Org = org(r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
@@ -273,19 +274,20 @@ func (a *Admin) show(
 	}
 }
 
-// answer redirects after a successful form, or shows the page of the form again with the reason of the rule
-// that refused it.
+// answer redirects after a successful form, leaving the confirmation done for the next page, or shows the page
+// of the form again with the reason of the rule that refused it.
 func (a *Admin) answer(
 	w http.ResponseWriter,
 	r *http.Request,
 	err error,
 	next string,
+	done string,
 	name string,
 	load loader,
 ) {
 	switch {
 	case err == nil:
-		http.Redirect(w, r, next, http.StatusSeeOther)
+		redirectDone(w, r, next, done)
 	case errors.Is(err, admin.ErrInvalid):
 		a.show(w, r, http.StatusBadRequest, name, load, reason(err))
 	// A missing member or user named in a form is a conflict with what exists, not a missing page.
