@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: EUPL-1.2
-# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R, conda, composer, cargo, dotnet, conan, gem, bundler, apt, dnf, tofu and apk) against a fresh Alvenia in containers.
-# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs] [r] [conda] [composer] [cargo] [nuget] [conan] [rubygems] [apt] [yum] [terraform] [alpine]   (all scenarios without argument)
+# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R, conda, composer, cargo, dotnet, conan, gem, bundler, apt, dnf, tofu, apk and oras) against a fresh Alvenia in containers.
+# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs] [r] [conda] [composer] [cargo] [nuget] [conan] [rubygems] [apt] [yum] [terraform] [alpine] [oci]   (all scenarios without argument)
 # Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org, charts.jetstack.io, proxy.golang.org, CRAN, Packagist, crates.io, nuget.org, ConanCenter, rubygems.org, deb.debian.org, dl.rockylinux.org, registry.opentofu.org, releases.hashicorp.com and dl-cdn.alpinelinux.org.
 set -eu
 
@@ -390,8 +390,29 @@ SCRIPT
 		docker run --rm --network "$NET" -v "$WORK:/work:ro" alpine:3.24 sh /work/apk/run.sh; then pass alpine; else fail alpine; fi
 }
 
+scenario_oci() {
+	repos="/api/v1beta/organizations/$ORG/repositories"
+	api POST "$repos" '{"name":"oci-hosted","format":"docker","type":"hosted","blob_store":"default"}'
+	api POST "$repos" '{"name":"oci-copy","format":"docker","type":"hosted","blob_store":"default"}'
+	mkdir -p "$WORK/oci"
+	echo "hello from alvenia" >"$WORK/oci/hello.txt"
+	echo "signed" >"$WORK/oci/signature.txt"
+	ref="$SERVER:8081/$ORG/oci-hosted/acme/app:1.0"
+	# oras attaches an artifact to the image through the referrers API, copies it to another repository (a
+	# blob mount within a registry), then deletes the image's tag.
+	oras="docker run --rm --network $NET -u $(id -u):$(id -g) -e HOME=/tmp -v $WORK/oci:/work -w /work ghcr.io/oras-project/oras:v1.2.3"
+	login="--plain-http -u admin -p $PASSWORD"
+	if $oras push $login "$ref" hello.txt >/dev/null 2>&1 &&
+		$oras attach $login --artifact-type application/vnd.alvenia.signature "$ref" signature.txt >/dev/null 2>&1 &&
+		$oras discover $login --format json "$ref" 2>/dev/null | grep -q '"artifactType":"application/vnd.alvenia.signature"\|"artifactType": "application/vnd.alvenia.signature"' &&
+		$oras cp --from-plain-http --to-plain-http --from-username admin --from-password "$PASSWORD" --to-username admin --to-password "$PASSWORD" "$ref" "$SERVER:8081/$ORG/oci-copy/acme/app:1.0" >/dev/null 2>&1 &&
+		$oras pull $login -o copied "$SERVER:8081/$ORG/oci-copy/acme/app:1.0" >/dev/null 2>&1 && grep -q "hello from alvenia" "$WORK/oci/copied/hello.txt" &&
+		$oras manifest delete $login --force "$ref" >/dev/null 2>&1 &&
+		! $oras manifest fetch $login "$ref" >/dev/null 2>&1; then pass oci; else fail oci; fi
+}
+
 start
-for s in ${*:-raw maven npm docker pypi helm go gitlfs r conda composer cargo nuget conan rubygems apt yum terraform alpine}; do
+for s in ${*:-raw maven npm docker pypi helm go gitlfs r conda composer cargo nuget conan rubygems apt yum terraform alpine oci}; do
 	"scenario_$s"
 done
 exit $FAILED

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/meta"
@@ -109,6 +110,10 @@ func (f *Format) start(
 	svc *core.Service,
 	rt route,
 ) {
+	q := r.URL.Query()
+	if q.Has("mount") && mount(w, r, repo, svc, rt.Image, q.Get("mount"), q.Get("from")) {
+		return
+	}
 	id, err := newID()
 	if err != nil {
 		svc.WriteError(w, r, err)
@@ -128,6 +133,49 @@ func (f *Format) start(
 	f.uploads[id] = upload{RepositoryID: repo.ID, Image: rt.Image}
 	f.mu.Unlock()
 	progress(w, repo, rt.Image, id, size, http.StatusAccepted)
+}
+
+// mount stores in image the blob digest of the image from, named as a client names it,
+// <organization>/<repository>/<image>, when the caller may read it: the client then sends nothing. It reports
+// false when the blob is not mounted, for the upload to start as usual, as the distribution spec has it.
+func mount(
+	w http.ResponseWriter,
+	r *http.Request,
+	repo meta.Repository,
+	svc *core.Service,
+	image string,
+	digest string,
+	from string,
+) bool {
+	org, rest, _ := strings.Cut(from, "/")
+	name, fromImage, _ := strings.Cut(rest, "/")
+	if !validDigest(digest) || !validImage(fromImage) {
+		return false
+	}
+	source, err := svc.ReadableRepository(r, org, name, Name)
+	if err != nil {
+		return false
+	}
+	c, err := svc.Get(r.Context(), source, blobPath(fromImage, digest))
+	if err != nil {
+		return false
+	}
+	defer func() {
+		_ = c.Body.Close()
+	}()
+	// A blob past the repository's limit is not mounted either: an upload of it would be refused.
+	if c.Asset.Size > svc.UploadLimit(repo) {
+		return false
+	}
+	layer := core.Upload{Path: blobPath(image, digest), ContentType: "application/octet-stream"}
+	if _, err := svc.Store(r.Context(), repo, layer, c.Body); err != nil {
+		svc.WriteError(w, r, err)
+		return true
+	}
+	w.Header().Set("Location", registryPath(repo, blobPath(image, digest)))
+	w.Header().Set(digestHeader, digest)
+	w.WriteHeader(http.StatusCreated)
+	return true
 }
 
 // refuse answers a failed append; an upload past the repository's limit is given up, its bytes deleted.
