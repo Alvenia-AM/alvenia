@@ -23,6 +23,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/live"
 	"github.com/alvenia-am/alvenia/internal/meta"
+	"github.com/alvenia-am/alvenia/internal/signing"
 )
 
 //go:embed templates static
@@ -109,6 +110,9 @@ func parsePage(
 		},
 		"ageUnits": func() []ageUnit {
 			return ageUnits
+		},
+		"signingAlgorithms": func() []signing.Algorithm {
+			return signing.Algorithms
 		},
 		"minPassword": func() int {
 			return admin.MinPassword

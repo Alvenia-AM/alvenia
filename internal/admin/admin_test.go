@@ -36,7 +36,7 @@ func newAdmin(
 	}
 	db := meta.New(pool, keys)
 	authn := auth.New(pool, keys)
-	svc := core.NewService(db, authn, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), raw.Format{}, maven.Format{})
+	svc := core.NewService(db, authn, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), raw.Format{}, maven.Format{}, signedFormat{})
 	a := New(db, authn, svc, Storage{Root: t.TempDir(), FileStores: true})
 	org, err := a.Organization(ctx, meta.DefaultOrganization)
 	if err != nil {

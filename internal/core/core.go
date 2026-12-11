@@ -32,6 +32,7 @@ import (
 
 	"github.com/alvenia-am/alvenia/internal/blob"
 	"github.com/alvenia-am/alvenia/internal/meta"
+	"github.com/alvenia-am/alvenia/internal/signing"
 )
 
 var (
@@ -90,6 +91,12 @@ type Fetcher interface {
 // knows the request writes.
 type Reader interface {
 	Reads(r *http.Request) bool
+}
+
+// Signer is implemented by a format whose hosted and group repositories sign their indexes, each with an
+// OpenPGP key of its own (APT, Yum, Terraform); a proxy passes its remote's signatures on.
+type Signer interface {
+	SignsIndexes()
 }
 
 // Fronted is implemented by a format whose clients require routes outside RoutePrefix.
@@ -230,6 +237,32 @@ func (s *Service) HasFormat(
 ) bool {
 	_, ok := s.formats[name]
 	return ok
+}
+
+// Signs reports whether repo signs its indexes: a hosted or group repository of a Signer format.
+func (s *Service) Signs(
+	repo meta.Repository,
+) bool {
+	_, ok := s.formats[repo.Format].(Signer)
+	return ok && repo.Type != meta.Proxy
+}
+
+// SigningKeys returns the keys repo signs with, the current one first, then those being retired.
+func (s *Service) SigningKeys(
+	ctx context.Context,
+	repo meta.Repository,
+) ([]*signing.Key, error) {
+	stored, err := s.db.SigningKeys(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]*signing.Key, len(stored))
+	for i, k := range stored {
+		if keys[i], err = signing.Parse(k.Private); err != nil {
+			return nil, fmt.Errorf("signing key %s of %s: %w", k.Fingerprint, repo.Name, err)
+		}
+	}
+	return keys, nil
 }
 
 // CleanPath validates a repository-relative path: no leading slash, no empty, "." or ".." segment.

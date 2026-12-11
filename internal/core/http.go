@@ -187,6 +187,39 @@ func TooLarge(
 	return errors.Is(err, ErrTooLarge) || errors.As(err, &past)
 }
 
+// ServePublicKey answers the armored public keys repo signs with, the current one first, then those being
+// retired: a client importing them all verifies every signature of a transition.
+func (s *Service) ServePublicKey(
+	w http.ResponseWriter,
+	r *http.Request,
+	repo meta.Repository,
+) {
+	keys, err := s.SigningKeys(r.Context(), repo)
+	if err != nil {
+		s.WriteError(w, r, err)
+		return
+	}
+	if len(keys) == 0 {
+		http.Error(w, repo.Name+" signs with no key", http.StatusNotFound)
+		return
+	}
+	var armored strings.Builder
+	for _, k := range keys {
+		public, err := k.Public()
+		if err != nil {
+			s.WriteError(w, r, err)
+			return
+		}
+		armored.WriteString(public)
+		armored.WriteString("\n")
+	}
+	w.Header().Set("Content-Type", "application/pgp-keys")
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = io.WriteString(w, armored.String())
+}
+
 // ServeContent writes c with its type, size and digest as ETag, and closes it.
 // A seekable body also answers range and conditional requests.
 func (s *Service) ServeContent(

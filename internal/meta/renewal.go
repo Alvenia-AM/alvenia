@@ -5,6 +5,7 @@ package meta
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -72,7 +73,7 @@ func (db *DB) renewOrganizations(
 	cutoff time.Time,
 ) (int, int, error) {
 	rows, err := db.pool.Query(ctx, `SELECT o.id FROM organizations o WHERE o.key_rotated_at <= $1 OR o.dek_rotated_at <= $1
-		OR EXISTS (SELECT 1 FROM blob_stores b WHERE b.organization_id = o.id AND b.dek_rotated_at <= $1) ORDER BY o.id`, cutoff)
+		OR o.id IN (SELECT d.organization_id FROM `+ownedAges()+` d WHERE d.dek_rotated_at <= $1) ORDER BY o.id`, cutoff)
 	if err != nil {
 		return 0, 0, fmt.Errorf("list the organizations whose keys are due: %w", err)
 	}
@@ -136,8 +137,8 @@ func renewRow(
 	return r, err
 }
 
-// renewOrganization renews in tx the key of the organization id when due, and the DEKs of its row and blob
-// stores that are due; it says whether the key was renewed and counts the DEKs.
+// renewOrganization renews in tx the key of the organization id when due, and the DEKs of its row and of the
+// rows it owns (ownedRows) that are due; it says whether the key was renewed and counts the DEKs.
 func renewOrganization(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -180,42 +181,105 @@ func renewOrganization(
 			return false, 0, fmt.Errorf("renew the keys of organization %d: %w", id, err)
 		}
 	}
-	rows, err := tx.Query(ctx, `SELECT id, dek, config_sealed, dek_rotated_at <= $2 FROM blob_stores
-		WHERE organization_id = $1 AND (dek_rotated_at <= $2 OR $3) FOR UPDATE`, id, cutoff, keyDue)
-	if err != nil {
-		return false, 0, fmt.Errorf("read the blob stores of organization %d: %w", id, err)
-	}
-	stores, err := pgx.CollectRows(rows, pgx.RowToStructByPos[sealedRow])
-	if err != nil {
-		return false, 0, fmt.Errorf("scan the blob stores of organization %d: %w", id, err)
-	}
-	ids := make([]int64, len(stores))
-	dekValues := make([][]byte, len(stores))
-	configs := make([][]byte, len(stores))
-	due := make([]bool, len(stores))
-	for i := range stores {
-		renewed, err := renewRow(storesTable, configColumn, stores[i], oldKey, newKey)
+	for _, o := range ownedRows {
+		n, err := renewOwnedRows(ctx, tx, o, id, cutoff, keyDue, oldKey, newKey)
 		if err != nil {
 			return false, 0, err
 		}
+		deks += n
+	}
+	return keyDue, deks, nil
+}
+
+// owned is a table of rows an organization owns, each sealed under a DEK wrapped in its key.
+type owned struct {
+	table  string
+	column string
+	// ages selects organization_id and dek_rotated_at of every row, to find and count the DEKs due.
+	ages string
+	// rows selects id, dek, the sealed value and whether its DEK is due, for $1 the organization, $2 the
+	// cutoff and $3 whether its key is renewed, which rewraps every DEK.
+	rows string
+	// update writes the renewed rows, unnest($1 ids, $2 deks, $3 values, $4 due) AS v(id, dek, value, due).
+	update string
+}
+
+// ownedRows are the tables whose DEKs an organization's key wraps, renewed with it.
+var ownedRows = []owned{
+	{
+		table: storesTable, column: configColumn,
+		ages: `SELECT organization_id, dek_rotated_at FROM blob_stores`,
+		rows: `SELECT id, dek, config_sealed, dek_rotated_at <= $2 FROM blob_stores
+			WHERE organization_id = $1 AND (dek_rotated_at <= $2 OR $3) FOR UPDATE`,
+		update: `UPDATE blob_stores b SET dek = v.dek, config_sealed = v.value,
+			dek_rotated_at = CASE WHEN v.due THEN now() ELSE b.dek_rotated_at END
+			FROM unnest($1::bigint[], $2::bytea[], $3::bytea[], $4::boolean[]) AS v(id, dek, value, due) WHERE b.id = v.id`,
+	},
+	{
+		table: signingTable, column: signingColumn,
+		ages: `SELECT r.organization_id, k.dek_rotated_at FROM signing_keys k JOIN repositories r ON r.id = k.repository_id`,
+		rows: `SELECT k.id, k.dek, k.key_sealed, k.dek_rotated_at <= $2 FROM signing_keys k JOIN repositories r ON r.id = k.repository_id
+			WHERE r.organization_id = $1 AND (k.dek_rotated_at <= $2 OR $3) FOR UPDATE OF k`,
+		update: `UPDATE signing_keys k SET dek = v.dek, key_sealed = v.value,
+			dek_rotated_at = CASE WHEN v.due THEN now() ELSE k.dek_rotated_at END
+			FROM unnest($1::bigint[], $2::bytea[], $3::bytea[], $4::boolean[]) AS v(id, dek, value, due) WHERE k.id = v.id`,
+	},
+}
+
+// ownedAges selects organization_id and dek_rotated_at of the rows of every table of ownedRows.
+func ownedAges() string {
+	ages := make([]string, len(ownedRows))
+	for i, o := range ownedRows {
+		ages[i] = o.ages
+	}
+	return "(" + strings.Join(ages, " UNION ALL ") + ")"
+}
+
+// renewOwnedRows renews in tx the rows of o the organization id owns: each DEK rewrapped under newKey, and
+// renewed when due; it counts the DEKs renewed.
+func renewOwnedRows(
+	ctx context.Context,
+	tx pgx.Tx,
+	o owned,
+	id int64,
+	cutoff time.Time,
+	keyDue bool,
+	oldKey []byte,
+	newKey []byte,
+) (int, error) {
+	rows, err := tx.Query(ctx, o.rows, id, cutoff, keyDue)
+	if err != nil {
+		return 0, fmt.Errorf("read the %s of organization %d: %w", o.table, id, err)
+	}
+	read, err := pgx.CollectRows(rows, pgx.RowToStructByPos[sealedRow])
+	if err != nil {
+		return 0, fmt.Errorf("scan the %s of organization %d: %w", o.table, id, err)
+	}
+	if len(read) == 0 {
+		return 0, nil
+	}
+	ids := make([]int64, len(read))
+	dekValues := make([][]byte, len(read))
+	values := make([][]byte, len(read))
+	due := make([]bool, len(read))
+	deks := 0
+	for i := range read {
+		renewed, err := renewRow(o.table, o.column, read[i], oldKey, newKey)
+		if err != nil {
+			return 0, err
+		}
 		ids[i] = renewed.ID
 		dekValues[i] = renewed.DEK
-		configs[i] = renewed.Value
+		values[i] = renewed.Value
 		due[i] = renewed.Due
 		if renewed.Due {
 			deks++
 		}
 	}
-	if len(stores) == 0 {
-		return keyDue, deks, nil
+	if _, err := tx.Exec(ctx, o.update, ids, dekValues, values, due); err != nil {
+		return 0, fmt.Errorf("renew the %s keys of organization %d: %w", o.table, id, err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE blob_stores b SET dek = v.dek, config_sealed = v.config,
-		dek_rotated_at = CASE WHEN v.due THEN now() ELSE b.dek_rotated_at END
-		FROM unnest($1::bigint[], $2::bytea[], $3::bytea[], $4::boolean[]) AS v(id, dek, config, due) WHERE b.id = v.id`,
-		ids, dekValues, configs, due); err != nil {
-		return false, 0, fmt.Errorf("renew the blob store keys of organization %d: %w", id, err)
-	}
-	return keyDue, deks, nil
+	return deks, nil
 }
 
 // renewUserDEKs renews, by batches walking the ids forward, the DEKs of the users last renewed before cutoff,
@@ -359,7 +423,7 @@ func (db *DB) KeyStatus(
 		SELECT (SELECT count(*) FROM organizations, due WHERE key_rotated_at <= since),
 			(SELECT count(*) FROM organizations, due WHERE dek_rotated_at <= since)
 			+ (SELECT count(*) FROM users, due WHERE dek_rotated_at <= since)
-			+ (SELECT count(*) FROM blob_stores, due WHERE dek_rotated_at <= since)`, maxAge).Scan(&s.DueOrgKeys, &s.DueDEKs)
+			+ (SELECT count(*) FROM `+ownedAges()+` d, due WHERE d.dek_rotated_at <= since)`, maxAge).Scan(&s.DueOrgKeys, &s.DueDEKs)
 	if err != nil {
 		return s, fmt.Errorf("count the keys due: %w", err)
 	}

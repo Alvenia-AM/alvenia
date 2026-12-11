@@ -61,6 +61,33 @@ SPDX-License-Identifier: EUPL-1.2
 			</div>
 		</form>
 		{{end}}
+
+		{{if .Signs}}
+		<div class="card mb-4">
+			<div class="card-header"><h3 class="card-title">{{template "icon" "key"}} Signing</h3></div>
+			<div class="table-responsive">
+				<table class="table card-table table-vcenter">
+					<thead><tr><th>Fingerprint</th><th>State</th></tr></thead>
+					<tbody>
+						{{range .SigningKeys}}
+						<tr>
+							<td><code>{{.Fingerprint}}</code></td>
+							<td>{{with .RetiresAt}}<span class="badge bg-yellow-lt">Retires {{template "when" .}}</span>{{else}}<span class="badge bg-green-lt">Current</span>{{end}}</td>
+						</tr>
+						{{end}}
+					</tbody>
+				</table>
+			</div>
+			<div class="card-body text-secondary">Clients import the public keys from <code>{{.URL}}public.key</code>.</div>
+			<form class="card-footer" method="post" action="/admin/{{$.Org.Slug}}/repositories/{{.Name}}/signing-keys" data-confirm="Replace the signing key of {{.Name}}? Clients must import the new public key.">
+				<div class="row g-3">
+					{{template "signing-key-fields" ""}}
+					<div class="col-md-6"><label class="form-label">Transition in days <input class="form-control" name="transition_days" type="number" min="0" max="365" value="0"></label><div class="form-hint">How long the current key signs on beside the new one, for a planned rotation; 0 drops it at once, as after a leak.</div></div>
+					<div class="col-12 text-end"><button type="submit" class="btn btn-primary">{{template "icon" "key"}} Replace the key</button></div>
+				</div>
+			</form>
+		</div>
+		{{end}}
 	</div>
 
 	<div class="col-lg-4">

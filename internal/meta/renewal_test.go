@@ -35,35 +35,49 @@ func TestKeysPastTheirAgeAreRenewedAndTheirValuesStillOpen(t *testing.T) {
 	if err := db.SetMembership(ctx, addUser(t, db, "ann"), orgID, OrgMember); err != nil {
 		t.Fatal(err)
 	}
+	repo, err := db.CreateRepository(ctx, Repository{OrganizationID: orgID, Name: "apt", Format: "raw", Type: Hosted, BlobStoreID: bs.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetSigningKey(ctx, repo, "F1", "private key", 0); err != nil {
+		t.Fatal(err)
+	}
 	if r, err := db.RotateKeys(ctx, KeyRenewal{MaxAge: year}); err != nil || r != (KeyRotation{}) {
 		t.Fatalf("a rotation of fresh keys = %+v, %v; want nothing done", r, err)
 	}
 	if _, err := db.pool.Exec(ctx, `UPDATE organizations SET key_rotated_at = now() - interval '2 years', dek_rotated_at = now() - interval '2 years';
-		UPDATE users SET dek_rotated_at = now() - interval '2 years'; UPDATE blob_stores SET dek_rotated_at = now() - interval '2 years'`); err != nil {
+		UPDATE users SET dek_rotated_at = now() - interval '2 years'; UPDATE blob_stores SET dek_rotated_at = now() - interval '2 years';
+		UPDATE signing_keys SET dek_rotated_at = now() - interval '2 years'`); err != nil {
 		t.Fatal(err)
 	}
-	if s, err := db.KeyStatus(ctx, year); err != nil || s.DueOrgKeys != 1 || s.DueDEKs != 3 {
-		t.Fatalf("status = %+v, %v; want the organization key and 3 DEKs due", s, err)
+	if s, err := db.KeyStatus(ctx, year); err != nil || s.DueOrgKeys != 1 || s.DueDEKs != 4 {
+		t.Fatalf("status = %+v, %v; want the organization key and 4 DEKs due", s, err)
 	}
 	orgKey, orgDEK, orgName := sealedBytes(t, db, `SELECT key_wrapped, dek, name_sealed FROM organizations WHERE id = $1`, orgID)
 	_, storeDEK, config := sealedBytes(t, db, `SELECT ''::bytea, dek, config_sealed FROM blob_stores WHERE id = $1`, bs.ID)
 	_, userDEK, userName := sealedBytes(t, db, `SELECT ''::bytea, dek, username_sealed FROM users`)
+	_, signingDEK, signingKey := sealedBytes(t, db, `SELECT ''::bytea, dek, key_sealed FROM signing_keys`)
 
 	r, err := db.RotateKeys(ctx, KeyRenewal{MaxAge: year})
-	if err != nil || r != (KeyRotation{OrgKeys: 1, DEKs: 3}) {
-		t.Fatalf("rotation = %+v, %v; want the organization key and 3 DEKs", r, err)
+	if err != nil || r != (KeyRotation{OrgKeys: 1, DEKs: 4}) {
+		t.Fatalf("rotation = %+v, %v; want the organization key and 4 DEKs", r, err)
 	}
 	newOrgKey, newOrgDEK, newOrgName := sealedBytes(t, db, `SELECT key_wrapped, dek, name_sealed FROM organizations WHERE id = $1`, orgID)
 	_, newStoreDEK, newConfig := sealedBytes(t, db, `SELECT ''::bytea, dek, config_sealed FROM blob_stores WHERE id = $1`, bs.ID)
 	_, newUserDEK, newUserName := sealedBytes(t, db, `SELECT ''::bytea, dek, username_sealed FROM users`)
+	_, newSigningDEK, newSigningKey := sealedBytes(t, db, `SELECT ''::bytea, dek, key_sealed FROM signing_keys`)
 	for name, pair := range map[string][2][]byte{
 		"organization key": {orgKey, newOrgKey}, "organization DEK": {orgDEK, newOrgDEK}, "organization name": {orgName, newOrgName},
 		"blob store DEK": {storeDEK, newStoreDEK}, "configuration": {config, newConfig},
 		"user DEK": {userDEK, newUserDEK}, "user name": {userName, newUserName},
+		"signing DEK": {signingDEK, newSigningDEK}, "signing key": {signingKey, newSigningKey},
 	} {
 		if bytes.Equal(pair[0], pair[1]) {
 			t.Errorf("the %s is unchanged", name)
 		}
+	}
+	if keys, err := db.SigningKeys(ctx, repo); err != nil || len(keys) != 1 || keys[0].Private != "private key" {
+		t.Errorf("the signing key after the rotation = %+v, %v", keys, err)
 	}
 	if s, err := db.BlobStore(ctx, bs.ID); err != nil || !bytes.Contains(s.Config, []byte(`"path"`)) {
 		t.Errorf("the blob store after the rotation = %s, %v", s.Config, err)

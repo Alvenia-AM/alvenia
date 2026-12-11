@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/alvenia-am/alvenia/internal/admin"
@@ -112,6 +113,8 @@ type newRepositoryData struct {
 	Age        ageField
 	// UploadLimit is the default limit of an upload in the chosen format.
 	UploadLimit int64
+	// Signs is true when the repository to create signs its indexes, so takes a signing key.
+	Signs bool
 	// Form is what a refused form sent, shown again so nothing is typed twice.
 	Form url.Values
 }
@@ -147,6 +150,7 @@ func (a *Admin) loadNewRepository(
 	}
 	data.Age = newAgeField(admin.DefaultMetadataMaxAge)
 	data.UploadLimit = a.rules.UploadLimit(meta.Repository{Format: format})
+	data.Signs = data.Type != "" && a.rules.Signs(meta.Repository{Format: format, Type: data.Type})
 	return data, nil
 }
 
@@ -168,6 +172,8 @@ func (a *Admin) createRepository(
 		Type:           r.PostFormValue("type"),
 		AnonymousRead:  r.PostFormValue("anonymous_read") == "on",
 	}
+	key := formSigningKey(r)
+	spec.SigningKey, spec.SigningAlgorithm = key.Key, key.Algorithm
 	var err error
 	switch meta.RepositoryType(spec.Type) {
 	case meta.Group:
@@ -186,6 +192,18 @@ func (a *Admin) createRepository(
 		_, err = a.rules.CreateRepository(r.Context(), spec)
 	}
 	a.answer(w, r, err, repositoriesOf(r)+"/"+spec.Name, "created", "admin-repository-new", a.loadNewRepository)
+}
+
+// formSigningKey reads the signing key a form gives: the armored key pasted, or, without one, the algorithm of
+// the key to generate.
+func formSigningKey(
+	r *http.Request,
+) admin.SigningKeyChange {
+	key := strings.TrimSpace(r.PostFormValue("signing_key"))
+	if key != "" {
+		return admin.SigningKeyChange{Key: key}
+	}
+	return admin.SigningKeyChange{Algorithm: r.PostFormValue("signing_algorithm")}
 }
 
 // formUploadLimit reads the upload limit of a hosted repository, such as 500MiB; empty is the format's default.
@@ -234,6 +252,9 @@ type repositoryData struct {
 	Users []string
 	// UploadLimit is the size an upload to a hosted repository may reach, its own limit or the default.
 	UploadLimit int64
+	// Signs is true for a repository that signs its indexes, with SigningKeys, the current one first.
+	Signs       bool
+	SigningKeys []meta.SigningKey
 }
 
 // CleanupDays returns the cleanup set through the API as an int64, the type the count template function takes.
@@ -285,6 +306,13 @@ func (a *Admin) loadRepository(
 	}
 	if data.Groups, err = a.ui.db.GroupsOf(ctx, repo.ID); err != nil {
 		return nil, err
+	}
+	if data.Signs = a.rules.Signs(repo); data.Signs {
+		var keys map[int64][]meta.SigningKey
+		if keys, err = a.ui.db.SigningFingerprints(ctx, []int64{repo.ID}); err != nil {
+			return nil, err
+		}
+		data.SigningKeys = keys[repo.ID]
 	}
 	if data.Permissions, err = a.rules.Permissions(ctx, o.ID, name); err != nil {
 		return nil, err
@@ -348,6 +376,24 @@ func (a *Admin) setMembers(
 	name := r.PathValue("name")
 	_, err := a.rules.SetMembers(r.Context(), org(r).ID, name, formList(r, "members"))
 	a.answer(w, r, err, repositoriesOf(r)+"/"+name, "members", "admin-repository", a.loadRepository)
+}
+
+func (a *Admin) replaceSigningKey(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	name := r.PathValue("name")
+	change := formSigningKey(r)
+	var err error
+	if days := strings.TrimSpace(r.PostFormValue("transition_days")); days != "" {
+		if change.TransitionDays, err = strconv.Atoi(days); err != nil {
+			err = admin.Invalid("transition %q is not a number of days", days)
+		}
+	}
+	if err == nil {
+		_, err = a.rules.ReplaceSigningKey(r.Context(), org(r).ID, name, change)
+	}
+	a.answer(w, r, err, repositoriesOf(r)+"/"+name, "signing", "admin-repository", a.loadRepository)
 }
 
 func (a *Admin) setPermission(

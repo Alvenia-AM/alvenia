@@ -326,6 +326,24 @@ func (e S3BlobStoreType) Valid() bool {
 	}
 }
 
+// Defines values for SigningAlgorithm.
+const (
+	Ed25519 SigningAlgorithm = "ed25519"
+	Rsa4096 SigningAlgorithm = "rsa4096"
+)
+
+// Valid indicates whether the value is a known member of the SigningAlgorithm enum.
+func (e SigningAlgorithm) Valid() bool {
+	switch e {
+	case Ed25519:
+		return true
+	case Rsa4096:
+		return true
+	default:
+		return false
+	}
+}
+
 // AnonymousRead Clients without credentials may read the repository.
 type AnonymousRead = bool
 
@@ -430,8 +448,14 @@ type GroupRepositoryCreate struct {
 	Members []Name `json:"members"`
 
 	// Name A repository, user, blob store or token name, safe in a URL path segment.
-	Name Name                      `json:"name"`
-	Type GroupRepositoryCreateType `json:"type"`
+	Name Name `json:"name"`
+
+	// SigningAlgorithm The algorithm of a generated signing key. ed25519, the default, needs GnuPG 2.1 or later on the clients; rsa4096 suits older ones.
+	SigningAlgorithm *SigningAlgorithm `json:"signing_algorithm,omitempty"`
+
+	// SigningKey An armored OpenPGP private key, not protected by a passphrase, which Alvenia seals; absent, a key is generated with signing_algorithm. Giving both is refused (400). Never returned.
+	SigningKey *SigningKeyArmored        `json:"signing_key,omitempty"`
+	Type       GroupRepositoryCreateType `json:"type"`
 }
 
 // GroupRepositoryCreateType defines model for GroupRepositoryCreate.Type.
@@ -463,8 +487,14 @@ type HostedRepositoryCreate struct {
 	MaxUploadBytes *MaxUploadBytes `json:"max_upload_bytes,omitempty"`
 
 	// Name A repository, user, blob store or token name, safe in a URL path segment.
-	Name Name                       `json:"name"`
-	Type HostedRepositoryCreateType `json:"type"`
+	Name Name `json:"name"`
+
+	// SigningAlgorithm The algorithm of a generated signing key. ed25519, the default, needs GnuPG 2.1 or later on the clients; rsa4096 suits older ones.
+	SigningAlgorithm *SigningAlgorithm `json:"signing_algorithm,omitempty"`
+
+	// SigningKey An armored OpenPGP private key, not protected by a passphrase, which Alvenia seals; absent, a key is generated with signing_algorithm. Giving both is refused (400). Never returned.
+	SigningKey *SigningKeyArmored         `json:"signing_key,omitempty"`
+	Type       HostedRepositoryCreateType `json:"type"`
 }
 
 // HostedRepositoryCreateType defines model for HostedRepositoryCreate.Type.
@@ -629,8 +659,11 @@ type Repository struct {
 	Name Name `json:"name"`
 
 	// RemoteUrl The remote a proxy serves, over HTTP or HTTPS.
-	RemoteUrl *RemoteUrl     `json:"remote_url,omitempty"`
-	Type      RepositoryType `json:"type"`
+	RemoteUrl *RemoteUrl `json:"remote_url,omitempty"`
+
+	// SigningKeys The keys a hosted or group repository of a format that signs (apt, yum, terraform) signs its indexes with, the current one first; absent for any other.
+	SigningKeys *[]SigningKey  `json:"signing_keys,omitempty"`
+	Type        RepositoryType `json:"type"`
 
 	// UploadLimitBytes The size an upload to a hosted repository may reach, its own limit or its format's default, capped by the instance's ceiling.
 	UploadLimitBytes *int64 `json:"upload_limit_bytes,omitempty"`
@@ -717,6 +750,33 @@ type S3BlobStoreSettings struct {
 
 	// SpoolDir Holds uploads while they are hashed; the system temporary directory when absent.
 	SpoolDir *string `json:"spool_dir,omitempty"`
+}
+
+// SigningAlgorithm The algorithm of a generated signing key. ed25519, the default, needs GnuPG 2.1 or later on the clients; rsa4096 suits older ones.
+type SigningAlgorithm string
+
+// SigningKey defines model for SigningKey.
+type SigningKey struct {
+	// Fingerprint The OpenPGP fingerprint, in uppercase hex as gpg shows it.
+	Fingerprint string `json:"fingerprint"`
+
+	// RetiresAt When a key being replaced stops signing; absent for the current key.
+	RetiresAt *time.Time `json:"retires_at,omitempty"`
+}
+
+// SigningKeyArmored An armored OpenPGP private key, not protected by a passphrase, which Alvenia seals; absent, a key is generated with signing_algorithm. Giving both is refused (400). Never returned.
+type SigningKeyArmored = string
+
+// SigningKeyChange defines model for SigningKeyChange.
+type SigningKeyChange struct {
+	// SigningAlgorithm The algorithm of a generated signing key. ed25519, the default, needs GnuPG 2.1 or later on the clients; rsa4096 suits older ones.
+	SigningAlgorithm *SigningAlgorithm `json:"signing_algorithm,omitempty"`
+
+	// SigningKey An armored OpenPGP private key, not protected by a passphrase, which Alvenia seals; absent, a key is generated with signing_algorithm. Giving both is refused (400). Never returned.
+	SigningKey *SigningKeyArmored `json:"signing_key,omitempty"`
+
+	// TransitionDays How long the key replaced signs on, so clients can import the new one; 0 drops it at once.
+	TransitionDays *int `json:"transition_days,omitempty"`
 }
 
 // Token defines model for Token.
@@ -852,6 +912,9 @@ type SetGroupMembersJSONRequestBody = GroupMembers
 
 // GrantPermissionJSONRequestBody defines body for GrantPermission for application/json ContentType.
 type GrantPermissionJSONRequestBody = PermissionGrant
+
+// AddSigningKeyJSONRequestBody defines body for AddSigningKey for application/json ContentType.
+type AddSigningKeyJSONRequestBody = SigningKeyChange
 
 // CreateUserJSONRequestBody defines body for CreateUser for application/json ContentType.
 type CreateUserJSONRequestBody = UserCreate
@@ -1582,6 +1645,24 @@ type ClientInterface interface {
 	// Corresponds with PUT /organizations/{org}/repositories/{name}/permissions/{username} (the `GrantPermission` operationId).
 	GrantPermission(ctx context.Context, org OrganizationSlug, name RepositoryName, username Username, body GrantPermissionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// AddSigningKeyWithBody Give a repository that signs its indexes a new signing key.
+	//
+	// The key provided, or one generated. The key it replaces signs on for transition_days, a periodic rotation letting clients import the new key; with none, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /organizations/{org}/repositories/{name}/signing-keys (the `AddSigningKey` operationId).
+	AddSigningKeyWithBody(ctx context.Context, org OrganizationSlug, name RepositoryName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddSigningKey Give a repository that signs its indexes a new signing key.
+	//
+	// The key provided, or one generated. The key it replaces signs on for transition_days, a periodic rotation letting clients import the new key; with none, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /organizations/{org}/repositories/{name}/signing-keys (the `AddSigningKey` operationId).
+	AddSigningKey(ctx context.Context, org OrganizationSlug, name RepositoryName, body AddSigningKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListUsers List the users.
 	//
 	// Corresponds with GET /users (the `ListUsers` operationId).
@@ -2276,6 +2357,44 @@ func (c *Client) GrantPermissionWithBody(ctx context.Context, org OrganizationSl
 // Corresponds with PUT /organizations/{org}/repositories/{name}/permissions/{username} (the `GrantPermission` operationId).
 func (c *Client) GrantPermission(ctx context.Context, org OrganizationSlug, name RepositoryName, username Username, body GrantPermissionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGrantPermissionRequest(c.Server, org, name, username, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddSigningKeyWithBody Give a repository that signs its indexes a new signing key.
+//
+// The key provided, or one generated. The key it replaces signs on for transition_days, a periodic rotation letting clients import the new key; with none, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /organizations/{org}/repositories/{name}/signing-keys (the `AddSigningKey` operationId).
+func (c *Client) AddSigningKeyWithBody(ctx context.Context, org OrganizationSlug, name RepositoryName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddSigningKeyRequestWithBody(c.Server, org, name, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddSigningKey Give a repository that signs its indexes a new signing key.
+//
+// The key provided, or one generated. The key it replaces signs on for transition_days, a periodic rotation letting clients import the new key; with none, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /organizations/{org}/repositories/{name}/signing-keys (the `AddSigningKey` operationId).
+func (c *Client) AddSigningKey(ctx context.Context, org OrganizationSlug, name RepositoryName, body AddSigningKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddSigningKeyRequest(c.Server, org, name, body)
 	if err != nil {
 		return nil, err
 	}
@@ -3578,6 +3697,60 @@ func NewGrantPermissionRequestWithBody(server string, org OrganizationSlug, name
 	return req, nil
 }
 
+// NewAddSigningKeyRequest calls the generic AddSigningKey builder with application/json body
+func NewAddSigningKeyRequest(server string, org OrganizationSlug, name RepositoryName, body AddSigningKeyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAddSigningKeyRequestWithBody(server, org, name, "application/json", bodyReader)
+}
+
+// NewAddSigningKeyRequestWithBody constructs an http.Request for the AddSigningKey method, with any body, and a specified content type
+func NewAddSigningKeyRequestWithBody(server string, org OrganizationSlug, name RepositoryName, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/organizations/" + pathParam0 + "/repositories/" + pathParam1 + "/signing-keys"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewListUsersRequest constructs an http.Request for the ListUsers method
 func NewListUsersRequest(server string) (*http.Request, error) {
 	var err error
@@ -4113,6 +4286,24 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /organizations/{org}/repositories/{name}/permissions/{username} (the `GrantPermission` operationId).
 	GrantPermissionWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, username Username, body GrantPermissionJSONRequestBody, reqEditors ...RequestEditorFn) (*GrantPermissionResponse, error)
+
+	// AddSigningKeyWithBodyWithResponse Give a repository that signs its indexes a new signing key.
+	//
+	// The key provided, or one generated. The key it replaces signs on for transition_days, a periodic rotation letting clients import the new key; with none, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /organizations/{org}/repositories/{name}/signing-keys (the `AddSigningKey` operationId).
+	AddSigningKeyWithBodyWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddSigningKeyResponse, error)
+
+	// AddSigningKeyWithResponse Give a repository that signs its indexes a new signing key.
+	//
+	// The key provided, or one generated. The key it replaces signs on for transition_days, a periodic rotation letting clients import the new key; with none, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /organizations/{org}/repositories/{name}/signing-keys (the `AddSigningKey` operationId).
+	AddSigningKeyWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, body AddSigningKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*AddSigningKeyResponse, error)
 
 	// ListUsersWithResponse List the users.
 	//
@@ -6137,6 +6328,82 @@ func (r GrantPermissionResponse) ContentType() string {
 	return ""
 }
 
+// AddSigningKeyResponse401Headers the declared response headers of an HTTP 401 response for AddSigningKey
+type AddSigningKeyResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type AddSigningKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *[]SigningKey
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *Invalid
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthenticated
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSON413 the response for an HTTP 413 `application/problem+json` response
+	ApplicationproblemJSON413 *TooLarge
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *AddSigningKeyResponse401Headers
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r AddSigningKeyResponse) GetJSON201() *[]SigningKey {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r AddSigningKeyResponse) GetApplicationproblemJSON400() *Invalid {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r AddSigningKeyResponse) GetApplicationproblemJSON401() *Unauthenticated {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r AddSigningKeyResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSON413 returns the response for an HTTP 413 `application/problem+json` response
+func (r AddSigningKeyResponse) GetApplicationproblemJSON413() *TooLarge {
+	return r.ApplicationproblemJSON413
+}
+
+// GetBody returns the raw response body bytes
+func (r AddSigningKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AddSigningKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AddSigningKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AddSigningKeyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // ListUsersResponse401Headers the declared response headers of an HTTP 401 response for ListUsers
 type ListUsersResponse401Headers struct {
 	WWWAuthenticate *string
@@ -7060,6 +7327,36 @@ func (c *ClientWithResponses) GrantPermissionWithResponse(ctx context.Context, o
 		return nil, err
 	}
 	return ParseGrantPermissionResponse(rsp)
+}
+
+// AddSigningKeyWithBodyWithResponse Give a repository that signs its indexes a new signing key.
+//
+// The key provided, or one generated. The key it replaces signs on for transition_days, a periodic rotation letting clients import the new key; with none, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /organizations/{org}/repositories/{name}/signing-keys (the `AddSigningKey` operationId).
+func (c *ClientWithResponses) AddSigningKeyWithBodyWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddSigningKeyResponse, error) {
+	rsp, err := c.AddSigningKeyWithBody(ctx, org, name, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddSigningKeyResponse(rsp)
+}
+
+// AddSigningKeyWithResponse Give a repository that signs its indexes a new signing key.
+//
+// The key provided, or one generated. The key it replaces signs on for transition_days, a periodic rotation letting clients import the new key; with none, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /organizations/{org}/repositories/{name}/signing-keys (the `AddSigningKey` operationId).
+func (c *ClientWithResponses) AddSigningKeyWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, body AddSigningKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*AddSigningKeyResponse, error) {
+	rsp, err := c.AddSigningKey(ctx, org, name, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddSigningKeyResponse(rsp)
 }
 
 // ListUsersWithResponse List the users.
@@ -8885,6 +9182,73 @@ func ParseGrantPermissionResponse(rsp *http.Response) (*GrantPermissionResponse,
 	switch {
 	case rsp.StatusCode == 401:
 		var headers GrantPermissionResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseAddSigningKeyResponse parses an HTTP response from a AddSigningKeyWithResponse call
+func ParseAddSigningKeyResponse(rsp *http.Response) (*AddSigningKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AddSigningKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest []SigningKey
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Invalid
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest TooLarge
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON413 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers AddSigningKeyResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {

@@ -55,6 +55,8 @@ const (
 	orgsTable      = "organizations"
 	usersTable     = "users"
 	storesTable    = "blob_stores"
+	signingTable   = "signing_keys"
+	signingColumn  = "key"
 	orgNameColumn  = "name"
 	usernameColumn = "username"
 	configColumn   = "config"
