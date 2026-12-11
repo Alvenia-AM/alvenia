@@ -540,6 +540,17 @@ func TestLeavesFlattenNestedGroupsInOrderEachOnce(t *testing.T) {
 	}
 }
 
+func TestBaseURLFollowsTheProxyScheme(t *testing.T) {
+	r := httptest.NewRequest("GET", "http://repo.example.org:8081/", nil)
+	if got := BaseURL(r); got != "http://repo.example.org:8081" {
+		t.Errorf("plain = %q", got)
+	}
+	r.Header.Set("X-Forwarded-Proto", "https")
+	if got := BaseURL(r); got != "https://repo.example.org:8081" {
+		t.Errorf("behind TLS proxy = %q", got)
+	}
+}
+
 func TestCleanPath(t *testing.T) {
 	for _, ok := range []string{"a", "a/b.jar", "org/x/1.0/x-1.0.pom", ".npmrc"} {
 		if _, err := CleanPath(ok); err != nil {

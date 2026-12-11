@@ -622,6 +622,27 @@ func (db *DB) AssetsUnder(
 	return assets, nil
 }
 
+// HeldPaths returns which of paths an asset holds in one of the repositories repositoryIDs.
+func (db *DB) HeldPaths(
+	ctx context.Context,
+	repositoryIDs []int64,
+	paths []string,
+) (map[string]bool, error) {
+	rows, err := db.pool.Query(ctx, `SELECT DISTINCT path FROM assets WHERE repository_id = ANY($1) AND path = ANY($2)`, repositoryIDs, paths)
+	if err != nil {
+		return nil, fmt.Errorf("look up %d paths: %w", len(paths), err)
+	}
+	held, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("read the held paths: %w", err)
+	}
+	out := make(map[string]bool, len(held))
+	for _, p := range held {
+		out[p] = true
+	}
+	return out, nil
+}
+
 // IndexedAssetsUnder returns the assets of a repository under prefix that carry attributes, the entries of
 // its format's index.
 func (db *DB) IndexedAssetsUnder(
