@@ -148,6 +148,11 @@ func (k *Key) Fingerprint() string {
 	return strings.ToUpper(hex.EncodeToString(k.entity.PrimaryKey.Fingerprint))
 }
 
+// KeyID is the ID of the primary key in hex, as Terraform's registry lists it.
+func (k *Key) KeyID() string {
+	return fmt.Sprintf("%016X", k.entity.PrimaryKey.KeyId)
+}
+
 // The forms of a detached signature: armored as Release.gpg and repomd.xml.asc are, or binary as SHA256SUMS.sig.
 const (
 	Armored = true

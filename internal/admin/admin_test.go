@@ -19,6 +19,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/format/apt"
 	"github.com/alvenia-am/alvenia/internal/format/maven"
 	"github.com/alvenia-am/alvenia/internal/format/raw"
+	"github.com/alvenia-am/alvenia/internal/format/terraform"
 	"github.com/alvenia-am/alvenia/internal/meta"
 	"github.com/alvenia-am/alvenia/internal/meta/metatest"
 	"github.com/alvenia-am/alvenia/internal/seal/sealtest"
@@ -37,7 +38,7 @@ func newAdmin(
 	}
 	db := meta.New(pool, keys)
 	authn := auth.New(pool, keys)
-	svc := core.NewService(db, authn, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), raw.Format{}, maven.Format{}, signedFormat{}, apt.Format{})
+	svc := core.NewService(db, authn, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), raw.Format{}, maven.Format{}, signedFormat{}, apt.Format{}, terraform.Format{})
 	a := New(db, authn, svc, Storage{Root: t.TempDir(), FileStores: true})
 	org, err := a.Organization(ctx, meta.DefaultOrganization)
 	if err != nil {
@@ -250,6 +251,18 @@ func TestAStarterSetOfAFormatWithoutGroupIsAHostedAndAProxy(t *testing.T) {
 	}
 	if _, err := a.db.RepositoryByName(ctx, org, "apt-all"); !errors.Is(err, meta.ErrNotFound) {
 		t.Errorf("a group was created: %v", err)
+	}
+}
+
+func TestTheTerraformStarterSetProxiesTheTerraformRegistry(t *testing.T) {
+	a, org := newAdmin(t)
+	group, err := a.CreateStarterSet(context.Background(), org, "terraform", "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	members, err := a.db.GroupMembers(context.Background(), group.ID)
+	if err != nil || group.Name != "terraform-all" || len(members) != 2 || members[1].RemoteURL != "https://registry.terraform.io" {
+		t.Errorf("group %+v of %+v, %v; want terraform-all with a proxy of registry.terraform.io", group, members, err)
 	}
 }
 

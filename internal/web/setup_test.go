@@ -3,6 +3,7 @@
 package web
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -157,5 +158,29 @@ func TestPublishedNamesNeverBreakOutOfTheCommand(t *testing.T) {
 func TestEscapePathKeepsEachCharacterInItsSegment(t *testing.T) {
 	if got := escapePath("org/a#b?c%d.txt"); got != "org/a%23b%3Fc%25d.txt" {
 		t.Errorf("escapePath = %q", got)
+	}
+}
+
+func TestOnlyATerraformProxyOrGroupMirrorsEveryProvider(t *testing.T) {
+	for typ, mirrors := range map[meta.RepositoryType]bool{meta.Hosted: false, meta.Proxy: true, meta.Group: true} {
+		config := clientSetup("https://repo.example.org", meta.Repository{Organization: "acme", Name: "tf", Format: "terraform", Type: typ}).Install[0].Code
+		if strings.Contains(config, "network_mirror") != mirrors || !strings.Contains(config, `host "tf.alvenia"`) || !strings.Contains(config, `"modules.v1"   = "https://repo.example.org/repository/acme/tf/v1/modules/"`) {
+			t.Errorf("%s config:\n%s", typ, config)
+		}
+	}
+}
+
+func TestATerraformRepositoryWhoseNamesCannotMakeANamespaceOffersTheHostBlockOnly(t *testing.T) {
+	if config := clientSetup("https://repo.example.org", meta.Repository{Organization: "acme", Name: "my_tf", Format: "terraform", Type: meta.Hosted}).Install[0].Code; !strings.Contains(config, `host "my-tf.alvenia"`) {
+		t.Errorf("the host block of my_tf:\n%s", config)
+	}
+	for name, offered := range map[string]bool{"tf": true, "my__tf": false, "tf.modules": false} {
+		install := clientSetup("https://repo.example.org", meta.Repository{Organization: "acme", Name: name, Format: "terraform", Type: meta.Hosted}).Install
+		withoutConfiguration := slices.ContainsFunc(install, func(s snippet) bool {
+			return s.Title == "main.tf, with no configuration"
+		})
+		if withoutConfiguration != offered {
+			t.Errorf("%s: an address with no configuration offered = %t", name, withoutConfiguration)
+		}
 	}
 }

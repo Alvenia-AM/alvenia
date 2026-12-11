@@ -288,6 +288,12 @@ Yum and dnf, hosted and proxy, with no group for the reason APT has none. An `.r
 curl -u me --upload-file hello-1.0-1.x86_64.rpm https://repo.example.org/repository/default/yum-hosted/hello-1.0-1.x86_64.rpm && printf '[alvenia]\nname=Alvenia\nbaseurl=https://repo.example.org/repository/default/yum-hosted/\nusername=me\npassword=alv_...\nrepo_gpgcheck=1\ngpgkey=https://repo.example.org/repository/default/yum-hosted/public.key\n' | sudo tee /etc/yum.repos.d/alvenia.repo && sudo dnf install hello
 ```
 
+Terraform and OpenTofu, hosted, proxy and group, for modules and providers. A `host` block in `~/.terraformrc` gives a repository a registry name of its own, used in `source`; with no configuration, `<host>/<organization>__<repository>__<namespace>/<name>/<system>` reaches it through the server's discovery document, when the organization and the repository names hold no `__` nor dot and the whole stays within the 64 characters a namespace allows. A module's `.tar.gz` and a provider's `.zip` are sent by PUT, a provider's plugin protocols in `?protocols=` (5.0 by default); a hosted repository signs each provider version's `SHA256SUMS` with its key. A proxy keeps the archives its remote links, a module on GitHub as its tag's tarball. Terraform downloads an archive without the registry's token, so the registry answers an address signed for that file and valid ten minutes; a `.netrc` entry for the host works as well. The `network_mirror` installation method serves every provider from Alvenia without changing their `source`:
+
+```sh
+printf 'host "terraform-all.alvenia" {\n  services = {\n    "modules.v1" = "https://repo.example.org/repository/default/terraform-all/v1/modules/"\n    "providers.v1" = "https://repo.example.org/repository/default/terraform-all/v1/providers/"\n  }\n}\ncredentials "terraform-all.alvenia" {\n  token = "alv_..."\n}\n' >> ~/.terraformrc && curl -u me --upload-file vpc.tar.gz https://repo.example.org/repository/default/terraform-hosted/modules/acme/vpc/aws/1.0.0.tar.gz
+```
+
 ## Developing
 
 The [dev stack](docker/dev-stack/README.md) runs the whole application locally with docker compose. Go is run from its image; the database tests need a PostgreSQL and are skipped without `TEST_DATABASE_URL`. They use the dev stack's, each test in a throwaway schema, with `POSTGRES_PASSWORD` as set in `docker/dev-stack/.env`.

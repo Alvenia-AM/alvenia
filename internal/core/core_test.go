@@ -744,6 +744,15 @@ func TestOnlyAnUngroupedFormatServedOffersNoGroup(t *testing.T) {
 		}
 	}
 }
+
+func TestAnAnswerThatCannotBeEncodedIsA500NotACutBody(t *testing.T) {
+	w := httptest.NewRecorder()
+	WriteJSON(w, httptest.NewRequest(http.MethodGet, "/", nil), map[string]any{"c": make(chan int)})
+	if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "{") {
+		t.Errorf("an answer that cannot be encoded = %d %q, want 500", w.Code, w.Body.String())
+	}
+}
+
 func TestAnIndexWhoseEntriesChangeWhileComputedIsNotKeptForTheFormerState(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()

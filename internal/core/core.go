@@ -24,6 +24,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -62,6 +63,11 @@ var (
 // It returns nil, ErrUnauthenticated or ErrForbidden.
 type Authorizer interface {
 	Authorize(r *http.Request, repo meta.Repository, write bool) error
+}
+
+// URLSigner is implemented by an Authorizer that signs a path for a short read without credentials.
+type URLSigner interface {
+	SignPath(path string) url.Values
 }
 
 // Format is the protocol of one package ecosystem.
@@ -109,7 +115,8 @@ type Ungrouped interface {
 
 // Fronted is implemented by a format whose clients require routes outside RoutePrefix.
 type Fronted interface {
-	Front(svc *Service) (prefix string, h http.Handler)
+	// Front returns its handlers by the pattern of the routes they serve.
+	Front(svc *Service) map[string]http.Handler
 }
 
 // Content is an asset and its open bytes; the caller closes Body.
@@ -325,6 +332,21 @@ func (s *Service) HasFormat(
 	return ok
 }
 
+// SignedURL is the address of path in repo that reads it without credentials for a few minutes, as an archive a
+// registry hands a client that sends none with its download; without a URLSigner it is the plain address.
+func (s *Service) SignedURL(
+	r *http.Request,
+	repo meta.Repository,
+	path string,
+) string {
+	address := Address(repo.Organization, repo.Name) + path
+	signer, ok := s.authz.(URLSigner)
+	if !ok {
+		return BaseURL(r) + address
+	}
+	return BaseURL(r) + address + "?" + signer.SignPath(address).Encode()
+}
+
 // Groups reports whether the format named format offers groups: all do but an Ungrouped one this instance
 // serves, so a format it does not know counts as grouped.
 func (s *Service) Groups(
@@ -479,7 +501,7 @@ func (s *Service) grouped(
 			return c, nil
 		}
 		if !errors.Is(err, ErrNotFound) {
-			s.logger.Warn("group member failed", "group", repo.Name, "member", m.Name, "path", path, "error", err)
+			s.warnMember(repo, m, err, "path", path)
 			failure = err
 		}
 	}
@@ -591,6 +613,42 @@ func (s *Service) EachLeaf(
 	return s.EachOf(repo, leaves, read)
 }
 
+// FirstLeaf reads the members of repo in order until one answers, as a download needs one: a member's
+// ErrNotFound goes on to the next, and only when none answered is a member's other failure returned.
+func (s *Service) FirstLeaf(
+	ctx context.Context,
+	repo meta.Repository,
+	read func(meta.Repository) error,
+) error {
+	leaves, err := s.Leaves(ctx, repo)
+	if err != nil {
+		return err
+	}
+	failure := fmt.Errorf("%s: %w", repo.Name, ErrNotFound)
+	for _, leaf := range leaves {
+		readErr := read(leaf)
+		if readErr == nil {
+			return nil
+		}
+		if !errors.Is(readErr, ErrNotFound) {
+			s.warnMember(repo, leaf, readErr)
+			failure = readErr
+		}
+	}
+	return failure
+}
+
+// warnMember reports a member of the group repo that failed to answer, the others answering in its place, with
+// what more says of the request.
+func (s *Service) warnMember(
+	repo meta.Repository,
+	leaf meta.Repository,
+	err error,
+	more ...any,
+) {
+	s.logger.Warn("group member failed", append([]any{"group", repo.Name, "member", leaf.Name, "error", err}, more...)...)
+}
+
 // EachOf reads leaves, the members Leaves gave for repo, as EachLeaf does, so a caller reading them for many
 // paths fetches them once.
 func (s *Service) EachOf(
@@ -607,7 +665,7 @@ func (s *Service) EachOf(
 			answered = true
 		case errors.Is(readErr, ErrNotFound):
 		default:
-			s.logger.Warn("group member failed", "group", repo.Name, "member", leaf.Name, "error", readErr)
+			s.warnMember(repo, leaf, readErr)
 			failure = readErr
 		}
 	}

@@ -104,7 +104,11 @@ type Service struct {
 	verified map[[32]byte]time.Time
 }
 
-var _ core.Authorizer = (*Service)(nil)
+var (
+	_ core.Authorizer = (*Service)(nil)
+	// SignedURL hands out a plain address when the Authorizer signs none: this one does.
+	_ core.URLSigner = (*Service)(nil)
+)
 
 // New reads users from a migrated database; keys open their sealed names.
 func New(
@@ -634,6 +638,10 @@ func (s *Service) Authorize(
 	repo meta.Repository,
 	write bool,
 ) error {
+	// A signed path reads that path alone, without credentials.
+	if !write && s.signedRead(r) {
+		return nil
+	}
 	p, err := s.Authenticate(r)
 	if err != nil {
 		return err

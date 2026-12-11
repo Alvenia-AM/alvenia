@@ -58,7 +58,7 @@ func serveList(
 		for _, f := range found[0].files {
 			listed[f] = struct{}{}
 		}
-		writeJSON(w, r, map[string]any{"files": listed})
+		core.WriteJSON(w, r, map[string]any{"files": listed})
 	case search:
 		packages := map[string]json.RawMessage{}
 		for _, l := range found {
@@ -68,7 +68,7 @@ func serveList(
 				}
 			}
 		}
-		writeJSON(w, r, packages)
+		core.WriteJSON(w, r, packages)
 	default:
 		var merged []revision
 		seen := map[string]bool{}
@@ -81,10 +81,10 @@ func serveList(
 			}
 		}
 		if k == latest {
-			writeJSON(w, r, merged[0])
+			core.WriteJSON(w, r, merged[0])
 			return
 		}
-		writeJSON(w, r, map[string]any{"revisions": merged})
+		core.WriteJSON(w, r, map[string]any{"revisions": merged})
 	}
 }
 

@@ -101,8 +101,8 @@ func registryPath(
 // repository, so an image is named <host>/<organization>/<repository>/<image>.
 func (*Format) Front(
 	svc *core.Service,
-) (string, http.Handler) {
-	return "/v2/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+) map[string]http.Handler {
+	return map[string]http.Handler{"/v2/": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Docker-Distribution-API-Version", "registry/2.0")
 		rest := strings.TrimPrefix(r.URL.Path, "/v2/")
 		if rest == "" {
@@ -113,7 +113,7 @@ func (*Format) Front(
 		org, rest, _ := strings.Cut(rest, "/")
 		name, rest, _ := strings.Cut(rest, "/")
 		svc.Dispatch(w, r, org, name, rest, Name)
-	})
+	})}
 }
 
 // route is a parsed request path: the image and what is asked of it.
