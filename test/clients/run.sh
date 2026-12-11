@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: EUPL-1.2
-# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R, conda, composer, cargo, dotnet, conan, gem, bundler, apt, dnf and tofu) against a fresh Alvenia in containers.
-# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs] [r] [conda] [composer] [cargo] [nuget] [conan] [rubygems] [apt] [yum] [terraform]   (all scenarios without argument)
-# Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org, charts.jetstack.io, proxy.golang.org, CRAN, Packagist, crates.io, nuget.org, ConanCenter, rubygems.org, deb.debian.org, dl.rockylinux.org, registry.opentofu.org and releases.hashicorp.com.
+# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R, conda, composer, cargo, dotnet, conan, gem, bundler, apt, dnf, tofu and apk) against a fresh Alvenia in containers.
+# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs] [r] [conda] [composer] [cargo] [nuget] [conan] [rubygems] [apt] [yum] [terraform] [alpine]   (all scenarios without argument)
+# Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org, charts.jetstack.io, proxy.golang.org, CRAN, Packagist, crates.io, nuget.org, ConanCenter, rubygems.org, deb.debian.org, dl.rockylinux.org, registry.opentofu.org, releases.hashicorp.com and dl-cdn.alpinelinux.org.
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -358,8 +358,40 @@ TF
 		[ "$($tofu 'cd project && tofu init -input=false >/dev/null && tofu apply -input=false -auto-approve >/dev/null && tofu output -raw greeting')" = "hello from alvenia" ]; then pass terraform; else fail terraform; fi
 }
 
+scenario_alpine() {
+	repos="/api/v1beta/organizations/$ORG/repositories"
+	api POST "$repos" '{"name":"alpine-hosted","format":"alpine","type":"hosted","blob_store":"default"}'
+	api POST "$repos" '{"name":"alpine-proxy","format":"alpine","type":"proxy","blob_store":"default","remote_url":"https://dl-cdn.alpinelinux.org/alpine"}'
+	token=$(on curlimages/curl:8.11.1 -sf -u "admin:$PASSWORD" -X POST -H 'Content-Type: application/json' -d "{\"name\":\"alpine-clients\",\"organization\":\"$ORG\"}" "$URL/api/v1beta/me/tokens" | sed 's/.*"token":"\([^"]*\)".*/\1/')
+	base="$URL/repository/$ORG"
+	mkdir -p "$WORK/apk"
+	# A package of Alpine's own, fetched by apk, is published to the hosted repository, once.
+	docker run --rm -v "$WORK/apk:/out" alpine:3.21 sh -c 'cd /out && apk update -q && apk fetch -q tree && chmod a+rw /out/*' >/dev/null
+	package=$(cd "$WORK/apk" && ls tree-*.apk)
+	upload="-sf -u admin:$PASSWORD -T apk/$package $base/alpine-hosted/v3.21/main/x86_64/$package"
+	# apk takes its credentials in the repository's address; the hosted keys go under the names keys/ lists.
+	cat >"$WORK/apk/run.sh" <<SCRIPT
+set -e
+auth=\$(echo "$base" | sed "s#://#://admin:$token@#")
+wget -qO- \$auth/alpine-hosted/keys/ | while read k; do wget -qO /etc/apk/keys/"\$k" \$auth/alpine-hosted/keys/"\$k"; done
+echo \$auth/alpine-hosted/v3.21/main >/etc/apk/repositories
+apk update -q >/dev/null
+apk add -q tree >/dev/null
+tree --version | grep -q tree
+if [ "\$1" = proxy ]; then
+	echo \$auth/alpine-proxy/v3.21/main >/etc/apk/repositories
+	apk update -q >/dev/null
+	apk add -q jq >/dev/null
+	jq --version >/dev/null
+fi
+SCRIPT
+	if on curlimages/curl:8.11.1 $upload >/dev/null && ! on curlimages/curl:8.11.1 $upload >/dev/null 2>&1 &&
+		docker run --rm --network "$NET" -v "$WORK:/work:ro" alpine:3.21 sh /work/apk/run.sh proxy &&
+		docker run --rm --network "$NET" -v "$WORK:/work:ro" alpine:3.24 sh /work/apk/run.sh; then pass alpine; else fail alpine; fi
+}
+
 start
-for s in ${*:-raw maven npm docker pypi helm go gitlfs r conda composer cargo nuget conan rubygems apt yum terraform}; do
+for s in ${*:-raw maven npm docker pypi helm go gitlfs r conda composer cargo nuget conan rubygems apt yum terraform alpine}; do
 	"scenario_$s"
 done
 exit $FAILED

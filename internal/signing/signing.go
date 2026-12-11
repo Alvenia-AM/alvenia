@@ -9,6 +9,7 @@ package signing
 import (
 	"bytes"
 	"crypto"
+	"crypto/rsa"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -29,8 +30,10 @@ const (
 	RSA4096 Algorithm = "rsa4096"
 )
 
-// Algorithms are those Generate takes, the default first.
-var Algorithms = []Algorithm{Ed25519, RSA4096}
+// Algorithms are those Generate takes, the default first, a list of the caller's own.
+func Algorithms() []Algorithm {
+	return []Algorithm{Ed25519, RSA4096}
+}
 
 // Label names the algorithm as people read it, with the clients it suits.
 func (a Algorithm) Label() string {
@@ -42,6 +45,41 @@ func (a Algorithm) Label() string {
 	default:
 		return string(a)
 	}
+}
+
+// Accepts reports whether k is of algorithm a, a provided RSA key of any size being RSA.
+func (a Algorithm) Accepts(
+	k *Key,
+) bool {
+	signer, ok := k.signer()
+	if !ok {
+		return false
+	}
+	switch a {
+	case Ed25519:
+		return signer.PublicKey.PubKeyAlgo == packet.PubKeyAlgoEdDSA || signer.PublicKey.PubKeyAlgo == packet.PubKeyAlgoEd25519
+	case RSA4096:
+		_, isRSA := signer.PrivateKey.PrivateKey.(*rsa.PrivateKey)
+		return isRSA
+	default:
+		return false
+	}
+}
+
+// signer is the key that signs for k, a subkey of a provided key or the primary one, as DetachSign picks it.
+func (k *Key) signer() (openpgp.Key, bool) {
+	return k.entity.SigningKey(config.Now())
+}
+
+// RSA is the RSA key that signs for k, as a client that verifies raw RSA signatures reads it (apk); false for a
+// key of another algorithm.
+func (k *Key) RSA() (*rsa.PrivateKey, bool) {
+	signer, ok := k.signer()
+	if !ok {
+		return nil, false
+	}
+	private, ok := signer.PrivateKey.PrivateKey.(*rsa.PrivateKey)
+	return private, ok
 }
 
 // config signs with SHA-256, which every client verifies.
@@ -206,8 +244,7 @@ func Clear(
 	}
 	private := make([]*packet.PrivateKey, len(keys))
 	for i, k := range keys {
-		// The key that signs, a subkey of a provided key or the primary one, as DetachSign picks it.
-		signer, ok := k.entity.SigningKey(config.Now())
+		signer, ok := k.signer()
 		if !ok {
 			return nil, fmt.Errorf("%w: %s has no key able to sign", ErrInvalidKey, k.Fingerprint())
 		}

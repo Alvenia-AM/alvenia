@@ -76,3 +76,27 @@ func TestASigningKeyIsChosenAtCreationAndReplacedFromTheRepositoryPage(t *testin
 		}
 	}
 }
+
+// rsaFormat stands for Alpine, whose clients verify RSA keys only.
+type rsaFormat struct {
+	signedFormat
+}
+
+func (rsaFormat) Name() string {
+	return "rsaonly"
+}
+
+func (rsaFormat) SigningAlgorithms() []signing.Algorithm {
+	return []signing.Algorithm{signing.RSA4096}
+}
+
+func TestTheKeyAlgorithmsOfferedAreThoseTheFormatsClientsVerify(t *testing.T) {
+	env := coretest.New(t, raw.Format{}, signedFormat{}, rsaFormat{})
+	page := get(t, env, "/admin/default/create/repository?format=rsaonly&type=hosted")
+	if !strings.Contains(page, `value="rsa4096"`) || strings.Contains(page, `value="ed25519"`) {
+		t.Errorf("the creation form of an RSA-only format offers:\n%s", page)
+	}
+	if page := get(t, env, "/admin/default/create/repository?format=signed&type=hosted"); !strings.Contains(page, `value="ed25519"`) || !strings.Contains(page, `value="rsa4096"`) {
+		t.Error("the creation form of a format verifying both does not offer both")
+	}
+}

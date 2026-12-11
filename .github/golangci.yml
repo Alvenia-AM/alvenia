@@ -43,3 +43,8 @@ linters:
       - path: internal/format/rubygems/(index|rubygems_test)\.go
         linters: [gosec]
         text: "G401|G501"
+      # An index names each package by the SHA-1 of its control stream, which apk checks
+      # (https://wiki.alpinelinux.org/wiki/Apk_spec, the C: field): a protocol checksum, no secret.
+      - path: internal/format/alpine/(apk|alpine_test)\.go
+        linters: [gosec]
+        text: "G401|G505"

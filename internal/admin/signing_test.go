@@ -130,3 +130,13 @@ func TestARepositoryLeftWithoutAKeyGetsOneByReplacingIt(t *testing.T) {
 		t.Errorf("keys after the replacement = %+v, %v; want one current key", keys, err)
 	}
 }
+
+func TestAFormatWhoseClientsVerifyNoAlgorithmGetsNoKey(t *testing.T) {
+	repo := meta.Repository{Name: "a", Format: "none", Type: meta.Hosted}
+	if _, err := signingKey(repo, "", "", nil); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "verify no signing key") {
+		t.Errorf("a key with no algorithm allowed = %v, want ErrInvalid", err)
+	}
+	if _, err := signingKey(repo, "", "ed25519", []signing.Algorithm{signing.RSA4096}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "of rsa4096 only") {
+		t.Errorf("an algorithm not allowed = %v, want ErrInvalid naming rsa4096", err)
+	}
+}

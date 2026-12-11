@@ -650,8 +650,27 @@ func (db *DB) IndexedAssetsUnder(
 	repositoryID int64,
 	prefix string,
 ) ([]Asset, error) {
+	return db.indexedAssets(ctx, repositoryID, prefix, "")
+}
+
+// IndexedAssetsDirectlyUnder returns the indexed assets of a repository right under prefix, none of a
+// sub-folder: the packages of a folder, its sub-folders being folders of their own.
+func (db *DB) IndexedAssetsDirectlyUnder(
+	ctx context.Context,
+	repositoryID int64,
+	prefix string,
+) ([]Asset, error) {
+	return db.indexedAssets(ctx, repositoryID, prefix, ` AND strpos(substr(path, length($2) + 1), '/') = 0`)
+}
+
+func (db *DB) indexedAssets(
+	ctx context.Context,
+	repositoryID int64,
+	prefix string,
+	condition string,
+) ([]Asset, error) {
 	rows, err := db.pool.Query(ctx, `SELECT `+assetColumns+` FROM assets
-		WHERE repository_id = $1 AND left(path, length($2)) = $2 AND attributes IS NOT NULL ORDER BY path`, repositoryID, prefix)
+		WHERE repository_id = $1 AND left(path, length($2)) = $2 AND attributes IS NOT NULL`+condition+` ORDER BY path`, repositoryID, prefix)
 	if err != nil {
 		return nil, fmt.Errorf("list indexed assets under %s: %w", prefix, err)
 	}

@@ -1140,7 +1140,7 @@ components:
           description: Holds uploads while they are hashed; the system temporary directory when absent.
     Format:
       type: string
-      enum: [raw, maven2, npm, docker, pypi, helm, go, gitlfs, r, conda, composer, cargo, nuget, conan, rubygems, apt, yum, terraform]
+      enum: [raw, maven2, npm, docker, pypi, helm, go, gitlfs, r, conda, composer, cargo, nuget, conan, rubygems, apt, yum, terraform, alpine]
     RepositoryType:
       type: string
       enum: [hosted, proxy, group]
@@ -1188,7 +1188,7 @@ components:
           readOnly: true
           items:
             $ref: "#/components/schemas/SigningKey"
-          description: The keys a hosted or group repository of a format that signs (apt, yum, terraform) signs its indexes with, the current one first; absent for any other.
+          description: The keys a hosted or group repository of a format that signs (apt, yum, terraform, alpine) signs its indexes with, the current one first; absent for any other.
     SigningKey:
       type: object
       readOnly: true
@@ -1205,9 +1205,15 @@ components:
     SigningAlgorithm:
       type: string
       enum: [ed25519, rsa4096]
-      description: The algorithm of a generated signing key. ed25519, the default, needs GnuPG 2.1 or later on the clients; rsa4096 suits older ones.
+      description: The algorithm of a generated signing key, ed25519 unless the format's clients verify some algorithms only, then the first of them (alpine, rsa4096 only). ed25519 needs GnuPG 2.1 or later on the clients; rsa4096 suits older ones. A provided key is checked against the algorithms the format's clients verify.
     SigningKeyChange:
       type: object
+      # A key is either provided or generated with an algorithm, never both.
+      not:
+        properties:
+          signing_key: {}
+          signing_algorithm: {}
+        required: [signing_key, signing_algorithm]
       additionalProperties: false
       properties:
         signing_key:
@@ -1254,6 +1260,12 @@ components:
           group: "#/components/schemas/GroupRepositoryCreate"
     HostedRepositoryCreate:
       type: object
+      # A key is either provided or generated with an algorithm, never both.
+      not:
+        properties:
+          signing_key: {}
+          signing_algorithm: {}
+        required: [signing_key, signing_algorithm]
       additionalProperties: false
       required: [name, format, type, blob_store]
       properties:
@@ -1300,6 +1312,12 @@ components:
           $ref: "#/components/schemas/CleanupUnusedDays"
     GroupRepositoryCreate:
       type: object
+      # A key is either provided or generated with an algorithm, never both.
+      not:
+        properties:
+          signing_key: {}
+          signing_algorithm: {}
+        required: [signing_key, signing_algorithm]
       additionalProperties: false
       required: [name, format, type, members]
       properties:

@@ -228,7 +228,7 @@ func (a *Admin) CreateRepository(
 	var key *signing.Key
 	switch {
 	case a.Signs(repo):
-		if key, err = signingKey(repo, spec.SigningKey, spec.SigningAlgorithm); err != nil {
+		if key, err = signingKey(repo, spec.SigningKey, spec.SigningAlgorithm, a.SigningAlgorithms(repo.Format)); err != nil {
 			return meta.Repository{}, err
 		}
 	case spec.SigningKey != "" || spec.SigningAlgorithm != "":
@@ -571,6 +571,7 @@ var starters = map[string]starter{
 	// proxy of its own.
 	"yum":       {prefix: "yum", remote: "https://dl.rockylinux.org/pub/rocky/9/BaseOS/x86_64/os"},
 	"terraform": {prefix: "terraform", remote: "https://registry.terraform.io"},
+	"alpine":    {prefix: "alpine", remote: "https://dl-cdn.alpinelinux.org/alpine"},
 }
 
 // StarterNames are the repositories a starter set creates for a format.

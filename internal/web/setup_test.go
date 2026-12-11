@@ -26,7 +26,7 @@ func TestOnlyAHostedRepositoryOffersToPublish(t *testing.T) {
 
 func TestEveryGuideFormatHasExampleRepositories(t *testing.T) {
 	grouped := func(format string) bool {
-		return format != "apt" && format != "yum"
+		return format != "apt" && format != "yum" && format != "alpine"
 	}
 	for _, f := range guideFormats("https://repo.example.org", grouped) {
 		if f.Hosted == "" || (f.Group == "") == grouped(f.Format) || len(f.Install) == 0 || len(f.Publish) == 0 {
@@ -110,6 +110,7 @@ func TestAVersionIsFetchedTheWayItsFormatNamesIt(t *testing.T) {
 		"nuget":         {meta.ComponentKey{Name: "Acme.Lib", Version: "1.0.0"}, "dotnet add package Acme.Lib --version 1.0.0"},
 		"conan":         {meta.ComponentKey{Name: "hello", Version: "1.0"}, "conan install --requires hello/1.0"},
 		"rubygems":      {meta.ComponentKey{Name: "hello", Version: "1.0.0"}, "bundle add hello --version 1.0.0"},
+		"alpine":        {meta.ComponentKey{Name: "tree", Version: "2.1.1-r0"}, "apk add tree=2.1.1-r0"},
 	} {
 		repo := meta.Repository{Organization: "acme", Name: "r", Format: strings.Fields(format)[0]}
 		got := versionSetup("https://repo.example.org", repo, &tc.c, "https://repo.example.org/repository/acme/r/f")
