@@ -4,10 +4,12 @@ package archive
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -94,6 +96,35 @@ func TestTopFileRefusesWhatHoldsNoSuchRegularFile(t *testing.T) {
 		if got, err := TopFile(bytes.NewReader(c.archive), "DESCRIPTION"); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: TopFile = %q, %v; want an error with %q", name, got, err, c.want)
 		}
+	}
+}
+
+func TestZipFileReadsNoMoreThanItsLimit(t *testing.T) {
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for name, content := range map[string]string{"small.json": "{}", "large.json": strings.Repeat("x", MaxFile+1)} {
+		f, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = f.Write([]byte(content))
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	read := func(name string) ([]byte, error) {
+		return ZipFile(bytes.NewReader(b.Bytes()), int64(b.Len()), name, func(entry string) bool {
+			return entry == name
+		})
+	}
+	if got, err := read("small.json"); err != nil || string(got) != "{}" {
+		t.Errorf("small.json = %q, %v", got, err)
+	}
+	if _, err := read("large.json"); err == nil || !strings.Contains(err.Error(), "larger than 1 MiB") || errors.Is(err, ErrMissing) {
+		t.Errorf("large.json: %v, want the limit, not a missing file", err)
+	}
+	if _, err := read("missing.json"); !errors.Is(err, ErrMissing) || !strings.Contains(err.Error(), "no missing.json in the archive") {
+		t.Errorf("missing.json: %v", err)
 	}
 }
 

@@ -84,6 +84,8 @@ func formatIcon(
 		return "letter-r"
 	case "conda":
 		return "package"
+	case "composer":
+		return "brand-php"
 	default:
 		return "file"
 	}
@@ -99,6 +101,16 @@ type snippet struct {
 type setup struct {
 	Install []snippet
 	Publish []snippet
+}
+
+// hostName is host without its port nor the brackets of an IPv6 address, as .netrc names a server.
+func hostName(
+	host string,
+) string {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		return h
+	}
+	return strings.Trim(host, "[]")
 }
 
 // hostOf is base without its scheme, as Docker addresses a registry.
@@ -176,13 +188,8 @@ func clientSetup(
 		s.Publish = []snippet{{Title: "Shell", Code: "helm package my-chart\ncurl -u me --upload-file my-chart-1.0.0.tgz " + shellArg(url)}}
 	case "go":
 		const private, module = "example.com/private", "example.com/private/lib"
-		// .netrc names a machine without its port.
-		machine := strings.Trim(host, "[]")
-		if h, _, err := net.SplitHostPort(host); err == nil {
-			machine = h
-		}
 		s.Install = []snippet{
-			{Title: "~/.netrc", Code: "machine " + machine + " login me password alv_..."},
+			{Title: "~/.netrc", Code: "machine " + hostName(host) + " login me password alv_..."},
 			{Title: "Shell", Code: "go env -w GOPROXY=" + shellArg(url) + " GONOSUMDB=" + private},
 		}
 		// The go command has no publish verb: a version's three files are the ones go mod download caches.
@@ -202,6 +209,13 @@ func clientSetup(
 	case "conda":
 		s.Install = []snippet{{Title: "~/.condarc", Code: "channels:\n  - " + url + "\nchannel_priority: strict"}}
 		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file mypkg-1.0.0-0.conda " + shellArg(url+"noarch/")}}
+	case "composer":
+		s.Install = []snippet{
+			{Title: "composer.json", Code: "\"repositories\": [{\"type\": \"composer\", \"url\": " + strconv.Quote(url) + "}]"},
+			// Composer names a server by host, and port when not the scheme's.
+			{Title: "Shell", Code: "composer config --global " + shellArg("http-basic."+host) + " me alv_..."},
+		}
+		s.Publish = []snippet{{Title: "Shell", Code: "git archive --format=zip -o lib.zip v1.0.0\ncurl -u me --upload-file lib.zip " + shellArg(url+"packages/acme/lib/1.0.0.zip")}}
 	default:
 		s.Install = []snippet{{Title: "Shell", Code: "curl -u me -O " + shellArg(url+"path/to/file.tar.gz")}}
 		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file file.tar.gz " + shellArg(url+"path/to/file.tar.gz")}}
@@ -254,6 +268,8 @@ func versionSetup(
 		case "conda":
 			// The version is <version>-<build>: conda pins both with name=version=build.
 			out = appendCommand(out, "conda install", c.Name+"="+strings.Replace(c.Version, "-", "=", 1))
+		case "composer":
+			out = appendCommand(out, "composer require", c.Name+":"+c.Version)
 		}
 	}
 	return append(out, snippet{Title: "This file", Code: "curl -u me -O " + shellArg(download)})
@@ -303,6 +319,7 @@ func guideFormats(
 		{"gitlfs", "Git LFS"},
 		{"r", "R"},
 		{"conda", "Conda"},
+		{"composer", "Composer"},
 		{"raw", "Raw files"},
 	}
 	// The repositories of the examples of a format without public registry, hence without quick start.

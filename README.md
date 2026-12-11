@@ -6,18 +6,19 @@ European artifact repository manager: it stores, proxies and serves build artifa
 
 Each format has three kinds of repositories: **hosted** (what you publish), **proxy** (a cache of a public registry) and **group** (one URL resolving through several repositories, first match wins).
 
-| Format | Clients               | Repository URL                               |
-|--------|-----------------------|----------------------------------------------|
-| raw    | curl, any HTTP client | `/repository/<org>/<name>/<path>`            |
-| maven2 | mvn, Gradle           | `/repository/<org>/<name>/`                  |
-| npm    | npm, pnpm, yarn       | `/repository/<org>/<name>/`                  |
-| docker | docker, podman        | `<host>/<org>/<name>/<image>:<tag>` (`/v2/`) |
-| pypi   | pip, twine            | `/repository/<org>/<name>/simple/`           |
-| helm   | helm, curl            | `/repository/<org>/<name>/` (`index.yaml`)   |
-| go     | go (GOPROXY), curl    | `/repository/<org>/<name>/`                  |
-| gitlfs | git, git-lfs          | `/repository/<org>/<name>/info/lfs`          |
-| r      | R, curl               | `/repository/<org>/<name>/` (`src/contrib/`) |
-| conda  | conda, mamba, curl    | `/repository/<org>/<name>/` (a channel)      |
+| Format   | Clients               | Repository URL                               |
+|----------|-----------------------|----------------------------------------------|
+| raw      | curl, any HTTP client | `/repository/<org>/<name>/<path>`            |
+| maven2   | mvn, Gradle           | `/repository/<org>/<name>/`                  |
+| npm      | npm, pnpm, yarn       | `/repository/<org>/<name>/`                  |
+| docker   | docker, podman        | `<host>/<org>/<name>/<image>:<tag>` (`/v2/`) |
+| pypi     | pip, twine            | `/repository/<org>/<name>/simple/`           |
+| helm     | helm, curl            | `/repository/<org>/<name>/` (`index.yaml`)   |
+| go       | go (GOPROXY), curl    | `/repository/<org>/<name>/`                  |
+| gitlfs   | git, git-lfs          | `/repository/<org>/<name>/info/lfs`          |
+| r        | R, curl               | `/repository/<org>/<name>/` (`src/contrib/`) |
+| conda    | conda, mamba, curl    | `/repository/<org>/<name>/` (a channel)      |
+| composer | composer, curl        | `/repository/<org>/<name>/`                  |
 
 One instance serves several **organizations**, arranged in a tree (a ministry, its directorates, their services), each with its own repositories, blob stores, members and administrators; an installation starts with one, `default`, administered by the account `create-admin` makes, and every repository address names its organization. The **platform administrator** creates the organizations, manages the accounts and names each organization's administrators, but reaches no repository nor blob store of an organization they are not a member of. An **organization administrator** manages its repositories, blob stores, members and permissions, and those of every organization below it. A blob store serves the repositories of its organization and, when the organization shares it, of every organization below or of those it chooses and the ones under them; of two with one name, the nearest serves. Withdrawing a share leaves the repositories already in the blob store working, and names them. A member reaches the repositories a permission or anonymous read opens to them. A token is issued for one organization and reaches it and those below it only.
 
@@ -220,6 +221,16 @@ channels:
 curl -u me --upload-file mypkg-1.0.0-0.conda https://repo.example.org/repository/default/conda-hosted/noarch/
 ```
 
+Composer, with the group as a repository of the project's `composer.json` and Packagist turned off; a hosted repository receives each version as a zip at `packages/<vendor>/<name>/<version>.zip`, once, and lists it in the metadata it computes from the zip's `composer.json`. A group expands Packagist's minified metadata to merge it; a package from Packagist is downloaded from where Packagist links it, such as GitHub:
+
+```json
+{"repositories": [{"type": "composer", "url": "https://repo.example.org/repository/default/composer-all/"}], "repositories-packagist": false}
+```
+
+```sh
+composer config --global http-basic.repo.example.org me alv_... && git archive --format=zip -o lib.zip v1.0.0 && curl -u me --upload-file lib.zip https://repo.example.org/repository/default/composer-hosted/packages/acme/lib/1.0.0.zip
+```
+
 ## Developing
 
 The [dev stack](docker/dev-stack/README.md) runs the whole application locally with docker compose. Go is run from its image; the database tests need a PostgreSQL and are skipped without `TEST_DATABASE_URL`. They use the dev stack's, each test in a throwaway schema, with `POSTGRES_PASSWORD` as set in `docker/dev-stack/.env`.
@@ -228,7 +239,7 @@ The [dev stack](docker/dev-stack/README.md) runs the whole application locally w
 docker run --rm --network host -u "$(id -u):$(id -g)" -e HOME=/tmp -e TEST_DATABASE_URL="postgres://alvenia:$POSTGRES_PASSWORD@127.0.0.1:55433/alvenia?sslmode=disable" -v "$PWD:/src" -w /src golang:1.27 go test -race ./...
 ```
 
-A change of the API starts in `api/openapi.yaml`; `go generate ./...` then regenerates the server interface (`internal/api/openapi.gen.go`) and the client (`api/client/client.gen.go`), and the compiler points at every handler left to adapt. `test/clients/run.sh` runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R and conda) against a fresh server in containers; it needs Docker and Internet access. The browser script of the web interface is tested in a simulated DOM (jsdom) with Node: `docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/repo" -w /repo/test/js node:26-alpine sh -c 'npm ci --ignore-scripts && npm test'`. The linters run with `golangci-lint run --config .github/golangci.yml ./...`. On every push and pull request, the CI checks that the module is tidy, runs go vet, golangci-lint, checks that the generated code matches the API contract, lints the contract and refuses a breaking change of it, runs the tests with the race detector against PostgreSQL 17, the browser script tests and govulncheck, checks that every file declares its licence ([REUSE](https://reuse.software)) and that every dependency is under a licence the EUPL can include, then runs the SonarQube Cloud analysis. Dependencies, actions and base images are pinned and kept up to date by Renovate.
+A change of the API starts in `api/openapi.yaml`; `go generate ./...` then regenerates the server interface (`internal/api/openapi.gen.go`) and the client (`api/client/client.gen.go`), and the compiler points at every handler left to adapt. `test/clients/run.sh` runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R, conda and composer) against a fresh server in containers; it needs Docker and Internet access. The browser script of the web interface is tested in a simulated DOM (jsdom) with Node: `docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/repo" -w /repo/test/js node:26-alpine sh -c 'npm ci --ignore-scripts && npm test'`. The linters run with `golangci-lint run --config .github/golangci.yml ./...`. On every push and pull request, the CI checks that the module is tidy, runs go vet, golangci-lint, checks that the generated code matches the API contract, lints the contract and refuses a breaking change of it, runs the tests with the race detector against PostgreSQL 17, the browser script tests and govulncheck, checks that every file declares its licence ([REUSE](https://reuse.software)) and that every dependency is under a licence the EUPL can include, then runs the SonarQube Cloud analysis. Dependencies, actions and base images are pinned and kept up to date by Renovate.
 
 Contributions are welcome: see [CONTRIBUTING.md](.github/CONTRIBUTING.md).
 

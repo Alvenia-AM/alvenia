@@ -10,7 +10,7 @@ import (
 )
 
 func TestOnlyAHostedRepositoryOffersToPublish(t *testing.T) {
-	for _, format := range []string{"maven2", "npm", "pypi", "docker", "helm", "go", "gitlfs", "r", "conda", "raw"} {
+	for _, format := range []string{"maven2", "npm", "pypi", "docker", "helm", "go", "gitlfs", "r", "conda", "composer", "raw"} {
 		for _, typ := range []meta.RepositoryType{meta.Hosted, meta.Proxy, meta.Group} {
 			s := clientSetup("https://repo.example.org", meta.Repository{Name: "r", Format: format, Type: typ})
 			if len(s.Install) == 0 {
@@ -47,13 +47,14 @@ func TestTheNetrcNamesTheMachineWithoutItsPort(t *testing.T) {
 
 func TestTheSetupAddressesTheRepositoryAtTheServerReached(t *testing.T) {
 	for format, want := range map[string][]string{
-		"maven2": {"<url>https://repo.example.org:8447/repository/acme/libs/</url>"},
-		"npm":    {"registry=https://repo.example.org:8447/repository/acme/libs/", "\n//repo.example.org:8447/repository/acme/libs/:_authToken="},
-		"pypi":   {"index-url = https://repo.example.org:8447/repository/acme/libs/simple/"},
-		"docker": {"docker login repo.example.org:8447\n", "docker pull repo.example.org:8447/acme/libs/"},
-		"helm":   {"helm repo add alvenia https://repo.example.org:8447/repository/acme/libs/ ", "--upload-file my-chart-1.0.0.tgz https://repo.example.org:8447/repository/acme/libs/\n"},
-		"go":     {"machine repo.example.org login me", "GOPROXY=https://repo.example.org:8447/repository/acme/libs/ ", "https://repo.example.org:8447/repository/acme/libs/example.com/private/lib/@v/"},
-		"raw":    {"https://repo.example.org:8447/repository/acme/libs/path/"},
+		"maven2":   {"<url>https://repo.example.org:8447/repository/acme/libs/</url>"},
+		"npm":      {"registry=https://repo.example.org:8447/repository/acme/libs/", "\n//repo.example.org:8447/repository/acme/libs/:_authToken="},
+		"pypi":     {"index-url = https://repo.example.org:8447/repository/acme/libs/simple/"},
+		"docker":   {"docker login repo.example.org:8447\n", "docker pull repo.example.org:8447/acme/libs/"},
+		"helm":     {"helm repo add alvenia https://repo.example.org:8447/repository/acme/libs/ ", "--upload-file my-chart-1.0.0.tgz https://repo.example.org:8447/repository/acme/libs/\n"},
+		"go":       {"machine repo.example.org login me", "GOPROXY=https://repo.example.org:8447/repository/acme/libs/ ", "https://repo.example.org:8447/repository/acme/libs/example.com/private/lib/@v/"},
+		"composer": {`"url": "https://repo.example.org:8447/repository/acme/libs/"`, "http-basic.repo.example.org:8447 me"},
+		"raw":      {"https://repo.example.org:8447/repository/acme/libs/path/"},
 	} {
 		s := clientSetup("https://repo.example.org:8447", meta.Repository{Organization: "acme", Name: "libs", Format: format, Type: meta.Hosted})
 		var all strings.Builder
@@ -82,6 +83,7 @@ func TestAVersionIsFetchedTheWayItsFormatNamesIt(t *testing.T) {
 		"go":            {meta.ComponentKey{Name: "github.com/acme/lib", Version: "v1.2.3"}, "go get github.com/acme/lib@v1.2.3"},
 		"r":             {meta.ComponentKey{Name: "hello", Version: "1.0.0"}, `Rscript -e 'install.packages("hello")'`},
 		"conda":         {meta.ComponentKey{Name: "hello", Version: "1.0.0-py_0"}, "conda install hello=1.0.0=py_0"},
+		"composer":      {meta.ComponentKey{Name: "acme/lib", Version: "1.0.0"}, "composer require acme/lib:1.0.0"},
 	} {
 		repo := meta.Repository{Organization: "acme", Name: "r", Format: strings.Fields(format)[0]}
 		got := versionSetup("https://repo.example.org", repo, &tc.c, "https://repo.example.org/repository/acme/r/f")

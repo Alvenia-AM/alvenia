@@ -531,7 +531,8 @@ var starters = map[string]starter{
 	"go":     {prefix: "go", remote: "https://proxy.golang.org"},
 	"r":      {prefix: "r", remote: "https://cloud.r-project.org"},
 	// conda-forge, the community channel: Anaconda's own, defaults, has terms of its own for organizations.
-	"conda": {prefix: "conda", remote: "https://conda.anaconda.org/conda-forge"},
+	"conda":    {prefix: "conda", remote: "https://conda.anaconda.org/conda-forge"},
+	"composer": {prefix: "composer", remote: "https://repo.packagist.org"},
 }
 
 // StarterNames are the repositories a starter set creates for a format.

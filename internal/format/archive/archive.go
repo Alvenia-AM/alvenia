@@ -6,6 +6,7 @@ package archive
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"compress/gzip"
 	"errors"
 	"fmt"
@@ -46,6 +47,53 @@ func TarFile(
 	return find(r, want, func(entry string) bool {
 		return strings.TrimPrefix(entry, "./") == want
 	})
+}
+
+// ZipFile returns the first file of a zip whose name matches, name naming it in errors; a file larger than
+// MaxFile is refused.
+func ZipFile(
+	data io.ReaderAt,
+	size int64,
+	name string,
+	match func(string) bool,
+) ([]byte, error) {
+	zr, err := zip.NewReader(data, size)
+	if err != nil {
+		return nil, fmt.Errorf("not a zip archive: %w", err)
+	}
+	for _, f := range zr.File {
+		if !match(f.Name) || f.FileInfo().IsDir() {
+			continue
+		}
+		return zipEntry(f, name)
+	}
+	return nil, fmt.Errorf("%w: no %s in the archive", ErrMissing, name)
+}
+
+// ErrMissing means a zip holds no file of the name looked for, as opposed to one it cannot read.
+var ErrMissing = errors.New("missing file")
+
+// zipEntry reads an entry of at most MaxFile, whatever size its header claims: MaxFile+1 bytes at most are
+// decompressed.
+func zipEntry(
+	f *zip.File,
+	name string,
+) ([]byte, error) {
+	r, err := f.Open()
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", name, err)
+	}
+	defer func() {
+		_ = r.Close()
+	}()
+	raw, err := io.ReadAll(io.LimitReader(r, MaxFile+1))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", name, err)
+	}
+	if len(raw) > MaxFile {
+		return nil, fmt.Errorf("the %s is larger than %d MiB", name, MaxFile>>20)
+	}
+	return raw, nil
 }
 
 // find returns the first regular file of the tar in r whose entry name matches, name naming it in errors.
