@@ -101,6 +101,7 @@ func (a *Admin) Mount(
 	mux.Handle("GET /admin/{org}/repositories/{name}", a.orgAdmins(a.repository))
 	mux.Handle("POST /admin/{org}/repositories/{name}", a.orgAdmins(a.updateRepository))
 	mux.Handle("POST /admin/{org}/repositories/{name}/members", a.orgAdmins(a.setMembers))
+	mux.Handle("POST /admin/{org}/repositories/{name}/signing-keys", a.orgAdmins(a.replaceSigningKey))
 	mux.Handle("POST /admin/{org}/repositories/{name}/permissions", a.orgAdmins(a.setPermission))
 	mux.Handle("POST /admin/{org}/repositories/{name}/delete", a.orgAdmins(a.deleteRepository))
 
@@ -138,6 +139,7 @@ var doneMessages = map[string]string{
 	"saved":      "Saved.",
 	"deleted":    "Deleted.",
 	"members":    "Members saved.",
+	"signing":    "Signing key replaced.",
 	"permission": "Permission saved.",
 	"stranded":   "Sharing saved. Some repositories still store here without leave: see below.",
 	"starter":    "Hosted, proxy and group repositories created.",

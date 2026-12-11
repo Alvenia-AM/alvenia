@@ -19,6 +19,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/auth"
 	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/meta"
+	"github.com/alvenia-am/alvenia/internal/signing"
 )
 
 // ErrInvalid marks a request the caller must correct.
@@ -140,6 +141,10 @@ type RepositorySpec struct {
 	// MaxUploadBytes bounds an upload to a hosted repository; zero leaves the format's default.
 	MaxUploadBytes int64
 	Members        []string
+	// SigningKey is the armored private key a hosted or group repository of a format that signs uses; empty, one
+	// is generated with SigningAlgorithm, Ed25519 by default.
+	SigningKey       string
+	SigningAlgorithm string
 
 	// keptStoreID is the blob store a repository already has, which a revoked grant does not take back.
 	keptStoreID int64
@@ -219,12 +224,33 @@ func (a *Admin) CreateRepository(
 			return meta.Repository{}, err
 		}
 	}
+	// The key is checked, or generated, before anything is created.
+	var key *signing.Key
+	switch {
+	case a.Signs(repo):
+		if key, err = signingKey(repo, spec.SigningKey, spec.SigningAlgorithm); err != nil {
+			return meta.Repository{}, err
+		}
+	case spec.SigningKey != "" || spec.SigningAlgorithm != "":
+		return meta.Repository{}, signsNothing(repo)
+	}
 	created, err := a.db.CreateRepository(ctx, repo)
 	if err != nil {
 		return meta.Repository{}, err
 	}
 	if created.Type == meta.Group {
 		if err := a.db.SetGroupMembers(ctx, created.ID, memberIDs); err != nil {
+			return meta.Repository{}, err
+		}
+	}
+	if key != nil {
+		// The first key replaces none: no transition.
+		if err = a.setSigningKey(ctx, created, key, 0); err != nil {
+			// The creation is undone, even once the request is cancelled, so it can be retried; a crash in between
+			// would leave the repository without a key, which replacing its key then gives.
+			if undo := a.db.DeleteRepository(context.WithoutCancel(ctx), created.ID); undo != nil {
+				return meta.Repository{}, errors.Join(err, undo)
+			}
 			return meta.Repository{}, err
 		}
 	}

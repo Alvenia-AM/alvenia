@@ -28,13 +28,14 @@ func (a *API) storeNames(
 }
 
 // view describes repo, with the name of its blob store among stores, what it holds among usage, for a group its
-// members, and for a hosted repository the upload limit that applies.
+// members, for a hosted repository the upload limit that applies, and the keys it signs with.
 func view(
 	repo meta.Repository,
 	stores map[int64]string,
 	usage map[int64]meta.Usage,
 	members []string,
 	uploadLimit int64,
+	keys []meta.SigningKey,
 ) Repository {
 	v := Repository{
 		Name:          repo.Name,
@@ -70,7 +71,22 @@ func view(
 		u := usage[repo.ID]
 		v.Usage = &RepositoryUsage{AssetCount: u.Count, Size: u.Bytes}
 	}
+	if len(keys) > 0 {
+		signing := signingKeys(keys)
+		v.SigningKeys = &signing
+	}
 	return v
+}
+
+// signingKeys describes keys a repository signs with, never their private part.
+func signingKeys(
+	keys []meta.SigningKey,
+) []SigningKey {
+	out := make([]SigningKey, len(keys))
+	for i, k := range keys {
+		out[i] = SigningKey{Fingerprint: k.Fingerprint, RetiresAt: k.RetiresAt}
+	}
+	return out
 }
 
 func (a *API) ListRepositories(
@@ -101,9 +117,13 @@ func (a *API) ListRepositories(
 	if err != nil {
 		return nil, err
 	}
+	keys, err := a.db.SigningFingerprints(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	views := make(ListRepositories200JSONResponse, 0, len(repos))
 	for _, repo := range repos {
-		views = append(views, view(repo, stores, usage, members[repo.ID], a.admin.UploadLimit(repo)))
+		views = append(views, view(repo, stores, usage, members[repo.ID], a.admin.UploadLimit(repo), keys[repo.ID]))
 	}
 	return views, nil
 }
@@ -151,7 +171,11 @@ func (a *API) repository(
 	if err != nil {
 		return Repository{}, err
 	}
-	return view(repo, stores, usage, members, a.admin.UploadLimit(repo)), nil
+	keys, err := a.db.SigningFingerprints(ctx, []int64{repo.ID})
+	if err != nil {
+		return Repository{}, err
+	}
+	return view(repo, stores, usage, members, a.admin.UploadLimit(repo), keys[repo.ID]), nil
 }
 
 func (a *API) CreateRepository(
@@ -196,6 +220,8 @@ func repositorySpec(
 			AnonymousRead:     value(r.AnonymousRead),
 			CleanupUnusedDays: value(r.CleanupUnusedDays),
 			MaxUploadBytes:    value(r.MaxUploadBytes),
+			SigningKey:        value(r.SigningKey),
+			SigningAlgorithm:  string(value(r.SigningAlgorithm)),
 		}, nil
 	case ProxyRepositoryCreate:
 		spec := admin.RepositorySpec{
@@ -217,11 +243,13 @@ func repositorySpec(
 		return spec, nil
 	case GroupRepositoryCreate:
 		return admin.RepositorySpec{
-			Name:          r.Name,
-			Format:        string(r.Format),
-			Type:          string(r.Type),
-			AnonymousRead: value(r.AnonymousRead),
-			Members:       r.Members,
+			Name:             r.Name,
+			Format:           string(r.Format),
+			Type:             string(r.Type),
+			AnonymousRead:    value(r.AnonymousRead),
+			Members:          r.Members,
+			SigningKey:       value(r.SigningKey),
+			SigningAlgorithm: string(value(r.SigningAlgorithm)),
 		}, nil
 	default:
 		return admin.RepositorySpec{}, admin.Invalid("type must be hosted, proxy or group")
@@ -356,6 +384,25 @@ func (a *API) SetGroupMembers(
 		return nil, err
 	}
 	return SetGroupMembers200JSONResponse(v), nil
+}
+
+func (a *API) AddSigningKey(
+	ctx context.Context,
+	req AddSigningKeyRequestObject,
+) (AddSigningKeyResponseObject, error) {
+	o, err := a.administered(ctx, req.Org)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := a.admin.ReplaceSigningKey(ctx, o.ID, req.Name, admin.SigningKeyChange{
+		Key:            value(req.Body.SigningKey),
+		Algorithm:      string(value(req.Body.SigningAlgorithm)),
+		TransitionDays: value(req.Body.TransitionDays),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return AddSigningKey201JSONResponse(signingKeys(keys)), nil
 }
 
 func (a *API) DeleteRepository(

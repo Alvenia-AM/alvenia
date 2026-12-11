@@ -387,6 +387,41 @@ paths:
           $ref: "#/components/responses/NotFound"
         "413":
           $ref: "#/components/responses/TooLarge"
+  /organizations/{org}/repositories/{name}/signing-keys:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationSlug"
+      - $ref: "#/components/parameters/RepositoryName"
+    post:
+      operationId: addSigningKey
+      summary: Give a repository that signs its indexes a new signing key.
+      description: The key provided, or one generated. The key it replaces signs on for transition_days, a periodic rotation letting clients import the new key; with none, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
+      tags: [repositories]
+      security:
+        - basic: []
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SigningKeyChange"
+      responses:
+        "201":
+          description: The keys the repository now signs with, the current one first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SigningKey"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/TooLarge"
   /organizations/{org}/repositories/{name}/permissions:
     parameters:
       - $ref: "#/components/parameters/OrganizationSlug"
@@ -1148,6 +1183,47 @@ components:
           description: The path clients use, relative to the server.
         usage:
           $ref: "#/components/schemas/RepositoryUsage"
+        signing_keys:
+          type: array
+          readOnly: true
+          items:
+            $ref: "#/components/schemas/SigningKey"
+          description: The keys a hosted or group repository of a format that signs (apt, yum, terraform) signs its indexes with, the current one first; absent for any other.
+    SigningKey:
+      type: object
+      readOnly: true
+      additionalProperties: false
+      required: [fingerprint]
+      properties:
+        fingerprint:
+          type: string
+          description: The OpenPGP fingerprint, in uppercase hex as gpg shows it.
+        retires_at:
+          type: string
+          format: date-time
+          description: When a key being replaced stops signing; absent for the current key.
+    SigningAlgorithm:
+      type: string
+      enum: [ed25519, rsa4096]
+      description: The algorithm of a generated signing key. ed25519, the default, needs GnuPG 2.1 or later on the clients; rsa4096 suits older ones.
+    SigningKeyChange:
+      type: object
+      additionalProperties: false
+      properties:
+        signing_key:
+          $ref: "#/components/schemas/SigningKeyArmored"
+        signing_algorithm:
+          $ref: "#/components/schemas/SigningAlgorithm"
+        transition_days:
+          type: integer
+          minimum: 0
+          maximum: 365
+          default: 0
+          description: How long the key replaced signs on, so clients can import the new one; 0 drops it at once.
+    SigningKeyArmored:
+      type: string
+      writeOnly: true
+      description: An armored OpenPGP private key, not protected by a passphrase, which Alvenia seals; absent, a key is generated with signing_algorithm. Giving both is refused (400). Never returned.
     RepositoryUsage:
       type: object
       readOnly: true
@@ -1196,6 +1272,10 @@ components:
           $ref: "#/components/schemas/CleanupUnusedDays"
         max_upload_bytes:
           $ref: "#/components/schemas/MaxUploadBytes"
+        signing_key:
+          $ref: "#/components/schemas/SigningKeyArmored"
+        signing_algorithm:
+          $ref: "#/components/schemas/SigningAlgorithm"
     ProxyRepositoryCreate:
       type: object
       additionalProperties: false
@@ -1238,6 +1318,10 @@ components:
           description: Repositories of the same format, in the order they are tried.
         anonymous_read:
           $ref: "#/components/schemas/AnonymousRead"
+        signing_key:
+          $ref: "#/components/schemas/SigningKeyArmored"
+        signing_algorithm:
+          $ref: "#/components/schemas/SigningAlgorithm"
     RepositoryUpdate:
       description: The settings of a repository that may change; its type must be the one it has.
       oneOf:

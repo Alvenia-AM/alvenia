@@ -49,3 +49,8 @@ SPDX-License-Identifier: EUPL-1.2
 {{define "store-type"}}{{if eq . "s3"}}<span class="badge bg-orange-lt">{{template "icon" "cloud"}} S3</span>{{else if eq . "file"}}<span class="badge bg-blue-lt">{{template "icon" "folder"}} File</span>{{else}}<span class="badge">{{.}}</span>{{end}}{{end}}
 
 {{define "age-units"}}{{$chosen := .}}{{range ageUnits}}<option{{if eq .Name $chosen}} selected{{end}}>{{.Name}}</option>{{end}}{{end}}
+
+{{define "signing-key-fields"}}
+<div class="col-md-6"><label class="form-label">Key algorithm <select class="form-select" name="signing_algorithm">{{$chosen := .}}{{range signingAlgorithms}}<option value="{{.}}"{{if eq (print .) $chosen}} selected{{end}}>{{.Label}}</option>{{end}}</select></label><div class="form-hint">For a key Alvenia generates: choose one the clients of the repository read.</div></div>
+<div class="col-12"><label class="form-label">Or your own private key <textarea class="form-control font-monospace" name="signing_key" rows="3" autocomplete="off" spellcheck="false" placeholder="-----BEGIN PGP PRIVATE KEY BLOCK-----"></textarea></label><div class="form-hint">An armored OpenPGP private key without a passphrase, such as your organization's; it is sealed and never shown again. Empty, Alvenia generates one.</div></div>
+{{end}}

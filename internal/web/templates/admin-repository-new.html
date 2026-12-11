@@ -93,6 +93,10 @@ SPDX-License-Identifier: EUPL-1.2
 			<div class="col-12"><label class="form-label required">Members, in order <input class="form-control" name="members" value="{{.Form.Get "members"}}" required placeholder="{{range $i, $c := .Candidates}}{{if $i}}, {{end}}{{$c}}{{end}}"></label><div class="form-hint">Repository names separated by commas, tried in this order.{{with .Candidates}} {{$.Data.Format}} repositories: {{range $i, $c := .}}{{if $i}}, {{end}}<code>{{$c}}</code>{{end}}.{{end}}</div></div>
 			{{end}}
 			<div class="col-12"><label class="form-check"><input class="form-check-input" name="anonymous_read" type="checkbox"{{if .Form.Get "anonymous_read"}} checked{{end}}> <span class="form-check-label">Anonymous read: clients without credentials may download from it</span></label></div>
+			{{if .Signs}}
+			<div class="col-12"><h4 class="mb-0">{{template "icon" "key"}} Signing key</h4><div class="form-hint">The {{.Format}} clients verify its indexes against it.</div></div>
+			{{template "signing-key-fields" (.Form.Get "signing_algorithm")}}
+			{{end}}
 		</div>
 	</div>
 	<div class="card-footer d-flex">
