@@ -86,6 +86,8 @@ func formatIcon(
 		return "package"
 	case "composer":
 		return "brand-php"
+	case "cargo":
+		return "brand-rust"
 	default:
 		return "file"
 	}
@@ -216,6 +218,16 @@ func clientSetup(
 			{Title: "Shell", Code: "composer config --global " + shellArg("http-basic."+host) + " me alv_..."},
 		}
 		s.Publish = []snippet{{Title: "Shell", Code: "git archive --format=zip -o lib.zip v1.0.0\ncurl -u me --upload-file lib.zip " + shellArg(url+"packages/acme/lib/1.0.0.zip")}}
+	case "cargo":
+		// The token goes with cargo login, which a registry asking for it needs a credential provider for.
+		index := strconv.Quote("sparse+" + url)
+		config := "[registry]\nglobal-credential-providers = [\"cargo:token\"]\n\n[registries.alvenia]\nindex = " + index
+		// Only a group, holding crates.io's crates, may stand in for crates.io.
+		if repo.Type == meta.Group {
+			config += "\n\n[source.crates-io]\nreplace-with = \"alvenia\"\n\n[source.alvenia]\nregistry = " + index
+		}
+		s.Install = []snippet{{Title: "~/.cargo/config.toml", Code: config}, {Title: "Shell", Code: "cargo login --registry alvenia"}}
+		s.Publish = []snippet{{Title: "Shell", Code: "cargo publish --registry alvenia"}}
 	default:
 		s.Install = []snippet{{Title: "Shell", Code: "curl -u me -O " + shellArg(url+"path/to/file.tar.gz")}}
 		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file file.tar.gz " + shellArg(url+"path/to/file.tar.gz")}}
@@ -270,6 +282,13 @@ func versionSetup(
 			out = appendCommand(out, "conda install", c.Name+"="+strings.Replace(c.Version, "-", "=", 1))
 		case "composer":
 			out = appendCommand(out, "composer require", c.Name+":"+c.Version)
+		case "cargo":
+			// Out of a group, the crate is not found in crates.io's place.
+			command := "cargo add"
+			if repo.Type != meta.Group {
+				command = "cargo add --registry alvenia"
+			}
+			out = appendCommand(out, command, c.Name+"@"+c.Version)
 		}
 	}
 	return append(out, snippet{Title: "This file", Code: "curl -u me -O " + shellArg(download)})
@@ -320,6 +339,7 @@ func guideFormats(
 		{"r", "R"},
 		{"conda", "Conda"},
 		{"composer", "Composer"},
+		{"cargo", "Cargo"},
 		{"raw", "Raw files"},
 	}
 	// The repositories of the examples of a format without public registry, hence without quick start.

@@ -4,7 +4,8 @@
 // access to repositories.
 //
 // Clients send credentials with HTTP Basic, the scheme every package manager
-// supports, or as a Bearer token. A Basic password starting with the token
+// supports, as a Bearer token, or as a token alone, the header Cargo sends.
+// A Basic password starting with the token
 // prefix is read as a token of that user, so a CI job can put a revocable token
 // where its tool expects a password.
 //
@@ -474,8 +475,13 @@ func (s *Service) Authenticate(
 		}
 		return s.byPassword(ctx, username, password)
 	}
-	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+	header := r.Header.Get("Authorization")
+	if token, ok := strings.CutPrefix(header, "Bearer "); ok {
 		return s.byToken(ctx, token)
+	}
+	// Cargo sends its token as the whole header, without a scheme.
+	if strings.HasPrefix(header, TokenPrefix) {
+		return s.byToken(ctx, header)
 	}
 	if c, err := r.Cookie(SessionCookie); err == nil {
 		return s.byToken(ctx, c.Value)
