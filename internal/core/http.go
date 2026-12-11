@@ -24,6 +24,28 @@ func Address(
 	return RoutePrefix + org + "/" + repo + "/"
 }
 
+// BaseURL is the address the client reached, scheme and host, behind a TLS proxy too: the one the links
+// Alvenia writes for that client must use.
+func BaseURL(
+	r *http.Request,
+) string {
+	scheme := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
+}
+
+// Authorize is the decision Dispatch takes, for a format whose request turns out to write only once read,
+// such as a Git LFS batch asking to upload.
+func (s *Service) Authorize(
+	r *http.Request,
+	repo meta.Repository,
+	write bool,
+) error {
+	return s.authz.Authorize(r, repo, write)
+}
+
 // Router dispatches /repository/<organization>/<name>/... to the format of the named repository.
 func (s *Service) Router() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -53,11 +75,6 @@ func (s *Service) Dispatch(
 		s.WriteError(w, r, err)
 		return
 	}
-	write := r.Method != http.MethodGet && r.Method != http.MethodHead
-	if err := s.authz.Authorize(r, repo, write); err != nil {
-		s.WriteError(w, r, err)
-		return
-	}
 	f, ok := s.formats[repo.Format]
 	if !ok {
 		s.WriteError(w, r, errors.New("repository "+repo.Name+" has unsupported format "+repo.Format))
@@ -66,8 +83,17 @@ func (s *Service) Dispatch(
 	r2 := r.Clone(r.Context())
 	r2.URL.Path = "/" + rest
 	r2.URL.RawPath = ""
+	write := r.Method != http.MethodGet && r.Method != http.MethodHead
+	// Every body is bounded, a reading POST's too.
 	if write {
 		r2.Body = http.MaxBytesReader(w, r.Body, s.UploadLimit(repo))
+	}
+	if rd, ok := f.(Reader); ok && write && rd.Reads(r2) {
+		write = false
+	}
+	if err := s.authz.Authorize(r, repo, write); err != nil {
+		s.WriteError(w, r, err)
+		return
 	}
 	f.Handler(repo, s).ServeHTTP(w, r2)
 }

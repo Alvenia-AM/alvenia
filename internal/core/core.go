@@ -85,6 +85,13 @@ type Fetcher interface {
 	Fetch(ctx context.Context, client *http.Client, repo meta.Repository, path string) (*http.Response, error)
 }
 
+// Reader is implemented by a format with requests that read through a method other than GET, such as the Git
+// LFS batch POST: Dispatch then asks for read permission only, and the format asks Authorize for write once it
+// knows the request writes.
+type Reader interface {
+	Reads(r *http.Request) bool
+}
+
 // Fronted is implemented by a format whose clients require routes outside RoutePrefix.
 type Fronted interface {
 	Front(svc *Service) (prefix string, h http.Handler)
@@ -169,6 +176,19 @@ func (s *Service) List(
 	prefix string,
 ) ([]meta.Entry, error) {
 	return s.db.Children(ctx, repo.ID, prefix)
+}
+
+// Held returns which of paths one of repos itself holds, in one query, without asking a remote.
+func (s *Service) Held(
+	ctx context.Context,
+	repos []meta.Repository,
+	paths []string,
+) (map[string]bool, error) {
+	ids := make([]int64, len(repos))
+	for i, r := range repos {
+		ids[i] = r.ID
+	}
+	return s.db.HeldPaths(ctx, ids, paths)
 }
 
 // IndexedUnder returns the assets repo itself holds under prefix with attributes: the entries of its index.

@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: EUPL-1.2
-# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm and go) against a fresh Alvenia in containers.
-# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go]   (all scenarios without argument)
+# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git and git-lfs) against a fresh Alvenia in containers.
+# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs]   (all scenarios without argument)
 # Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org, charts.jetstack.io and proxy.golang.org.
 set -eu
 
@@ -142,8 +142,24 @@ scenario_go() {
 	if on golang:1.27 sh -c "$script"; then pass go; else fail go; fi
 }
 
+scenario_gitlfs() {
+	repos="/api/v1beta/organizations/$ORG/repositories"
+	api POST "$repos" '{"name":"lfs","format":"gitlfs","type":"hosted","blob_store":"default"}'
+	api POST "$repos" '{"name":"lfs-all","format":"gitlfs","type":"group","members":["lfs"]}'
+	base="http://admin:$PASSWORD@$SERVER:8081/repository/$ORG"
+	# Pushed through the hosted repository the project's .lfsconfig names, cloned through the group.
+	script="apt-get -qq update >/dev/null && apt-get -qq install -y git git-lfs >/dev/null || exit 1
+		git config --global user.email ci@example.org && git config --global user.name ci && git config --global init.defaultBranch main
+		git lfs install >/dev/null && git init -q --bare /tmp/remote.git && git init -q /tmp/a && cd /tmp/a || exit 1
+		printf '[lfs]\n\turl = $base/lfs/info/lfs\n' >.lfsconfig && git lfs track '*.bin' >/dev/null
+		head -c 3000000 /dev/urandom >big.bin && sha256sum big.bin >/tmp/sum
+		git add . && git commit -qm init && git push -q /tmp/remote.git main || exit 1
+		git -c lfs.url=$base/lfs-all/info/lfs clone -q /tmp/remote.git /tmp/b && cd /tmp/b && sha256sum -c /tmp/sum >/dev/null"
+	if docker run --rm --network "$NET" -e DEBIAN_FRONTEND=noninteractive debian:trixie-slim sh -c "$script"; then pass gitlfs; else fail gitlfs; fi
+}
+
 start
-for s in ${*:-raw maven npm docker pypi helm go}; do
+for s in ${*:-raw maven npm docker pypi helm go gitlfs}; do
 	"scenario_$s"
 done
 exit $FAILED
