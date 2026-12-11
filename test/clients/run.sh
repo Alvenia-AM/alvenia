@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: EUPL-1.2
-# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R, conda and composer) against a fresh Alvenia in containers.
-# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs] [r] [conda] [composer]   (all scenarios without argument)
-# Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org, charts.jetstack.io, proxy.golang.org and CRAN.
+# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R, conda, composer, cargo and dotnet) against a fresh Alvenia in containers.
+# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs] [r] [conda] [composer] [cargo] [nuget]   (all scenarios without argument)
+# Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org, charts.jetstack.io, proxy.golang.org, CRAN, Packagist, crates.io and nuget.org.
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -203,8 +203,31 @@ scenario_cargo() {
 	if $rust sh -c "cargo new -q --lib hello && $publish" 2>/dev/null && ! $rust sh -c "$publish" >/dev/null 2>&1 && $rust sh -c 'cargo new -q app && cd app && printf "hello = { version = \"0.1.0\", registry = \"all\" }\nitoa = \"1\"\nInflector = { version = \"0.11\", default-features = false }\n" >>Cargo.toml && cargo build' 2>/dev/null; then pass cargo; else fail cargo; fi
 }
 
+scenario_nuget() {
+	repositories nuget nuget https://api.nuget.org/v3/index.json
+	token=$(on curlimages/curl:8.11.1 -sf -u "admin:$PASSWORD" -X POST -H 'Content-Type: application/json' -d "{\"name\":\"nuget-clients\",\"organization\":\"$ORG\"}" "$URL/api/v1beta/me/tokens" | sed 's/.*"token":"\([^"]*\)".*/\1/')
+	mkdir -p "$WORK/nuget"
+	cat >"$WORK/nuget/nuget.config" <<-EOF
+		<?xml version="1.0" encoding="utf-8"?>
+		<configuration>
+		  <packageSources>
+		    <clear />
+		    <add key="all" value="$URL/repository/$ORG/nuget-all/index.json" allowInsecureConnections="true" />
+		    <add key="hosted" value="$URL/repository/$ORG/nuget-hosted/index.json" allowInsecureConnections="true" />
+		  </packageSources>
+		  <packageSourceCredentials>
+		    <all><add key="Username" value="admin" /><add key="ClearTextPassword" value="$PASSWORD" /></all>
+		    <hosted><add key="Username" value="admin" /><add key="ClearTextPassword" value="$PASSWORD" /></hosted>
+		  </packageSourceCredentials>
+		</configuration>
+	EOF
+	dotnet="docker run --rm --network $NET -u $(id -u):$(id -g) -e HOME=/tmp -e DOTNET_CLI_HOME=/tmp -e DOTNET_NOLOGO=1 -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e NUGET_PACKAGES=/tmp/packages -v $WORK/nuget:/work -w /work mcr.microsoft.com/dotnet/sdk:10.0.405"
+	push="dotnet nuget push out/Acme.Hello.1.0.0.nupkg --source hosted --api-key $token --configfile nuget.config"
+	if $dotnet sh -c "dotnet new classlib -o hello && dotnet pack hello -o out -p:PackageId=Acme.Hello -p:Version=1.0.0 && $push" >/dev/null 2>&1 && ! $dotnet sh -c "$push" >/dev/null 2>&1 && $dotnet sh -c 'dotnet new console -o app && cd app && dotnet add package Acme.Hello --version 1.0.0 && dotnet add package Newtonsoft.Json --version 13.0.3 && dotnet build' >/dev/null 2>&1; then pass nuget; else fail nuget; fi
+}
+
 start
-for s in ${*:-raw maven npm docker pypi helm go gitlfs r conda composer cargo}; do
+for s in ${*:-raw maven npm docker pypi helm go gitlfs r conda composer cargo nuget}; do
 	"scenario_$s"
 done
 exit $FAILED

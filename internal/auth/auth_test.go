@@ -170,6 +170,14 @@ func TestATokenAuthenticatesAsItsUser(t *testing.T) {
 	if resp.Status != http.StatusOK {
 		t.Errorf("token alone = %d, want 200", resp.Status)
 	}
+	resp = w.env.Do(t, http.MethodGet, "/repository/default/private/file", nil, http.Header{"X-Nuget-Apikey": {token}})
+	if resp.Status != http.StatusOK {
+		t.Errorf("token as a NuGet API key = %d, want 200", resp.Status)
+	}
+	resp = w.env.Do(t, http.MethodGet, "/repository/default/private/file", nil, http.Header{"X-Nuget-Apikey": {"not-a-token"}})
+	if resp.Status != http.StatusUnauthorized {
+		t.Errorf("an API key that is no token = %d, want 401: nothing authenticates", resp.Status)
+	}
 	resp = w.env.Do(t, http.MethodGet, "/repository/default/private/file", nil, http.Header{"Authorization": {"not-a-token"}})
 	if resp.Status != http.StatusUnauthorized {
 		t.Errorf("an unknown header = %d, want 401: nothing authenticates", resp.Status)

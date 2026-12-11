@@ -103,6 +103,7 @@ const (
 	Helm     Format = "helm"
 	Maven2   Format = "maven2"
 	Npm      Format = "npm"
+	Nuget    Format = "nuget"
 	Pypi     Format = "pypi"
 	R        Format = "r"
 	Raw      Format = "raw"
@@ -128,6 +129,8 @@ func (e Format) Valid() bool {
 	case Maven2:
 		return true
 	case Npm:
+		return true
+	case Nuget:
 		return true
 	case Pypi:
 		return true

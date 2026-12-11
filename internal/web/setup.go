@@ -88,6 +88,8 @@ func formatIcon(
 		return "brand-php"
 	case "cargo":
 		return "brand-rust"
+	case "nuget":
+		return "brand-c-sharp"
 	default:
 		return "file"
 	}
@@ -228,6 +230,9 @@ func clientSetup(
 		}
 		s.Install = []snippet{{Title: "~/.cargo/config.toml", Code: config}, {Title: "Shell", Code: "cargo login --registry alvenia"}}
 		s.Publish = []snippet{{Title: "Shell", Code: "cargo publish --registry alvenia"}}
+	case "nuget":
+		s.Install = []snippet{{Title: "Shell", Code: "dotnet nuget add source " + shellArg(url+"index.json") + " --name alvenia --username me --password alv_... --store-password-in-clear-text"}}
+		s.Publish = []snippet{{Title: "Shell", Code: "dotnet nuget push MyLib.1.0.0.nupkg --source alvenia --api-key alv_..."}}
 	default:
 		s.Install = []snippet{{Title: "Shell", Code: "curl -u me -O " + shellArg(url+"path/to/file.tar.gz")}}
 		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file file.tar.gz " + shellArg(url+"path/to/file.tar.gz")}}
@@ -289,6 +294,11 @@ func versionSetup(
 				command = "cargo add --registry alvenia"
 			}
 			out = appendCommand(out, command, c.Name+"@"+c.Version)
+		case "nuget":
+			// Neither operand may read as an option.
+			if !strings.HasPrefix(c.Name, "-") && !strings.HasPrefix(c.Version, "-") {
+				out = append(out, snippet{Title: "Shell", Code: "dotnet add package " + shellArg(c.Name) + " --version " + shellArg(c.Version)})
+			}
 		}
 	}
 	return append(out, snippet{Title: "This file", Code: "curl -u me -O " + shellArg(download)})
@@ -340,6 +350,7 @@ func guideFormats(
 		{"conda", "Conda"},
 		{"composer", "Composer"},
 		{"cargo", "Cargo"},
+		{"nuget", "NuGet"},
 		{"raw", "Raw files"},
 	}
 	// The repositories of the examples of a format without public registry, hence without quick start.
