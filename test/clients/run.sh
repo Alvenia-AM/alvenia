@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: EUPL-1.2
-# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R, conda, composer, cargo and dotnet) against a fresh Alvenia in containers.
-# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs] [r] [conda] [composer] [cargo] [nuget]   (all scenarios without argument)
-# Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org, charts.jetstack.io, proxy.golang.org, CRAN, Packagist, crates.io and nuget.org.
+# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R, conda, composer, cargo, dotnet and conan) against a fresh Alvenia in containers.
+# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs] [r] [conda] [composer] [cargo] [nuget] [conan]   (all scenarios without argument)
+# Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org, charts.jetstack.io, proxy.golang.org, CRAN, Packagist, crates.io, nuget.org and ConanCenter.
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -226,8 +226,17 @@ scenario_nuget() {
 	if $dotnet sh -c "dotnet new classlib -o hello && dotnet pack hello -o out -p:PackageId=Acme.Hello -p:Version=1.0.0 && $push" >/dev/null 2>&1 && ! $dotnet sh -c "$push" >/dev/null 2>&1 && $dotnet sh -c 'dotnet new console -o app && cd app && dotnet add package Acme.Hello --version 1.0.0 && dotnet add package Newtonsoft.Json --version 13.0.3 && dotnet build' >/dev/null 2>&1; then pass nuget; else fail nuget; fi
 }
 
+scenario_conan() {
+	repositories conan conan https://center2.conan.io
+	token=$(on curlimages/curl:8.11.1 -sf -u "admin:$PASSWORD" -X POST -H 'Content-Type: application/json' -d "{\"name\":\"conan-clients\",\"organization\":\"$ORG\"}" "$URL/api/v1beta/me/tokens" | sed 's/.*"token":"\([^"]*\)".*/\1/')
+	conan="docker run --rm --network $NET -u $(id -u):$(id -g) -e HOME=/tmp -e PATH=/tmp/.local/bin:/usr/local/bin:/usr/bin:/bin -e CONAN_HOME=/work/conan/home -v $WORK:/work -w /work python:3.13-slim"
+	setup="pip install -q --user conan==2.35.0 2>/dev/null && conan profile detect >/dev/null 2>&1; conan remote remove conancenter >/dev/null 2>&1; conan remote add hosted $URL/repository/$ORG/conan-hosted >/dev/null 2>&1; conan remote add all $URL/repository/$ORG/conan-all >/dev/null 2>&1; conan remote login hosted admin -p $token >/dev/null && conan remote login all admin -p $token >/dev/null"
+	mkdir -p "$WORK/conan"
+	if $conan sh -c "$setup && mkdir -p conan/hello && cd conan/hello && conan new header_lib -d name=hello -d version=1.0 >/dev/null && conan create . -tf='' && conan upload 'hello/1.0' -r hosted -c" >&2 && $conan sh -c "$setup && conan remove '*' -c >/dev/null && conan install --requires=hello/1.0 -r all && conan download 'zlib/1.3.1' -r all -p os=Linux" >&2; then pass conan; else fail conan; fi
+}
+
 start
-for s in ${*:-raw maven npm docker pypi helm go gitlfs r conda composer cargo nuget}; do
+for s in ${*:-raw maven npm docker pypi helm go gitlfs r conda composer cargo nuget conan}; do
 	"scenario_$s"
 done
 exit $FAILED

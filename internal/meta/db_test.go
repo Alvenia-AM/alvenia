@@ -257,22 +257,45 @@ func TestChildrenListsOneLevelFoldersFirst(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// First is checked apart: when the first asset at or under each entry was stored.
+	first := func(entry string) time.Time {
+		var earliest time.Time
+		for _, p := range []string{"readme", "org/a/1.jar", "org/a/2.jar", "org/b.txt", "orga"} {
+			if p != entry && !strings.HasPrefix(p, entry+"/") {
+				continue
+			}
+			a, err := db.Asset(ctx, repo.ID, p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if earliest.IsZero() || a.CreatedAt.Before(earliest) {
+				earliest = a.CreatedAt
+			}
+		}
+		return earliest
+	}
+	check := func(prefix string, got []Entry, want []Entry) {
+		t.Helper()
+		for i := range got {
+			if want := first(prefix + got[i].Name); !got[i].First.Equal(want) {
+				t.Errorf("%s%s first stored at %v, want %v", prefix, got[i].Name, got[i].First, want)
+			}
+			got[i].First = time.Time{}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%q = %+v, want %+v", prefix, got, want)
+		}
+	}
 	root, err := db.Children(ctx, repo.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Entry{{Name: "org", Dir: true}, {Name: "orga", Size: 4}, {Name: "readme", Size: 1}}
-	if !slices.Equal(root, want) {
-		t.Errorf("root = %+v, want %+v", root, want)
-	}
+	check("", root, []Entry{{Name: "org", Dir: true}, {Name: "orga", Size: 4}, {Name: "readme", Size: 1}})
 	folder, err := db.Children(ctx, repo.ID, "org/")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = []Entry{{Name: "a", Dir: true}, {Name: "b.txt", Size: 3}}
-	if !slices.Equal(folder, want) {
-		t.Errorf("org/ = %+v, want %+v", folder, want)
-	}
+	check("org/", folder, []Entry{{Name: "a", Dir: true}, {Name: "b.txt", Size: 3}})
 }
 
 func TestSearchAssetsMatchesLiterallyAmongTheGivenRepositories(t *testing.T) {

@@ -18,6 +18,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/format/cargo"
 	"github.com/alvenia-am/alvenia/internal/format/composer"
+	"github.com/alvenia-am/alvenia/internal/format/conan"
 	"github.com/alvenia-am/alvenia/internal/format/conda"
 	"github.com/alvenia-am/alvenia/internal/format/cran"
 	"github.com/alvenia-am/alvenia/internal/format/gomod"
@@ -97,6 +98,7 @@ func serveListener(
 		composer.Format{},
 		cargo.Format{},
 		nuget.Format{},
+		conan.Format{},
 	}
 	srv, err := server.New(live, pool, keys, client, logger, storage, formats...)
 	if err != nil {

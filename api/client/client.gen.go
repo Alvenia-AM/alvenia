@@ -96,6 +96,7 @@ func (e FileBlobStoreType) Valid() bool {
 const (
 	Cargo    Format = "cargo"
 	Composer Format = "composer"
+	Conan    Format = "conan"
 	Conda    Format = "conda"
 	Docker   Format = "docker"
 	Gitlfs   Format = "gitlfs"
@@ -115,6 +116,8 @@ func (e Format) Valid() bool {
 	case Cargo:
 		return true
 	case Composer:
+		return true
+	case Conan:
 		return true
 	case Conda:
 		return true

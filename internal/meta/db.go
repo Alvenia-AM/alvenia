@@ -888,6 +888,8 @@ type Entry struct {
 	Dir  bool
 	// Size is the size of the asset, zero for a folder.
 	Size int64
+	// First is when the asset, or the first asset under the folder, was stored.
+	First time.Time
 }
 
 // Children lists what is directly under prefix ("" or a path ending in "/") in a repository,
@@ -898,8 +900,8 @@ func (db *DB) Children(
 	prefix string,
 ) ([]Entry, error) {
 	rows, err := db.pool.Query(ctx, `SELECT split_part(rest, '/', 1) AS name, strpos(rest, '/') > 0 AS dir,
-			CASE WHEN strpos(rest, '/') > 0 THEN 0 ELSE max(size) END
-		FROM (SELECT substr(path, length($2) + 1) AS rest, size FROM assets
+			CASE WHEN strpos(rest, '/') > 0 THEN 0 ELSE max(size) END AS size, min(created_at) AS first
+		FROM (SELECT substr(path, length($2) + 1) AS rest, size, created_at FROM assets
 			WHERE repository_id = $1 AND left(path, length($2)) = $2) a
 		GROUP BY 1, 2 ORDER BY 2 DESC, 1`, repositoryID, prefix)
 	if err != nil {
@@ -907,7 +909,7 @@ func (db *DB) Children(
 	}
 	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
 		var e Entry
-		err := row.Scan(&e.Name, &e.Dir, &e.Size)
+		err := row.Scan(&e.Name, &e.Dir, &e.Size, &e.First)
 		return e, err
 	})
 	if err != nil {

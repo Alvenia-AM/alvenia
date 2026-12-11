@@ -363,6 +363,19 @@ func (s *Service) Exists(
 	return err == nil, err
 }
 
+// AssetAt returns the asset repo itself holds at path, without opening its content, or ErrNotFound.
+func (s *Service) AssetAt(
+	ctx context.Context,
+	repo meta.Repository,
+	path string,
+) (meta.Asset, error) {
+	a, err := s.db.Asset(ctx, repo.ID, path)
+	if errors.Is(err, meta.ErrNotFound) {
+		return meta.Asset{}, fmt.Errorf("%s in %s: %w", path, repo.Name, ErrNotFound)
+	}
+	return a, err
+}
+
 // Upload is an asset a format stores in a hosted repository.
 type Upload struct {
 	Path        string
