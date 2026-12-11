@@ -102,7 +102,7 @@ func versions(
 }
 
 func TestReadChartTakesTheTopChartYAML(t *testing.T) {
-	c, err := readChart(chartArchive(t, "web", "1.2.3"))
+	c, err := readChart(bytes.NewReader(chartArchive(t, "web", "1.2.3")))
 	if err != nil || c.name != "web" || c.version != "1.2.3" || c.file() != "web-1.2.3.tgz" || c.metadata["appVersion"] != "2.0" {
 		t.Fatalf("readChart = %+v, %v; want web 1.2.3 with its metadata, not the subchart's", c, err)
 	}
@@ -121,7 +121,7 @@ func TestReadChartRefusesWhatIsNotAChart(t *testing.T) {
 		"Chart.yaml alone": tarball(t, map[string]string{"Chart.yaml": "name: web\nversion: 1.0.0\n"}),
 	}
 	for name, b := range cases {
-		if c, err := readChart(b); err == nil {
+		if c, err := readChart(bytes.NewReader(b)); err == nil {
 			t.Errorf("%s: read as %+v, want an error", name, c)
 		}
 	}
@@ -132,7 +132,7 @@ func TestAnArchiveCutInsideItsChartYAMLIsRefused(t *testing.T) {
 	noise := make([]byte, 64<<10)
 	_, _ = rand.Read(noise)
 	whole := tarball(t, map[string]string{"web/Chart.yaml": "name: web\nversion: 1.0.0\ndescription: " + hex.EncodeToString(noise) + "\n"})
-	if c, err := readChart(whole[:len(whole)/2]); err == nil || !strings.Contains(err.Error(), "read Chart.yaml") {
+	if c, err := readChart(bytes.NewReader(whole[:len(whole)/2])); err == nil || !strings.Contains(err.Error(), "read Chart.yaml") {
 		t.Errorf("readChart of a cut archive = %+v, %v; want an error reading the Chart.yaml", c, err)
 	}
 }
@@ -362,7 +362,7 @@ func TestOnlyARegularChartYAMLCounts(t *testing.T) {
 	_ = tw.WriteHeader(&tar.Header{Name: "web/Chart.yaml", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"})
 	_ = tw.Close()
 	_ = gz.Close()
-	if c, err := readChart(b.Bytes()); err == nil {
+	if c, err := readChart(bytes.NewReader(b.Bytes())); err == nil {
 		t.Errorf("a Chart.yaml symlink was read as %+v", c)
 	}
 }

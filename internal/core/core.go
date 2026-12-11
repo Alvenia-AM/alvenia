@@ -160,6 +160,10 @@ func (s *Service) UploadLimit(
 	return limit
 }
 
+func (s *Service) Logger() *slog.Logger {
+	return s.logger
+}
+
 // Formats returns the served formats.
 func (s *Service) Formats() []Format {
 	out := make([]Format, 0, len(s.formats))

@@ -6,7 +6,6 @@ package archive
 
 import (
 	"archive/tar"
-	"bytes"
 	"compress/gzip"
 	"errors"
 	"fmt"
@@ -24,16 +23,28 @@ const (
 
 // TopFile returns the regular file name at the top folder of a gzipped tar, <folder>/<name>.
 func TopFile(
-	gzipped []byte,
+	gzipped io.Reader,
 	name string,
 ) ([]byte, error) {
-	gz, err := gzip.NewReader(bytes.NewReader(gzipped))
+	gz, err := gzip.NewReader(gzipped)
 	if err != nil {
 		return nil, fmt.Errorf("not a gzipped archive: %w", err)
 	}
 	return find(gz, name, func(entry string) bool {
 		top, rest, _ := strings.Cut(entry, "/")
 		return top != "" && rest == name
+	})
+}
+
+// TarFile returns the regular file at path in a tar read from r, already decompressed; an entry and path may
+// both start with ./, as tar writes it.
+func TarFile(
+	r io.Reader,
+	path string,
+) ([]byte, error) {
+	want := strings.TrimPrefix(path, "./")
+	return find(r, want, func(entry string) bool {
+		return strings.TrimPrefix(entry, "./") == want
 	})
 }
 

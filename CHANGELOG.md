@@ -6,6 +6,7 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 
 ### Added
 
+- Conda channels, hosted, proxy (of conda-forge in the quick start) and group: a hosted channel receives `.conda` and `.tar.bz2` packages by PUT at `<subdir>/`, each once, and computes each subdir's `repodata.json` from their `info/index.json`; a proxy passes its remote's repodata on as it is, its compressed forms included; a group streams the repodata of its channels into one.
 - R repositories, hosted, proxy (of CRAN, `https://cloud.r-project.org`, in the quick start) and group, laid out as CRAN is: a hosted repository receives source packages by PUT at `src/contrib/<package>_<version>.tar.gz`, each version once, and computes `PACKAGES` and `PACKAGES.gz` from their `DESCRIPTION`; a group merges the `PACKAGES` of its repositories.
 - Git LFS repositories, hosted and group, at `<repository>/info/lfs`: the batch API and the basic transfer, an object kept only if its content hashes to its name and never replaced; a batch asking to download needs read permission only. The locking API is not served.
 - Go module repositories, hosted, proxy (of `https://proxy.golang.org` in the quick start) and group, for `GOPROXY`: a hosted repository receives a version's `.info`, `.mod` and `.zip` by PUT, once each, the `.info` naming its version and the `.mod` its module, and lists a version once its three files are there; a group lists the versions of all its repositories.

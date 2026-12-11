@@ -82,6 +82,8 @@ func formatIcon(
 		return "brand-git"
 	case "r":
 		return "letter-r"
+	case "conda":
+		return "package"
 	default:
 		return "file"
 	}
@@ -197,6 +199,9 @@ func clientSetup(
 	case "r":
 		s.Install = []snippet{{Title: "~/.Rprofile", Code: "options(repos = c(alvenia = " + strconv.Quote(url) + "))"}}
 		s.Publish = []snippet{{Title: "Shell", Code: "R CMD build mypkg\ncurl -u me --upload-file mypkg_1.0.0.tar.gz " + shellArg(url+"src/contrib/")}}
+	case "conda":
+		s.Install = []snippet{{Title: "~/.condarc", Code: "channels:\n  - " + url + "\nchannel_priority: strict"}}
+		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file mypkg-1.0.0-0.conda " + shellArg(url+"noarch/")}}
 	default:
 		s.Install = []snippet{{Title: "Shell", Code: "curl -u me -O " + shellArg(url+"path/to/file.tar.gz")}}
 		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file file.tar.gz " + shellArg(url+"path/to/file.tar.gz")}}
@@ -246,6 +251,9 @@ func versionSetup(
 			// install.packages takes the newest version a repository lists; the name is quoted twice, for R then
 			// for the shell.
 			out = append(out, snippet{Title: "Shell, newest version", Code: "Rscript -e " + shellArg("install.packages("+strconv.Quote(c.Name)+")")})
+		case "conda":
+			// The version is <version>-<build>: conda pins both with name=version=build.
+			out = appendCommand(out, "conda install", c.Name+"="+strings.Replace(c.Version, "-", "=", 1))
 		}
 	}
 	return append(out, snippet{Title: "This file", Code: "curl -u me -O " + shellArg(download)})
@@ -294,6 +302,7 @@ func guideFormats(
 		{"go", "Go modules"},
 		{"gitlfs", "Git LFS"},
 		{"r", "R"},
+		{"conda", "Conda"},
 		{"raw", "Raw files"},
 	}
 	// The repositories of the examples of a format without public registry, hence without quick start.
