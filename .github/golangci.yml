@@ -38,3 +38,8 @@ linters:
       - path: internal/format/conan/conan\.go
         linters: [gosec]
         text: "G705"
+      # The compact index names each gem's info file by its MD5, which Bundler checks
+      # (https://guides.rubygems.org/rubygems-org-compact-index-api/): a protocol checksum, no secret.
+      - path: internal/format/rubygems/(index|rubygems_test)\.go
+        linters: [gosec]
+        text: "G401|G501"

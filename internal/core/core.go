@@ -204,6 +204,17 @@ func (s *Service) IndexedUnder(
 	return s.db.IndexedAssetsUnder(ctx, repo.ID, prefix)
 }
 
+// IndexedWith returns the entries of repo's index under prefix whose attribute key is value.
+func (s *Service) IndexedWith(
+	ctx context.Context,
+	repo meta.Repository,
+	prefix string,
+	key string,
+	value string,
+) ([]meta.Asset, error) {
+	return s.db.IndexedAssetsWith(ctx, repo.ID, prefix, key, value)
+}
+
 // AssetsUnder returns the assets repo itself holds under prefix, at any depth.
 func (s *Service) AssetsUnder(
 	ctx context.Context,
@@ -449,6 +460,16 @@ func (s *Service) EachLeaf(
 	if err != nil {
 		return err
 	}
+	return s.EachOf(repo, leaves, read)
+}
+
+// EachOf reads leaves, the members Leaves gave for repo, as EachLeaf does, so a caller reading them for many
+// paths fetches them once.
+func (s *Service) EachOf(
+	repo meta.Repository,
+	leaves []meta.Repository,
+	read func(meta.Repository) error,
+) error {
 	var failure error
 	answered := false
 	for _, leaf := range leaves {

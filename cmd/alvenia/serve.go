@@ -30,6 +30,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/format/oci"
 	"github.com/alvenia-am/alvenia/internal/format/pypi"
 	"github.com/alvenia-am/alvenia/internal/format/raw"
+	"github.com/alvenia-am/alvenia/internal/format/rubygems"
 	"github.com/alvenia-am/alvenia/internal/meta"
 	"github.com/alvenia-am/alvenia/internal/server"
 )
@@ -99,6 +100,7 @@ func serveListener(
 		cargo.Format{},
 		nuget.Format{},
 		conan.Format{},
+		rubygems.Format{},
 	}
 	srv, err := server.New(live, pool, keys, client, logger, storage, formats...)
 	if err != nil {

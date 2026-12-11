@@ -6,6 +6,7 @@ import (
 	"html"
 	"net"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -92,6 +93,8 @@ func formatIcon(
 		return "brand-c-sharp"
 	case "conan":
 		return "package"
+	case "rubygems":
+		return "diamond"
 	default:
 		return "file"
 	}
@@ -239,6 +242,12 @@ func clientSetup(
 		// Conan logs in once and sends back the token it gets: Alvenia hands back the token given as password.
 		s.Install = []snippet{{Title: "Shell", Code: "conan remote add alvenia " + shellArg(url) + "\nconan remote login alvenia me -p alv_..."}}
 		s.Publish = []snippet{{Title: "Shell", Code: "conan upload 'mylib/1.0' -r alvenia"}}
+	case "rubygems":
+		s.Install = []snippet{
+			{Title: "Gemfile", Code: "source " + strconv.Quote(url)},
+			{Title: "Shell", Code: "bundle config set --global " + shellArg(url) + " me:alv_..."},
+		}
+		s.Publish = []snippet{{Title: "Shell", Code: "GEM_HOST_API_KEY=alv_... gem push mygem-1.0.0.gem --host " + shellArg(url)}}
 	default:
 		s.Install = []snippet{{Title: "Shell", Code: "curl -u me -O " + shellArg(url+"path/to/file.tar.gz")}}
 		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file file.tar.gz " + shellArg(url+"path/to/file.tar.gz")}}
@@ -301,12 +310,11 @@ func versionSetup(
 			}
 			out = appendCommand(out, command, c.Name+"@"+c.Version)
 		case "nuget":
-			// Neither operand may read as an option.
-			if !strings.HasPrefix(c.Name, "-") && !strings.HasPrefix(c.Version, "-") {
-				out = append(out, snippet{Title: "Shell", Code: "dotnet add package " + shellArg(c.Name) + " --version " + shellArg(c.Version)})
-			}
+			out = appendVersioned(out, "dotnet add package", c.Name, c.Version)
 		case "conan":
 			out = appendCommand(out, "conan install --requires", c.Name+"/"+c.Version)
+		case "rubygems":
+			out = appendVersioned(out, "bundle add", c.Name, c.Version)
 		}
 	}
 	return append(out, snippet{Title: "This file", Code: "curl -u me -O " + shellArg(download)})
@@ -320,17 +328,40 @@ func imagePrefix(
 	return host + "/" + repo.QualifiedName()
 }
 
-// appendCommand adds "command operand" to snippets, unless the operand would read as an option:
-// quoting cannot stop a published name such as "--index-url=..." from changing what the command does.
+// readsAsOption reports whether a published value would read as an option of a command: quoting cannot stop a
+// name such as "--index-url=..." from changing what the command does.
+func readsAsOption(
+	values ...string,
+) bool {
+	return slices.ContainsFunc(values, func(v string) bool {
+		return strings.HasPrefix(v, "-")
+	})
+}
+
+// appendCommand adds "command operand" to snippets, unless the operand would read as an option.
 func appendCommand(
 	snippets []snippet,
 	command string,
 	operand string,
 ) []snippet {
-	if strings.HasPrefix(operand, "-") {
+	if readsAsOption(operand) {
 		return snippets
 	}
 	return append(snippets, snippet{Title: "Shell", Code: command + " " + shellArg(operand)})
+}
+
+// appendVersioned adds "command name --version version" to snippets, unless either would read as an option, as
+// appendCommand does.
+func appendVersioned(
+	snippets []snippet,
+	command string,
+	name string,
+	version string,
+) []snippet {
+	if readsAsOption(name, version) {
+		return snippets
+	}
+	return append(snippets, snippet{Title: "Shell", Code: command + " " + shellArg(name) + " --version " + shellArg(version)})
 }
 
 // guideFormat is one tab of the guide: the setup of a format, on example repository names.
@@ -360,6 +391,7 @@ func guideFormats(
 		{"cargo", "Cargo"},
 		{"nuget", "NuGet"},
 		{"conan", "Conan"},
+		{"rubygems", "RubyGems"},
 		{"raw", "Raw files"},
 	}
 	// The repositories of the examples of a format without public registry, hence without quick start.
