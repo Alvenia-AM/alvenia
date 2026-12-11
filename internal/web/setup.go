@@ -6,6 +6,7 @@ import (
 	"html"
 	"net"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/alvenia-am/alvenia/internal/admin"
@@ -79,6 +80,8 @@ func formatIcon(
 		return "brand-golang"
 	case "gitlfs":
 		return "brand-git"
+	case "r":
+		return "letter-r"
 	default:
 		return "file"
 	}
@@ -191,6 +194,9 @@ func clientSetup(
 		lfsConfig := snippet{Title: ".lfsconfig", Code: "[lfs]\n\turl = " + url + "info/lfs"}
 		s.Install = []snippet{lfsConfig}
 		s.Publish = []snippet{lfsConfig, {Title: "Shell", Code: "git lfs install\ngit lfs track '*.psd'\ngit add .gitattributes .lfsconfig\ngit push"}}
+	case "r":
+		s.Install = []snippet{{Title: "~/.Rprofile", Code: "options(repos = c(alvenia = " + strconv.Quote(url) + "))"}}
+		s.Publish = []snippet{{Title: "Shell", Code: "R CMD build mypkg\ncurl -u me --upload-file mypkg_1.0.0.tar.gz " + shellArg(url+"src/contrib/")}}
 	default:
 		s.Install = []snippet{{Title: "Shell", Code: "curl -u me -O " + shellArg(url+"path/to/file.tar.gz")}}
 		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file file.tar.gz " + shellArg(url+"path/to/file.tar.gz")}}
@@ -236,6 +242,10 @@ func versionSetup(
 			out = append(out, snippet{Title: "Shell", Code: "helm pull " + shellArg("alvenia/"+c.Name) + " --version " + shellArg(c.Version)})
 		case "go":
 			out = appendCommand(out, "go get", c.Name+"@"+c.Version)
+		case "r":
+			// install.packages takes the newest version a repository lists; the name is quoted twice, for R then
+			// for the shell.
+			out = append(out, snippet{Title: "Shell, newest version", Code: "Rscript -e " + shellArg("install.packages("+strconv.Quote(c.Name)+")")})
 		}
 	}
 	return append(out, snippet{Title: "This file", Code: "curl -u me -O " + shellArg(download)})
@@ -283,6 +293,7 @@ func guideFormats(
 		{"helm", "Helm"},
 		{"go", "Go modules"},
 		{"gitlfs", "Git LFS"},
+		{"r", "R"},
 		{"raw", "Raw files"},
 	}
 	// The repositories of the examples of a format without public registry, hence without quick start.

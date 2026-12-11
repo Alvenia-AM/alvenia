@@ -101,6 +101,7 @@ const (
 	Maven2 Format = "maven2"
 	Npm    Format = "npm"
 	Pypi   Format = "pypi"
+	R      Format = "r"
 	Raw    Format = "raw"
 )
 
@@ -120,6 +121,8 @@ func (e Format) Valid() bool {
 	case Npm:
 		return true
 	case Pypi:
+		return true
+	case R:
 		return true
 	case Raw:
 		return true

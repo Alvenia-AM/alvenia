@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: EUPL-1.2
-# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git and git-lfs) against a fresh Alvenia in containers.
-# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs]   (all scenarios without argument)
-# Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org, charts.jetstack.io and proxy.golang.org.
+# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs and R) against a fresh Alvenia in containers.
+# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs] [r]   (all scenarios without argument)
+# Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org, charts.jetstack.io, proxy.golang.org and CRAN.
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -158,8 +158,20 @@ scenario_gitlfs() {
 	if docker run --rm --network "$NET" -e DEBIAN_FRONTEND=noninteractive debian:trixie-slim sh -c "$script"; then pass gitlfs; else fail gitlfs; fi
 }
 
+scenario_r() {
+	repositories r r https://cloud.r-project.org
+	mkdir -p "$WORK/hello/R"
+	printf 'Package: hello\nTitle: Says Hello\nVersion: 1.0.0\nDescription: Says hello.\nLicense: EUPL-1.2\nAuthor: CI\nMaintainer: CI <ci@example.org>\n' >"$WORK/hello/DESCRIPTION"
+	echo 'export(hello)' >"$WORK/hello/NAMESPACE"
+	echo 'hello <- function() "hello from alvenia"' >"$WORK/hello/R/hello.R"
+	repos="http://admin:$PASSWORD@$SERVER:8081/repository/$ORG/r-all/"
+	install="install.packages(c('hello', 'praise'), repos = '$repos', lib = '/tmp/lib', quiet = TRUE); library(hello, lib.loc = '/tmp/lib'); library(praise, lib.loc = '/tmp/lib'); cat(hello())"
+	upload="-sf -u admin:$PASSWORD -T hello_1.0.0.tar.gz $URL/repository/$ORG/r-hosted/src/contrib/"
+	if on r-base:4.6.2 R CMD build hello >/dev/null && on curlimages/curl:8.11.1 $upload >/dev/null && ! on curlimages/curl:8.11.1 $upload >/dev/null 2>&1 && [ "$(on r-base:4.6.2 sh -c "mkdir -p /tmp/lib && Rscript -e \"$install\"" 2>/dev/null)" = "hello from alvenia" ]; then pass r; else fail r; fi
+}
+
 start
-for s in ${*:-raw maven npm docker pypi helm go gitlfs}; do
+for s in ${*:-raw maven npm docker pypi helm go gitlfs r}; do
 	"scenario_$s"
 done
 exit $FAILED
