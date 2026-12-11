@@ -39,6 +39,8 @@ type UI struct {
 	hub    *live.Hub
 	logger *slog.Logger
 	pages  map[string]*template.Template
+	// groups reports whether a format offers groups.
+	groups func(string) bool
 }
 
 // New parses the embedded templates; a parse error is a build defect, caught by the tests.
@@ -48,6 +50,7 @@ func New(
 	authn *auth.Service,
 	hub *live.Hub,
 	logger *slog.Logger,
+	groups func(string) bool,
 ) (*UI, error) {
 	pages := map[string]*template.Template{}
 	for _, name := range []string{"repositories", "browse", "asset", "search", "guide", "login", "error"} {
@@ -57,7 +60,7 @@ func New(
 		}
 		pages[name] = t
 	}
-	return &UI{db: db, auth: authn, hub: hub, logger: logger, pages: pages}, nil
+	return &UI{db: db, auth: authn, hub: hub, logger: logger, pages: pages, groups: groups}, nil
 }
 
 // parsePage parses one page over the shared layout and partials, and the frames it is drawn in.

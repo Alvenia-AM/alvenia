@@ -146,6 +146,63 @@ func TestSaveAssetReplacesThePathAndRecordsTheBlob(t *testing.T) {
 	}
 }
 
+func TestTheStateOfAnIndexChangesWithEveryEntryAddedDeletedOrReplaced(t *testing.T) {
+	db, bs, org := newDB(t)
+	ctx := context.Background()
+	repo, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "h", Format: "apt", Type: Hosted, BlobStoreID: bs.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(path string, content string, attributes string) {
+		t.Helper()
+		in := AssetInput{Repository: repo, Path: path, Blob: blob.Info{Digest: digest(content), Size: 1}, ContentType: "x"}
+		if attributes != "" {
+			in.Attributes = []byte(attributes)
+		}
+		if _, err := db.SaveAsset(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	states := map[string]string{}
+	state := func(step string) {
+		t.Helper()
+		s, err := db.IndexedState(ctx, repo.ID, "pool/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for earlier, seen := range states {
+			if seen == s {
+				t.Errorf("the state after %s is the one after %s: %s", step, earlier, s)
+			}
+		}
+		states[step] = s
+	}
+	state("nothing")
+	save("pool/a.deb", "a", `{"n": 1}`)
+	state("an addition")
+	save("pool/b.deb", "b", `{"n": 2}`)
+	state("a second addition")
+	if err := db.DeleteAsset(ctx, repo.ID, "pool/a.deb"); err != nil {
+		t.Fatal(err)
+	}
+	state("a deletion")
+	// Replaced in place, as a save without New does.
+	save("pool/b.deb", "c", `{"n": 3}`)
+	state("a replacement")
+	if err := db.DeleteAsset(ctx, repo.ID, "pool/b.deb"); err != nil {
+		t.Fatal(err)
+	}
+	save("pool/a.deb", "a", `{"n": 1}`)
+	state("a deletion and an addition")
+	// An entry out of the prefix or of no attributes is no entry of the index.
+	before := states["a deletion and an addition"]
+	save("other/x", "x", `{}`)
+	save("pool/raw", "r", "")
+	if s, _ := db.IndexedState(ctx, repo.ID, "pool/"); s != before {
+		t.Errorf("an asset out of the index changed its state: %s, then %s", before, s)
+	}
+}
+
 func TestDeletingTheLastAssetOfAComponentDeletesIt(t *testing.T) {
 	db, bs, org := newDB(t)
 	ctx := context.Background()

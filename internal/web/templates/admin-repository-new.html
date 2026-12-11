@@ -31,7 +31,7 @@ SPDX-License-Identifier: EUPL-1.2
 {{else if not .Type}}
 <h3>Select the type of the {{.Format}} repository</h3>
 <div class="row row-cards">
-	{{range types}}
+	{{range .Types}}
 	<div class="col-md-4">
 		<a class="card card-link card-link-pop h-100" href="/admin/{{$.Org.Slug}}/create/repository?format={{$.Data.Format}}&amp;type={{.Name}}">
 			<div class="card-body">
@@ -49,11 +49,16 @@ SPDX-License-Identifier: EUPL-1.2
 <form class="card mt-4" id="quick-start" method="post" action="/admin/{{$.Org.Slug}}/starter">
 	<input type="hidden" name="format" value="{{$.Data.Format}}">
 	<div class="card-body">
+		{{if .Group}}
 		<h3 class="card-title">{{template "icon" "rocket"}} Or all three at once</h3>
 		<p class="text-secondary">A hosted repository <strong>{{.Hosted}}</strong> for what you publish, a proxy <strong>{{.Proxy}}</strong> of the public registry, and a group <strong>{{.Group}}</strong> of both: the URL to give your clients.</p>
+		{{else}}
+		<h3 class="card-title">{{template "icon" "rocket"}} Or both at once</h3>
+		<p class="text-secondary">A hosted repository <strong>{{.Hosted}}</strong> for what you publish and a proxy <strong>{{.Proxy}}</strong> of the public registry: {{$.Data.Format}} offers no group, so clients list both as sources.</p>
+		{{end}}
 		<div class="row g-2 align-items-end">
 			<div class="col-md-4"><label class="form-label" for="starter-blob-store">Blob store</label><select class="form-select" id="starter-blob-store" name="blob_store">{{range $.Data.BlobStores}}<option>{{.Name}}</option>{{end}}</select></div>
-			<div class="col-md-auto"><button type="submit" class="btn btn-outline-primary">{{template "icon" "rocket"}} Create the three repositories</button></div>
+			<div class="col-md-auto"><button type="submit" class="btn btn-outline-primary">{{template "icon" "rocket"}} Create the {{if .Group}}three{{else}}two{{end}} repositories</button></div>
 		</div>
 	</div>
 </form>

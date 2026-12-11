@@ -254,7 +254,7 @@ func (u *UI) guide(
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
-	u.render(w, r, http.StatusOK, "guide", guideFormats(core.BaseURL(r)))
+	u.render(w, r, http.StatusOK, "guide", guideFormats(core.BaseURL(r), u.groups))
 }
 
 type loginData struct {

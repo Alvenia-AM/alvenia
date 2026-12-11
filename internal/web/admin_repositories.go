@@ -115,6 +115,8 @@ type newRepositoryData struct {
 	UploadLimit int64
 	// Signs is true when the repository to create signs its indexes, so takes a signing key.
 	Signs bool
+	// Types are those the format offers.
+	Types []typeInfo
 	// Form is what a refused form sent, shown again so nothing is typed twice.
 	Form url.Values
 }
@@ -137,8 +139,13 @@ func (a *Admin) loadNewRepository(
 		return nil, err
 	}
 	data.BlobStores = stores
+	for _, info := range repositoryTypes {
+		if info.Name != meta.Group || a.rules.Groups(format) {
+			data.Types = append(data.Types, info)
+		}
+	}
 	t := meta.RepositoryType(r.FormValue("type"))
-	if slices.ContainsFunc(repositoryTypes, func(info typeInfo) bool {
+	if slices.ContainsFunc(data.Types, func(info typeInfo) bool {
 		return info.Name == t
 	}) {
 		data.Type = t
@@ -232,8 +239,13 @@ func (a *Admin) createStarterSet(
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
-	_, err := a.rules.CreateStarterSet(r.Context(), org(r).ID, r.PostFormValue("format"), r.PostFormValue("blob_store"))
-	a.answer(w, r, err, repositoriesOf(r), "starter", "admin-repository-new", a.loadNewRepository)
+	last, err := a.rules.CreateStarterSet(r.Context(), org(r).ID, r.PostFormValue("format"), r.PostFormValue("blob_store"))
+	// The last repository created is the group, or the proxy of a format without group.
+	done := "starter"
+	if err == nil && last.Type == meta.Proxy {
+		done = "pair"
+	}
+	a.answer(w, r, err, repositoriesOf(r), done, "admin-repository-new", a.loadNewRepository)
 }
 
 type repositoryData struct {

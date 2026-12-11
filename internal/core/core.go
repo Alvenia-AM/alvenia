@@ -24,6 +24,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +34,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/blob"
 	"github.com/alvenia-am/alvenia/internal/meta"
 	"github.com/alvenia-am/alvenia/internal/signing"
+	"github.com/alvenia-am/alvenia/internal/snapshot"
 )
 
 var (
@@ -99,6 +101,12 @@ type Signer interface {
 	SignsIndexes()
 }
 
+// Ungrouped is implemented by a format that offers no group (APT, Yum): a group would recompute and sign the
+// whole of its members' indexes, a distribution's hundreds of MB, at every change of one.
+type Ungrouped interface {
+	Ungrouped()
+}
+
 // Fronted is implemented by a format whose clients require routes outside RoutePrefix.
 type Fronted interface {
 	Front(svc *Service) (prefix string, h http.Handler)
@@ -124,6 +132,8 @@ type Service struct {
 	mu      sync.Mutex
 	stores  map[int64]blob.Store
 	fetches singleflight.Group
+	// snapshots keeps the indexes formats compute from the database, for every format of this service.
+	snapshots *snapshot.Cache
 }
 
 // NewService serves the given formats behind authz; client fetches from proxy remotes.
@@ -139,14 +149,72 @@ func NewService(
 		byName[f.Name()] = f
 	}
 	return &Service{
-		db:      db,
-		authz:   authz,
-		client:  client,
-		logger:  logger,
-		formats: byName,
-		now:     time.Now,
-		stores:  map[int64]blob.Store{},
+		db:        db,
+		authz:     authz,
+		client:    client,
+		logger:    logger,
+		formats:   byName,
+		now:       time.Now,
+		stores:    map[int64]blob.Store{},
+		snapshots: snapshot.New(),
 	}
+}
+
+// Snapshot returns the set of files a format computes for the index named name of repo, a hosted repository
+// whose entries make its state, computing it with compute once per state of the entries under prefix; name
+// stands for its prefix, as each format derives one from the other. compute serves every caller waiting for
+// the same state: it is given a context no caller's cancellation ends.
+func (s *Service) Snapshot(
+	ctx context.Context,
+	repo meta.Repository,
+	name string,
+	prefix string,
+	compute func(context.Context) (snapshot.Set, error),
+) (snapshot.Set, error) {
+	// A group's state would not follow its members': its index is not one of its entries.
+	if repo.Type != meta.Hosted {
+		return nil, fmt.Errorf("the index %s of %s, a %s repository: %w", name, repo.Name, repo.Type, ErrReadOnly)
+	}
+	state, err := s.IndexedState(ctx, repo, prefix)
+	if err != nil {
+		return nil, err
+	}
+	return s.snapshots.Get(ctx, snapshotKey(repo, name), state, func() (snapshot.Set, bool, error) {
+		detached := context.WithoutCancel(ctx)
+		set, err := compute(detached)
+		if err != nil {
+			return nil, false, err
+		}
+		// Entries that changed while it was computed make a set of a later state: served, not kept as this one.
+		after, err := s.IndexedState(detached, repo, prefix)
+		if err != nil {
+			s.logger.Warn("read the state of an index again", "repository", repo.Name, "index", name, "error", err)
+		}
+		return set, err == nil && after == state, nil
+	})
+}
+
+// SnapshotFile returns a file of the states of repo's index name that this instance still keeps, by its SHA-256
+// in hex.
+func (s *Service) SnapshotFile(
+	repo meta.Repository,
+	name string,
+	digest string,
+) ([]byte, bool) {
+	for _, files := range s.snapshots.Files(snapshotKey(repo, name)) {
+		if data, ok := files[digest]; ok {
+			return data, true
+		}
+	}
+	return nil, false
+}
+
+// snapshotKey names repo's index name, its format first.
+func snapshotKey(
+	repo meta.Repository,
+	name string,
+) string {
+	return repo.Format + "/" + strconv.FormatInt(repo.ID, 10) + "/" + name
 }
 
 // UploadLimit is the size an upload to repo may reach: its own limit, else its format's default, capped by the
@@ -211,6 +279,15 @@ func (s *Service) IndexedUnder(
 	return s.db.IndexedAssetsUnder(ctx, repo.ID, prefix)
 }
 
+// IndexedState names the state of repo's index under prefix, which changes with every entry added or deleted.
+func (s *Service) IndexedState(
+	ctx context.Context,
+	repo meta.Repository,
+	prefix string,
+) (string, error) {
+	return s.db.IndexedState(ctx, repo.ID, prefix)
+}
+
 // IndexedWith returns the entries of repo's index under prefix whose attribute key is value.
 func (s *Service) IndexedWith(
 	ctx context.Context,
@@ -237,6 +314,15 @@ func (s *Service) HasFormat(
 ) bool {
 	_, ok := s.formats[name]
 	return ok
+}
+
+// Groups reports whether the format named format offers groups: all do but an Ungrouped one this instance
+// serves, so a format it does not know counts as grouped.
+func (s *Service) Groups(
+	format string,
+) bool {
+	_, ungrouped := s.formats[format].(Ungrouped)
+	return !ungrouped
 }
 
 // Signs reports whether repo signs its indexes: a hosted or group repository of a Signer format.

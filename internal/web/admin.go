@@ -143,6 +143,7 @@ var doneMessages = map[string]string{
 	"permission": "Permission saved.",
 	"stranded":   "Sharing saved. Some repositories still store here without leave: see below.",
 	"starter":    "Hosted, proxy and group repositories created.",
+	"pair":       "Hosted and proxy repositories created.",
 	"revoked":    "Token revoked.",
 }
 

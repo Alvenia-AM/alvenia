@@ -50,7 +50,7 @@ func New(
 	svc.UploadCeiling = storage.MaxUpload
 	adm := admin.New(db, authn, svc, storage)
 	hub := live.NewHub()
-	ui, err := web.New(db, authn, hub, logger)
+	ui, err := web.New(db, authn, hub, logger, svc.Groups)
 	if err != nil {
 		return nil, err
 	}

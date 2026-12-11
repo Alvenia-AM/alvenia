@@ -664,6 +664,24 @@ func (db *DB) IndexedAssetsUnder(
 	return assets, nil
 }
 
+// IndexedState names the state of a repository's index under prefix: its entries' count, largest and summed IDs,
+// and the latest time one was written, which a replacement in place moves.
+func (db *DB) IndexedState(
+	ctx context.Context,
+	repositoryID int64,
+	prefix string,
+) (string, error) {
+	var count, largest, sum, written int64
+	err := db.pool.QueryRow(ctx, `SELECT count(*), coalesce(max(id), 0), coalesce(sum(id), 0),
+			coalesce((extract(epoch FROM max(verified_at)) * 1000000)::bigint, 0) FROM assets
+		WHERE repository_id = $1 AND left(path, length($2)) = $2 AND attributes IS NOT NULL`, repositoryID, prefix).
+		Scan(&count, &largest, &sum, &written)
+	if err != nil {
+		return "", fmt.Errorf("read the state of the index under %s: %w", prefix, err)
+	}
+	return fmt.Sprintf("%d-%d-%d-%d", count, largest, sum, written), nil
+}
+
 // IndexedAssetsWith returns the assets of a repository under prefix whose attributes give key the value value,
 // for a format whose paths do not single out what it looks for.
 func (db *DB) IndexedAssetsWith(

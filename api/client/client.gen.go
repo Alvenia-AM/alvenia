@@ -94,6 +94,7 @@ func (e FileBlobStoreType) Valid() bool {
 
 // Defines values for Format.
 const (
+	Apt      Format = "apt"
 	Cargo    Format = "cargo"
 	Composer Format = "composer"
 	Conan    Format = "conan"
@@ -114,6 +115,8 @@ const (
 // Valid indicates whether the value is a known member of the Format enum.
 func (e Format) Valid() bool {
 	switch e {
+	case Apt:
+		return true
 	case Cargo:
 		return true
 	case Composer:
@@ -1647,7 +1650,7 @@ type ClientInterface interface {
 
 	// AddSigningKeyWithBody Give a repository that signs its indexes a new signing key.
 	//
-	// The key provided, or one generated. The key it replaces signs on for transition_days, a periodic rotation letting clients import the new key; with none, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
+	// The new key, provided or generated, becomes the current key. With transition_days, the key it replaces still signs for that many days, so clients can import the new one in a planned rotation. Without, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -1656,7 +1659,7 @@ type ClientInterface interface {
 
 	// AddSigningKey Give a repository that signs its indexes a new signing key.
 	//
-	// The key provided, or one generated. The key it replaces signs on for transition_days, a periodic rotation letting clients import the new key; with none, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
+	// The new key, provided or generated, becomes the current key. With transition_days, the key it replaces still signs for that many days, so clients can import the new one in a planned rotation. Without, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -2369,7 +2372,7 @@ func (c *Client) GrantPermission(ctx context.Context, org OrganizationSlug, name
 
 // AddSigningKeyWithBody Give a repository that signs its indexes a new signing key.
 //
-// The key provided, or one generated. The key it replaces signs on for transition_days, a periodic rotation letting clients import the new key; with none, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
+// The new key, provided or generated, becomes the current key. With transition_days, the key it replaces still signs for that many days, so clients can import the new one in a planned rotation. Without, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
 //
 // Takes any type of body and a specified content type.
 //
@@ -2388,7 +2391,7 @@ func (c *Client) AddSigningKeyWithBody(ctx context.Context, org OrganizationSlug
 
 // AddSigningKey Give a repository that signs its indexes a new signing key.
 //
-// The key provided, or one generated. The key it replaces signs on for transition_days, a periodic rotation letting clients import the new key; with none, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
+// The new key, provided or generated, becomes the current key. With transition_days, the key it replaces still signs for that many days, so clients can import the new one in a planned rotation. Without, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -4289,7 +4292,7 @@ type ClientWithResponsesInterface interface {
 
 	// AddSigningKeyWithBodyWithResponse Give a repository that signs its indexes a new signing key.
 	//
-	// The key provided, or one generated. The key it replaces signs on for transition_days, a periodic rotation letting clients import the new key; with none, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
+	// The new key, provided or generated, becomes the current key. With transition_days, the key it replaces still signs for that many days, so clients can import the new one in a planned rotation. Without, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -4298,7 +4301,7 @@ type ClientWithResponsesInterface interface {
 
 	// AddSigningKeyWithResponse Give a repository that signs its indexes a new signing key.
 	//
-	// The key provided, or one generated. The key it replaces signs on for transition_days, a periodic rotation letting clients import the new key; with none, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
+	// The new key, provided or generated, becomes the current key. With transition_days, the key it replaces still signs for that many days, so clients can import the new one in a planned rotation. Without, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -7331,7 +7334,7 @@ func (c *ClientWithResponses) GrantPermissionWithResponse(ctx context.Context, o
 
 // AddSigningKeyWithBodyWithResponse Give a repository that signs its indexes a new signing key.
 //
-// The key provided, or one generated. The key it replaces signs on for transition_days, a periodic rotation letting clients import the new key; with none, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
+// The new key, provided or generated, becomes the current key. With transition_days, the key it replaces still signs for that many days, so clients can import the new one in a planned rotation. Without, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -7346,7 +7349,7 @@ func (c *ClientWithResponses) AddSigningKeyWithBodyWithResponse(ctx context.Cont
 
 // AddSigningKeyWithResponse Give a repository that signs its indexes a new signing key.
 //
-// The key provided, or one generated. The key it replaces signs on for transition_days, a periodic rotation letting clients import the new key; with none, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
+// The new key, provided or generated, becomes the current key. With transition_days, the key it replaces still signs for that many days, so clients can import the new one in a planned rotation. Without, as after a leak, every older key is dropped at once. Clients import the keys from public.key in the repository.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

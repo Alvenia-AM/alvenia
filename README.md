@@ -276,6 +276,12 @@ RubyGems, with the group as the source of a Gemfile, for Bundler by the compact 
 bundle config set --global https://repo.example.org/repository/default/rubygems-all/ me:alv_... && GEM_HOST_API_KEY=alv_... gem push mygem-1.0.0.gem --host https://repo.example.org/repository/default/rubygems-hosted
 ```
 
+APT, hosted and proxy, with no group: a group would recompute and sign the whole of a distribution such as Debian's, hundreds of MB, at every change of a member, so clients list the hosted repository and the proxy as two sources. A `.deb` is sent by PUT with its distribution, and its component when not `main`; the hosted repository files it under `pool/`, computes `InRelease`, `Release` and the `Packages` lists from the packages it holds, and signs them with its key, served at `public.key`. A proxy passes its remote's indexes and signatures on, checked with the remote's own key. An `auth.conf` line without its scheme matches https only:
+
+```sh
+curl -u me --upload-file hello_1.0-1_amd64.deb 'https://repo.example.org/repository/default/apt-hosted/hello_1.0-1_amd64.deb?distribution=bookworm' && curl -fsSL -u me https://repo.example.org/repository/default/apt-hosted/public.key | sudo gpg --dearmor -o /usr/share/keyrings/alvenia.gpg && echo 'machine https://repo.example.org/repository/default/ login me password alv_...' | sudo tee /etc/apt/auth.conf.d/alvenia.conf && printf 'Types: deb\nURIs: https://repo.example.org/repository/default/apt-hosted/\nSuites: bookworm\nComponents: main\nSigned-By: /usr/share/keyrings/alvenia.gpg\n' | sudo tee /etc/apt/sources.list.d/alvenia.sources && sudo apt-get update
+```
+
 ## Developing
 
 The [dev stack](docker/dev-stack/README.md) runs the whole application locally with docker compose. Go is run from its image; the database tests need a PostgreSQL and are skipped without `TEST_DATABASE_URL`. They use the dev stack's, each test in a throwaway schema, with `POSTGRES_PASSWORD` as set in `docker/dev-stack/.env`.
