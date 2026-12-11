@@ -20,6 +20,7 @@ Each format has three kinds of repositories: **hosted** (what you publish), **pr
 | conda    | conda, mamba, curl    | `/repository/<org>/<name>/` (a channel)      |
 | composer | composer, curl        | `/repository/<org>/<name>/`                  |
 | cargo    | cargo                 | `sparse+/repository/<org>/<name>/`           |
+| nuget    | dotnet, nuget         | `/repository/<org>/<name>/index.json`        |
 
 One instance serves several **organizations**, arranged in a tree (a ministry, its directorates, their services), each with its own repositories, blob stores, members and administrators; an installation starts with one, `default`, administered by the account `create-admin` makes, and every repository address names its organization. The **platform administrator** creates the organizations, manages the accounts and names each organization's administrators, but reaches no repository nor blob store of an organization they are not a member of. An **organization administrator** manages its repositories, blob stores, members and permissions, and those of every organization below it. A blob store serves the repositories of its organization and, when the organization shares it, of every organization below or of those it chooses and the ones under them; of two with one name, the nearest serves. Withdrawing a share leaves the repositories already in the blob store working, and names them. A member reaches the repositories a permission or anonymous read opens to them. A token is issued for one organization and reaches it and those below it only.
 
@@ -253,6 +254,12 @@ registry = "sparse+https://repo.example.org/repository/default/cargo-all/"
 cargo login --registry alvenia && cargo publish --registry alvenia
 ```
 
+NuGet, by the V3 protocol, with the group as a package source; `dotnet nuget push` sends a version to a hosted feed once, its token as the API key, and the version lists are computed from the pushed packages. Searching, unlisting and deleting are not served:
+
+```sh
+dotnet nuget add source https://repo.example.org/repository/default/nuget-all/index.json --name alvenia --username me --password alv_... && dotnet nuget push MyLib.1.0.0.nupkg --source https://repo.example.org/repository/default/nuget-hosted/index.json --api-key alv_...
+```
+
 ## Developing
 
 The [dev stack](docker/dev-stack/README.md) runs the whole application locally with docker compose. Go is run from its image; the database tests need a PostgreSQL and are skipped without `TEST_DATABASE_URL`. They use the dev stack's, each test in a throwaway schema, with `POSTGRES_PASSWORD` as set in `docker/dev-stack/.env`.
@@ -261,7 +268,7 @@ The [dev stack](docker/dev-stack/README.md) runs the whole application locally w
 docker run --rm --network host -u "$(id -u):$(id -g)" -e HOME=/tmp -e TEST_DATABASE_URL="postgres://alvenia:$POSTGRES_PASSWORD@127.0.0.1:55433/alvenia?sslmode=disable" -v "$PWD:/src" -w /src golang:1.27 go test -race ./...
 ```
 
-A change of the API starts in `api/openapi.yaml`; `go generate ./...` then regenerates the server interface (`internal/api/openapi.gen.go`) and the client (`api/client/client.gen.go`), and the compiler points at every handler left to adapt. `test/clients/run.sh` runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R, conda, composer and cargo) against a fresh server in containers; it needs Docker and Internet access. The browser script of the web interface is tested in a simulated DOM (jsdom) with Node: `docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/repo" -w /repo/test/js node:26-alpine sh -c 'npm ci --ignore-scripts && npm test'`. The linters run with `golangci-lint run --config .github/golangci.yml ./...`. On every push and pull request, the CI checks that the module is tidy, runs go vet, golangci-lint, checks that the generated code matches the API contract, lints the contract and refuses a breaking change of it, runs the tests with the race detector against PostgreSQL 17, the browser script tests and govulncheck, checks that every file declares its licence ([REUSE](https://reuse.software)) and that every dependency is under a licence the EUPL can include, then runs the SonarQube Cloud analysis. Dependencies, actions and base images are pinned and kept up to date by Renovate.
+A change of the API starts in `api/openapi.yaml`; `go generate ./...` then regenerates the server interface (`internal/api/openapi.gen.go`) and the client (`api/client/client.gen.go`), and the compiler points at every handler left to adapt. `test/clients/run.sh` runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R, conda, composer, cargo and dotnet) against a fresh server in containers; it needs Docker and Internet access. The browser script of the web interface is tested in a simulated DOM (jsdom) with Node: `docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/repo" -w /repo/test/js node:26-alpine sh -c 'npm ci --ignore-scripts && npm test'`. The linters run with `golangci-lint run --config .github/golangci.yml ./...`. On every push and pull request, the CI checks that the module is tidy, runs go vet, golangci-lint, checks that the generated code matches the API contract, lints the contract and refuses a breaking change of it, runs the tests with the race detector against PostgreSQL 17, the browser script tests and govulncheck, checks that every file declares its licence ([REUSE](https://reuse.software)) and that every dependency is under a licence the EUPL can include, then runs the SonarQube Cloud analysis. Dependencies, actions and base images are pinned and kept up to date by Renovate.
 
 Contributions are welcome: see [CONTRIBUTING.md](.github/CONTRIBUTING.md).
 

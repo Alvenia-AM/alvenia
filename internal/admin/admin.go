@@ -534,6 +534,7 @@ var starters = map[string]starter{
 	"conda":    {prefix: "conda", remote: "https://conda.anaconda.org/conda-forge"},
 	"composer": {prefix: "composer", remote: "https://repo.packagist.org"},
 	"cargo":    {prefix: "cargo", remote: "https://index.crates.io"},
+	"nuget":    {prefix: "nuget", remote: "https://api.nuget.org/v3/index.json"},
 }
 
 // StarterNames are the repositories a starter set creates for a format.

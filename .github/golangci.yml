@@ -26,3 +26,9 @@ linters:
       - path: internal/format/pypi/(pypi|simple)\.go
         linters: [gosec]
         text: "G710"
+      # A pushed package's id and version are only in its .nuspec, XML described by a schema, never a DTD
+      # (https://learn.microsoft.com/en-us/nuget/reference/nuspec). A DTD is refused as NuGet.Client does
+      # (DtdProcessing.Prohibit), encoding/xml expands no entity, and the file is capped at 1 MiB.
+      - path: internal/format/nuget/push\.go
+        linters: [gosec]
+        text: "G709"
