@@ -60,7 +60,7 @@ func (u *UI) repositories(
 		u.fail(w, r, err)
 		return
 	}
-	data := homeData{Repositories: repos, Base: baseURL(r)}
+	data := homeData{Repositories: repos, Base: core.BaseURL(r)}
 	if data.Stats, err = u.db.Stats(r.Context(), ids); err != nil {
 		u.fail(w, r, err)
 		return
@@ -114,7 +114,7 @@ func (u *UI) browse(
 		Repository: repo,
 		Prefix:     prefix,
 		Crumbs:     crumbs(repo, prefix),
-		Setup:      clientSetup(baseURL(r), repo),
+		Setup:      clientSetup(core.BaseURL(r), repo),
 	}
 	if repo.Type == meta.Group {
 		data.Members, err = u.db.GroupMembers(ctx, repo.ID)
@@ -160,7 +160,7 @@ func (u *UI) asset(
 	if i := strings.LastIndex(path, "/"); i >= 0 {
 		dir, name = path[:i+1], path[i+1:]
 	}
-	base := baseURL(r)
+	base := core.BaseURL(r)
 	data := assetData{
 		Repository: repo,
 		Asset:      a,
@@ -254,7 +254,7 @@ func (u *UI) guide(
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
-	u.render(w, r, http.StatusOK, "guide", guideFormats(baseURL(r)))
+	u.render(w, r, http.StatusOK, "guide", guideFormats(core.BaseURL(r)))
 }
 
 type loginData struct {

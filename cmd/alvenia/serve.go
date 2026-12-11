@@ -18,6 +18,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/format/gomod"
 	"github.com/alvenia-am/alvenia/internal/format/helm"
+	"github.com/alvenia-am/alvenia/internal/format/lfs"
 	"github.com/alvenia-am/alvenia/internal/format/maven"
 	"github.com/alvenia-am/alvenia/internal/format/npm"
 	"github.com/alvenia-am/alvenia/internal/format/oci"
@@ -85,6 +86,7 @@ func serveListener(
 		pypi.Format{},
 		helm.Format{},
 		gomod.Format{},
+		lfs.Format{},
 	}
 	srv, err := server.New(live, pool, keys, client, logger, storage, formats...)
 	if err != nil {

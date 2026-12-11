@@ -95,6 +95,7 @@ func (e FileBlobStoreType) Valid() bool {
 // Defines values for Format.
 const (
 	Docker Format = "docker"
+	Gitlfs Format = "gitlfs"
 	Go     Format = "go"
 	Helm   Format = "helm"
 	Maven2 Format = "maven2"
@@ -107,6 +108,8 @@ const (
 func (e Format) Valid() bool {
 	switch e {
 	case Docker:
+		return true
+	case Gitlfs:
 		return true
 	case Go:
 		return true

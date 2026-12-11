@@ -254,7 +254,7 @@ func (a *Admin) loadRepository(
 	}
 	data := repositoryData{
 		repositoryRow: repositoryRow{Repository: repo},
-		URL:           baseURL(r) + core.Address(o.Slug, name),
+		URL:           core.BaseURL(r) + core.Address(o.Slug, name),
 		Age:           newAgeField(repo.MetadataMaxAge),
 		Levels:        auth.Permissions,
 		UploadLimit:   a.rules.UploadLimit(repo),

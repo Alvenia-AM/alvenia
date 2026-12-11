@@ -3,7 +3,6 @@
 package web
 
 import (
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -11,7 +10,7 @@ import (
 )
 
 func TestOnlyAHostedRepositoryOffersToPublish(t *testing.T) {
-	for _, format := range []string{"maven2", "npm", "pypi", "docker", "helm", "go", "raw"} {
+	for _, format := range []string{"maven2", "npm", "pypi", "docker", "helm", "go", "gitlfs", "raw"} {
 		for _, typ := range []meta.RepositoryType{meta.Hosted, meta.Proxy, meta.Group} {
 			s := clientSetup("https://repo.example.org", meta.Repository{Name: "r", Format: format, Type: typ})
 			if len(s.Install) == 0 {
@@ -122,16 +121,5 @@ func TestPublishedNamesNeverBreakOutOfTheCommand(t *testing.T) {
 func TestEscapePathKeepsEachCharacterInItsSegment(t *testing.T) {
 	if got := escapePath("org/a#b?c%d.txt"); got != "org/a%23b%3Fc%25d.txt" {
 		t.Errorf("escapePath = %q", got)
-	}
-}
-
-func TestBaseURLFollowsTheProxyScheme(t *testing.T) {
-	r := httptest.NewRequest("GET", "http://repo.example.org:8081/", nil)
-	if got := baseURL(r); got != "http://repo.example.org:8081" {
-		t.Errorf("plain = %q", got)
-	}
-	r.Header.Set("X-Forwarded-Proto", "https")
-	if got := baseURL(r); got != "https://repo.example.org:8081" {
-		t.Errorf("behind TLS proxy = %q", got)
 	}
 }

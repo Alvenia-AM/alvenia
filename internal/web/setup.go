@@ -5,7 +5,6 @@ package web
 import (
 	"html"
 	"net"
-	"net/http"
 	"regexp"
 	"strings"
 
@@ -78,6 +77,8 @@ func formatIcon(
 		return "wheel"
 	case "go":
 		return "brand-golang"
+	case "gitlfs":
+		return "brand-git"
 	default:
 		return "file"
 	}
@@ -93,17 +94,6 @@ type snippet struct {
 type setup struct {
 	Install []snippet
 	Publish []snippet
-}
-
-// baseURL is the address the browser reached, which is the one its clients should use.
-func baseURL(
-	r *http.Request,
-) string {
-	scheme := "http"
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-		scheme = "https"
-	}
-	return scheme + "://" + r.Host
 }
 
 // hostOf is base without its scheme, as Docker addresses a registry.
@@ -196,6 +186,11 @@ func clientSetup(
 			Code: "cd \"$(go env GOMODCACHE)/cache/download/" + module + "/@v\"\n" +
 				"for f in v1.0.0.info v1.0.0.mod v1.0.0.zip; do curl -u me --upload-file \"$f\" " + shellArg(url+module+"/@v/") + "; done",
 		}}
+	case "gitlfs":
+		// A group serves downloads only: a project names the hosted repository to push its objects to.
+		lfsConfig := snippet{Title: ".lfsconfig", Code: "[lfs]\n\turl = " + url + "info/lfs"}
+		s.Install = []snippet{lfsConfig}
+		s.Publish = []snippet{lfsConfig, {Title: "Shell", Code: "git lfs install\ngit lfs track '*.psd'\ngit add .gitattributes .lfsconfig\ngit push"}}
 	default:
 		s.Install = []snippet{{Title: "Shell", Code: "curl -u me -O " + shellArg(url+"path/to/file.tar.gz")}}
 		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file file.tar.gz " + shellArg(url+"path/to/file.tar.gz")}}
@@ -287,12 +282,14 @@ func guideFormats(
 		{"docker", "Docker"},
 		{"helm", "Helm"},
 		{"go", "Go modules"},
+		{"gitlfs", "Git LFS"},
 		{"raw", "Raw files"},
 	}
 	// The repositories of the examples of a format without public registry, hence without quick start.
 	examples := map[string]admin.StarterNames{
-		"helm": {Hosted: "charts", Group: "charts-all"},
-		"raw":  {Hosted: "files", Group: "files-all"},
+		"helm":   {Hosted: "charts", Group: "charts-all"},
+		"gitlfs": {Hosted: "lfs", Group: "lfs-all"},
+		"raw":    {Hosted: "files", Group: "files-all"},
 	}
 	out := make([]guideFormat, 0, len(formats))
 	for _, f := range formats {
