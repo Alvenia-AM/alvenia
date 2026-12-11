@@ -90,6 +90,8 @@ func formatIcon(
 		return "brand-rust"
 	case "nuget":
 		return "brand-c-sharp"
+	case "conan":
+		return "package"
 	default:
 		return "file"
 	}
@@ -233,6 +235,10 @@ func clientSetup(
 	case "nuget":
 		s.Install = []snippet{{Title: "Shell", Code: "dotnet nuget add source " + shellArg(url+"index.json") + " --name alvenia --username me --password alv_... --store-password-in-clear-text"}}
 		s.Publish = []snippet{{Title: "Shell", Code: "dotnet nuget push MyLib.1.0.0.nupkg --source alvenia --api-key alv_..."}}
+	case "conan":
+		// Conan logs in once and sends back the token it gets: Alvenia hands back the token given as password.
+		s.Install = []snippet{{Title: "Shell", Code: "conan remote add alvenia " + shellArg(url) + "\nconan remote login alvenia me -p alv_..."}}
+		s.Publish = []snippet{{Title: "Shell", Code: "conan upload 'mylib/1.0' -r alvenia"}}
 	default:
 		s.Install = []snippet{{Title: "Shell", Code: "curl -u me -O " + shellArg(url+"path/to/file.tar.gz")}}
 		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file file.tar.gz " + shellArg(url+"path/to/file.tar.gz")}}
@@ -299,6 +305,8 @@ func versionSetup(
 			if !strings.HasPrefix(c.Name, "-") && !strings.HasPrefix(c.Version, "-") {
 				out = append(out, snippet{Title: "Shell", Code: "dotnet add package " + shellArg(c.Name) + " --version " + shellArg(c.Version)})
 			}
+		case "conan":
+			out = appendCommand(out, "conan install --requires", c.Name+"/"+c.Version)
 		}
 	}
 	return append(out, snippet{Title: "This file", Code: "curl -u me -O " + shellArg(download)})
@@ -351,6 +359,7 @@ func guideFormats(
 		{"composer", "Composer"},
 		{"cargo", "Cargo"},
 		{"nuget", "NuGet"},
+		{"conan", "Conan"},
 		{"raw", "Raw files"},
 	}
 	// The repositories of the examples of a format without public registry, hence without quick start.
