@@ -3,6 +3,7 @@
 package core
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -185,6 +186,24 @@ func TooLarge(
 ) bool {
 	var past *http.MaxBytesError
 	return errors.Is(err, ErrTooLarge) || errors.As(err, &past)
+}
+
+// WriteJSON answers v as JSON, or nothing to a HEAD; a value that cannot be encoded is a 500, not a cut body.
+func WriteJSON(
+	w http.ResponseWriter,
+	r *http.Request,
+	v any,
+) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		http.Error(w, "encode the answer", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = w.Write(append(body, '\n'))
 }
 
 // ServePublicKey answers the armored public keys repo signs with, the current one first, then those being

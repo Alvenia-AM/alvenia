@@ -243,3 +243,13 @@ func TestAKeyringOfTwoKeysInOneBlockIsRefused(t *testing.T) {
 		t.Errorf("two keys in one block = %v, want refused", err)
 	}
 }
+
+func TestTheKeyIDIsTheEndOfAV4Fingerprint(t *testing.T) {
+	k, err := Generate(Ed25519, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id := k.KeyID(); len(id) != 16 || !strings.HasSuffix(k.Fingerprint(), id) {
+		t.Errorf("key ID %s of fingerprint %s", id, k.Fingerprint())
+	}
+}

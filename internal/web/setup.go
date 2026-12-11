@@ -12,6 +12,7 @@ import (
 
 	"github.com/alvenia-am/alvenia/internal/admin"
 	"github.com/alvenia-am/alvenia/internal/core"
+	tfaddress "github.com/alvenia-am/alvenia/internal/format/terraform/address"
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
 
@@ -91,12 +92,49 @@ func formatIcon(
 		return "brand-c-sharp"
 	case "rubygems":
 		return "diamond"
-	case "conda", "conan", "apt", "yum":
+	case "conda", "conan", "apt", "yum", "terraform":
 		return "package"
 	default:
 		return "file"
 	}
 }
+
+// terraformRC names a repository as a registry in ~/.terraformrc, with the token for it and for the server's
+// discovery document.
+const terraformRC = `host "{alias}" {
+  services = {
+    "modules.v1"   = "{url}v1/modules/"
+    "providers.v1" = "{url}v1/providers/"
+  }
+}
+
+credentials "{alias}" {
+  token = "alv_..."
+}
+
+credentials "{host}" {
+  token = "alv_..."
+}`
+
+// terraformMirror installs every provider from the repository.
+const terraformMirror = `
+
+provider_installation {
+  network_mirror {
+    url = "{url}"
+  }
+}`
+
+// terraformPublish uploads a module and a provider to the repository.
+const terraformPublish = `tar czf vpc.tar.gz -C vpc .
+curl -u me --upload-file vpc.tar.gz {module}
+curl -u me --upload-file terraform-provider-tool_1.0.0_linux_amd64.zip {provider}`
+
+// terraformModule uses a module of the repository.
+const terraformModule = `module "vpc" {
+  source  = "{source}"
+  version = "1.0.0"
+}`
 
 // snippet is one piece of client configuration, shown with a copy button.
 type snippet struct {
@@ -275,6 +313,30 @@ func clientSetup(
 			{Title: "Shell", Code: "sudo chmod 600 /etc/yum.repos.d/alvenia.repo"},
 		}
 		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file mypkg-1.0-1.x86_64.rpm " + shellArg(url+"mypkg-1.0-1.x86_64.rpm")}}
+	case "terraform":
+		// The host block names the repository as a registry of its own; the server's discovery document reaches it
+		// too, its namespace carrying the organization and the repository.
+		// A host name takes no underscore, which a repository name may hold.
+		alias := strings.ReplaceAll(repo.Name, "_", "-") + ".alvenia"
+		fill := strings.NewReplacer("{alias}", alias, "{url}", url, "{host}", host)
+		config := fill.Replace(terraformRC)
+		// A proxy or a group serves every provider in its registry's place; a hosted repository serves its own
+		// through the host block, the others coming from their registries.
+		if repo.Type != meta.Hosted {
+			config += fill.Replace(terraformMirror)
+		}
+		s.Install = []snippet{
+			{Title: "~/.terraformrc", Code: config},
+			{Title: "main.tf, with the host block", Code: strings.NewReplacer("{source}", alias+"/acme/vpc/aws").Replace(terraformModule)},
+		}
+		// Names that would not split back, or not make a namespace, leave the host block alone.
+		if namespace, ok := tfaddress.Join(repo.Organization, repo.Name, "acme"); ok {
+			s.Install = append(s.Install, snippet{Title: "main.tf, with no configuration", Code: strings.NewReplacer("{source}", host+"/"+namespace+"/vpc/aws").Replace(terraformModule)})
+		}
+		s.Publish = []snippet{{Title: "Shell", Code: strings.NewReplacer(
+			"{module}", shellArg(url+"modules/acme/vpc/aws/1.0.0.tar.gz"),
+			"{provider}", shellArg(url+"providers/acme/tool/1.0.0/terraform-provider-tool_1.0.0_linux_amd64.zip"),
+		).Replace(terraformPublish)}}
 	default:
 		s.Install = []snippet{{Title: "Shell", Code: "curl -u me -O " + shellArg(url+"path/to/file.tar.gz")}}
 		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file file.tar.gz " + shellArg(url+"path/to/file.tar.gz")}}
@@ -427,6 +489,7 @@ func guideFormats(
 		{"rubygems", "RubyGems"},
 		{"apt", "APT"},
 		{"yum", "Yum and dnf"},
+		{"terraform", "Terraform and OpenTofu"},
 		{"raw", "Raw files"},
 	}
 	// The repositories of the examples of a format without public registry, hence without quick start.

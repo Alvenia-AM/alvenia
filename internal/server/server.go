@@ -6,7 +6,9 @@ package server
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -80,8 +82,11 @@ func New(
 	mux.Handle("/", ui.Handler(adminPages, account))
 	for _, f := range svc.Formats() {
 		if fronted, ok := f.(core.Fronted); ok {
-			prefix, h := fronted.Front(svc)
-			mux.Handle(prefix, h)
+			// In order, so a pattern two formats claim fails the same way at every start.
+			routes := fronted.Front(svc)
+			for _, pattern := range slices.Sorted(maps.Keys(routes)) {
+				mux.Handle(pattern, routes[pattern])
+			}
 		}
 	}
 	// Started last, so a construction error leaves no goroutine behind.

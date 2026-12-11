@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: EUPL-1.2
-# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R, conda, composer, cargo, dotnet, conan, gem, bundler, apt and dnf) against a fresh Alvenia in containers.
-# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs] [r] [conda] [composer] [cargo] [nuget] [conan] [rubygems] [apt] [yum]   (all scenarios without argument)
-# Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org, charts.jetstack.io, proxy.golang.org, CRAN, Packagist, crates.io, nuget.org, ConanCenter, rubygems.org, deb.debian.org and dl.rockylinux.org.
+# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R, conda, composer, cargo, dotnet, conan, gem, bundler, apt, dnf and tofu) against a fresh Alvenia in containers.
+# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs] [r] [conda] [composer] [cargo] [nuget] [conan] [rubygems] [apt] [yum] [terraform]   (all scenarios without argument)
+# Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org, charts.jetstack.io, proxy.golang.org, CRAN, Packagist, crates.io, nuget.org, ConanCenter, rubygems.org, deb.debian.org, dl.rockylinux.org, registry.opentofu.org and releases.hashicorp.com.
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -309,8 +309,57 @@ SCRIPT
 	if docker run --rm --network "$NET" -v "$WORK:/work:ro" rockylinux:9 sh /work/yum/run.sh; then pass yum; else fail yum; fi
 }
 
+scenario_terraform() {
+	repos="/api/v1beta/organizations/$ORG/repositories"
+	api POST "$repos" '{"name":"terraform-hosted","format":"terraform","type":"hosted","blob_store":"default"}'
+	api POST "$repos" '{"name":"terraform-proxy","format":"terraform","type":"proxy","blob_store":"default","remote_url":"https://registry.opentofu.org"}'
+	api POST "$repos" '{"name":"terraform-all","format":"terraform","type":"group","members":["terraform-hosted","terraform-proxy"]}'
+	token=$(on curlimages/curl:8.11.1 -sf -u "admin:$PASSWORD" -X POST -H 'Content-Type: application/json' -d "{\"name\":\"terraform-clients\",\"organization\":\"$ORG\"}" "$URL/api/v1beta/me/tokens" | sed 's/.*"token":"\([^"]*\)".*/\1/')
+	base="$URL/repository/$ORG"
+	mkdir -p "$WORK/tf/module" "$WORK/tf/project"
+	echo 'output "greeting" { value = "hello from alvenia" }' >"$WORK/tf/module/main.tf"
+	# The host block names the group as a registry; tofu sends the token to it, and downloads by signed address.
+	printf 'host "terraform-all.alvenia" {\n  services = {\n    "modules.v1"   = "%s/terraform-all/v1/modules/"\n    "providers.v1" = "%s/terraform-all/v1/providers/"\n  }\n}\n\ncredentials "terraform-all.alvenia" {\n  token = "%s"\n}\n' "$base" "$base" "$token" >"$WORK/tf/tofurc"
+	cat >"$WORK/tf/project/main.tf" <<'TF'
+terraform {
+  required_providers {
+    random = {
+      source  = "terraform-all.alvenia/acme/random"
+      version = "3.6.0"
+    }
+    null = {
+      source  = "terraform-all.alvenia/hashicorp/null"
+      version = "3.2.3"
+    }
+  }
+}
+
+module "hello" {
+  source  = "terraform-all.alvenia/acme/hello/local"
+  version = "1.0.0"
+}
+
+resource "random_id" "x" {
+  byte_length = 2
+}
+
+resource "null_resource" "x" {}
+
+output "greeting" {
+  value = module.hello.greeting
+}
+TF
+	tofu="docker run --rm --network $NET -u $(id -u):$(id -g) -e HOME=/tmp -e TF_CLI_CONFIG_FILE=/work/tf/tofurc -v $WORK:/work -w /work/tf --entrypoint sh ghcr.io/opentofu/opentofu:1.10 -c"
+	random="terraform-provider-random_3.6.0_linux_amd64.zip"
+	upload="-sf -u admin:$PASSWORD -T module.tar.gz $base/terraform-hosted/modules/acme/hello/local/1.0.0.tar.gz"
+	if $tofu "tar czf module.tar.gz -C module . && wget -q https://releases.hashicorp.com/terraform-provider-random/3.6.0/$random" &&
+		on curlimages/curl:8.11.1 sh -c "cd tf && curl $upload && curl -sf -u admin:$PASSWORD -T $random '$base/terraform-hosted/providers/acme/random/3.6.0/$random?protocols=5.0'" >/dev/null &&
+		! on curlimages/curl:8.11.1 sh -c "cd tf && curl $upload" >/dev/null 2>&1 &&
+		[ "$($tofu 'cd project && tofu init -input=false >/dev/null && tofu apply -input=false -auto-approve >/dev/null && tofu output -raw greeting')" = "hello from alvenia" ]; then pass terraform; else fail terraform; fi
+}
+
 start
-for s in ${*:-raw maven npm docker pypi helm go gitlfs r conda composer cargo nuget conan rubygems apt yum}; do
+for s in ${*:-raw maven npm docker pypi helm go gitlfs r conda composer cargo nuget conan rubygems apt yum terraform}; do
 	"scenario_$s"
 done
 exit $FAILED

@@ -12,7 +12,6 @@
 package conan
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"regexp"
@@ -206,19 +205,6 @@ func upload(
 type revision struct {
 	Revision string `json:"revision"`
 	Time     string `json:"time"`
-}
-
-// writeJSON answers v, or nothing to a HEAD.
-func writeJSON(
-	w http.ResponseWriter,
-	r *http.Request,
-	v any,
-) {
-	w.Header().Set("Content-Type", "application/json")
-	if r.Method == http.MethodHead {
-		return
-	}
-	_ = json.NewEncoder(w).Encode(v)
 }
 
 // stamp writes t as the Conan server does.

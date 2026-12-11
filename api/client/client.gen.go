@@ -94,23 +94,24 @@ func (e FileBlobStoreType) Valid() bool {
 
 // Defines values for Format.
 const (
-	Apt      Format = "apt"
-	Cargo    Format = "cargo"
-	Composer Format = "composer"
-	Conan    Format = "conan"
-	Conda    Format = "conda"
-	Docker   Format = "docker"
-	Gitlfs   Format = "gitlfs"
-	Go       Format = "go"
-	Helm     Format = "helm"
-	Maven2   Format = "maven2"
-	Npm      Format = "npm"
-	Nuget    Format = "nuget"
-	Pypi     Format = "pypi"
-	R        Format = "r"
-	Raw      Format = "raw"
-	Rubygems Format = "rubygems"
-	Yum      Format = "yum"
+	Apt       Format = "apt"
+	Cargo     Format = "cargo"
+	Composer  Format = "composer"
+	Conan     Format = "conan"
+	Conda     Format = "conda"
+	Docker    Format = "docker"
+	Gitlfs    Format = "gitlfs"
+	Go        Format = "go"
+	Helm      Format = "helm"
+	Maven2    Format = "maven2"
+	Npm       Format = "npm"
+	Nuget     Format = "nuget"
+	Pypi      Format = "pypi"
+	R         Format = "r"
+	Raw       Format = "raw"
+	Rubygems  Format = "rubygems"
+	Terraform Format = "terraform"
+	Yum       Format = "yum"
 )
 
 // Valid indicates whether the value is a known member of the Format enum.
@@ -147,6 +148,8 @@ func (e Format) Valid() bool {
 	case Raw:
 		return true
 	case Rubygems:
+		return true
+	case Terraform:
 		return true
 	case Yum:
 		return true
@@ -667,7 +670,7 @@ type Repository struct {
 	// RemoteUrl The remote a proxy serves, over HTTP or HTTPS.
 	RemoteUrl *RemoteUrl `json:"remote_url,omitempty"`
 
-	// SigningKeys The keys a hosted or group repository of a format that signs (apt, yum) signs its indexes with, the current one first; absent for any other.
+	// SigningKeys The keys a hosted or group repository of a format that signs (apt, yum, terraform) signs its indexes with, the current one first; absent for any other.
 	SigningKeys *[]SigningKey  `json:"signing_keys,omitempty"`
 	Type        RepositoryType `json:"type"`
 

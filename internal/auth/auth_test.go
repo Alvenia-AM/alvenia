@@ -519,3 +519,19 @@ func TestAUserListsAndRevokesOnlyTheTokensTheyIssued(t *testing.T) {
 		t.Errorf("the session no longer works after revoking tokens: %d", r.Status)
 	}
 }
+
+func TestASignedAddressReadsAPrivateFileWithoutCredentialsButWritesNothing(t *testing.T) {
+	w := newWorld(t)
+	path := "/repository/default/private/file"
+	query := "?" + w.env.Auth.SignPath(path).Encode()
+	w.env.User = ""
+	if r := w.env.Do(t, http.MethodGet, path, nil, nil); r.Status != http.StatusUnauthorized {
+		t.Fatalf("an anonymous read of a private file = %d, want 401", r.Status)
+	}
+	if r := w.env.Do(t, http.MethodGet, path+query, nil, nil); r.Status != http.StatusOK || r.Body != "content" {
+		t.Errorf("a signed read = %d %q", r.Status, r.Body)
+	}
+	if r := w.env.Do(t, http.MethodPut, path+query, strings.NewReader("x"), nil); r.Status != http.StatusUnauthorized {
+		t.Errorf("a signed write = %d, want 401", r.Status)
+	}
+}
