@@ -209,6 +209,15 @@ func (s *Service) SnapshotFile(
 	return nil, false
 }
 
+// SnapshotNamed returns the file named file of the states of repo's index name that this instance still keeps.
+func (s *Service) SnapshotNamed(
+	repo meta.Repository,
+	name string,
+	file string,
+) ([]byte, bool) {
+	return s.snapshots.Named(snapshotKey(repo, name), file)
+}
+
 // snapshotKey names repo's index name, its format first.
 func snapshotKey(
 	repo meta.Repository,

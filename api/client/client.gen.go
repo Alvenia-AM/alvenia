@@ -110,6 +110,7 @@ const (
 	R        Format = "r"
 	Raw      Format = "raw"
 	Rubygems Format = "rubygems"
+	Yum      Format = "yum"
 )
 
 // Valid indicates whether the value is a known member of the Format enum.
@@ -146,6 +147,8 @@ func (e Format) Valid() bool {
 	case Raw:
 		return true
 	case Rubygems:
+		return true
+	case Yum:
 		return true
 	default:
 		return false
@@ -664,7 +667,7 @@ type Repository struct {
 	// RemoteUrl The remote a proxy serves, over HTTP or HTTPS.
 	RemoteUrl *RemoteUrl `json:"remote_url,omitempty"`
 
-	// SigningKeys The keys a hosted or group repository of a format that signs (apt, yum, terraform) signs its indexes with, the current one first; absent for any other.
+	// SigningKeys The keys a hosted or group repository of a format that signs (apt, yum) signs its indexes with, the current one first; absent for any other.
 	SigningKeys *[]SigningKey  `json:"signing_keys,omitempty"`
 	Type        RepositoryType `json:"type"`
 

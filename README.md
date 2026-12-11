@@ -282,6 +282,12 @@ APT, hosted and proxy, with no group: a group would recompute and sign the whole
 curl -u me --upload-file hello_1.0-1_amd64.deb 'https://repo.example.org/repository/default/apt-hosted/hello_1.0-1_amd64.deb?distribution=bookworm' && curl -fsSL -u me https://repo.example.org/repository/default/apt-hosted/public.key | sudo gpg --dearmor -o /usr/share/keyrings/alvenia.gpg && echo 'machine https://repo.example.org/repository/default/ login me password alv_...' | sudo tee /etc/apt/auth.conf.d/alvenia.conf && printf 'Types: deb\nURIs: https://repo.example.org/repository/default/apt-hosted/\nSuites: bookworm\nComponents: main\nSigned-By: /usr/share/keyrings/alvenia.gpg\n' | sudo tee /etc/apt/sources.list.d/alvenia.sources && sudo apt-get update
 ```
 
+Yum and dnf, hosted and proxy, with no group for the reason APT has none. An `.rpm` is sent by PUT; the hosted repository files it under `Packages/`, computes `repomd.xml` and the `primary`, `filelists` and `other` metadata from the packages it holds, and signs `repomd.xml` with its key, served at `public.key`. A proxy passes its remote's metadata on, its packages checked with their distribution's key:
+
+```sh
+curl -u me --upload-file hello-1.0-1.x86_64.rpm https://repo.example.org/repository/default/yum-hosted/hello-1.0-1.x86_64.rpm && printf '[alvenia]\nname=Alvenia\nbaseurl=https://repo.example.org/repository/default/yum-hosted/\nusername=me\npassword=alv_...\nrepo_gpgcheck=1\ngpgkey=https://repo.example.org/repository/default/yum-hosted/public.key\n' | sudo tee /etc/yum.repos.d/alvenia.repo && sudo dnf install hello
+```
+
 ## Developing
 
 The [dev stack](docker/dev-stack/README.md) runs the whole application locally with docker compose. Go is run from its image; the database tests need a PostgreSQL and are skipped without `TEST_DATABASE_URL`. They use the dev stack's, each test in a throwaway schema, with `POSTGRES_PASSWORD` as set in `docker/dev-stack/.env`.

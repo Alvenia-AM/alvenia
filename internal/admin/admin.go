@@ -567,6 +567,9 @@ var starters = map[string]starter{
 	"conan":    {prefix: "conan", remote: "https://center2.conan.io"},
 	"rubygems": {prefix: "rubygems", remote: "https://rubygems.org"},
 	"apt":      {prefix: "apt", remote: "https://deb.debian.org/debian"},
+	// One repository of one release and architecture, as a Yum remote is: AppStream or another architecture is a
+	// proxy of its own.
+	"yum": {prefix: "yum", remote: "https://dl.rockylinux.org/pub/rocky/9/BaseOS/x86_64/os"},
 }
 
 // StarterNames are the repositories a starter set creates for a format.

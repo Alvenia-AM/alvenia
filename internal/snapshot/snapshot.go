@@ -130,6 +130,21 @@ func (c *Cache) keep(
 	}
 }
 
+// Named returns the file called name in the newest state of index still kept that holds one.
+func (c *Cache) Named(
+	index string,
+	name string,
+) ([]byte, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for _, k := range slices.Backward(c.kept[index]) {
+		if data, ok := k.set[name]; ok {
+			return data, true
+		}
+	}
+	return nil, false
+}
+
 // Files returns the files of each state of index still kept, by their SHA-256 in hex, in the order they were
 // computed: a slow computation of a former state may come after the current one, which only keeps both.
 func (c *Cache) Files(
