@@ -16,6 +16,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/admin"
 	"github.com/alvenia-am/alvenia/internal/config"
 	"github.com/alvenia-am/alvenia/internal/core"
+	"github.com/alvenia-am/alvenia/internal/format/conda"
 	"github.com/alvenia-am/alvenia/internal/format/cran"
 	"github.com/alvenia-am/alvenia/internal/format/gomod"
 	"github.com/alvenia-am/alvenia/internal/format/helm"
@@ -89,6 +90,7 @@ func serveListener(
 		gomod.Format{},
 		lfs.Format{},
 		cran.Format{},
+		conda.Format{},
 	}
 	srv, err := server.New(live, pool, keys, client, logger, storage, formats...)
 	if err != nil {

@@ -3,7 +3,6 @@
 package helm
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,7 +39,7 @@ func (c chart) file() string {
 
 // readChart reads the Chart.yaml at the top folder of a chart archive.
 func readChart(
-	gzipped []byte,
+	gzipped io.Reader,
 ) (chart, error) {
 	raw, err := archive.TopFile(gzipped, "Chart.yaml")
 	if err != nil {
@@ -75,14 +74,21 @@ func upload(
 	svc *core.Service,
 	p string,
 ) {
-	gzipped, err := io.ReadAll(r.Body)
+	spooled, err := core.Spool(r.Body)
 	if err != nil {
 		svc.BadBody(w, r, "chart archive", err)
 		return
 	}
-	c, err := readChart(gzipped)
+	defer func() {
+		_ = spooled.Close()
+	}()
+	c, err := readChart(spooled)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := spooled.Rewind(); err != nil {
+		svc.WriteError(w, r, err)
 		return
 	}
 	if p != c.file() {
@@ -100,7 +106,7 @@ func upload(
 		Component:   &meta.ComponentKey{Name: c.name, Version: c.version},
 		Attributes:  attributes,
 		New:         true,
-	}, bytes.NewReader(gzipped))
+	}, spooled)
 	switch {
 	case errors.Is(err, core.ErrExists):
 		http.Error(w, "chart already exists: "+p, http.StatusBadRequest)

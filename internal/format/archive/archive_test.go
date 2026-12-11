@@ -48,13 +48,27 @@ func gzipped(
 }
 
 func TestTopFileReadsTheFileOfTheTopFolderOnly(t *testing.T) {
-	got, err := TopFile(gzipped(t,
+	got, err := TopFile(bytes.NewReader(gzipped(t,
 		entry{name: "pkg/inst/DESCRIPTION", content: "nested"},
 		entry{name: "DESCRIPTION", content: "at the root"},
 		entry{name: "pkg/DESCRIPTION", content: "the one"},
-	), "DESCRIPTION")
+	)), "DESCRIPTION")
 	if err != nil || string(got) != "the one" {
 		t.Errorf("TopFile = %q, %v; want the top folder's file", got, err)
+	}
+}
+
+func TestTarFileReadsTheFileAtItsExactPath(t *testing.T) {
+	gz, err := gzip.NewReader(bytes.NewReader(gzipped(t,
+		entry{name: "pkg/info/index.json", content: "nested"},
+		entry{name: "./info/index.json", content: "the one"},
+	)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := TarFile(gz, "./info/index.json")
+	if err != nil || string(got) != "the one" {
+		t.Errorf("TarFile = %q, %v; want the file at its exact path, ./ or not", got, err)
 	}
 }
 
@@ -77,7 +91,7 @@ func TestTopFileRefusesWhatHoldsNoSuchRegularFile(t *testing.T) {
 		"tar garbage":            {gzipBytes(t, bytes.Repeat([]byte{0xff}, 1024)), "read archive"},
 	}
 	for name, c := range cases {
-		if got, err := TopFile(c.archive, "DESCRIPTION"); err == nil || !strings.Contains(err.Error(), c.want) {
+		if got, err := TopFile(bytes.NewReader(c.archive), "DESCRIPTION"); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: TopFile = %q, %v; want an error with %q", name, got, err, c.want)
 		}
 	}
