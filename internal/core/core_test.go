@@ -22,6 +22,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/meta"
 	"github.com/alvenia-am/alvenia/internal/meta/metatest"
 	"github.com/alvenia-am/alvenia/internal/seal/sealtest"
+	"github.com/alvenia-am/alvenia/internal/snapshot"
 )
 
 // testFormat treats .json files as mutable indexes, everything else as released artifacts.
@@ -721,5 +722,63 @@ func TestListShowsWhatTheRepositoryHolds(t *testing.T) {
 	}
 	if !entries[0].First.Equal(b.CreatedAt) {
 		t.Errorf("sub first stored at %v, want %v, when its first file was", entries[0].First, b.CreatedAt)
+	}
+}
+
+// ungroupedFormat stands for APT or Yum, which offer no group.
+type ungroupedFormat struct {
+	testFormat
+}
+
+func (ungroupedFormat) Name() string {
+	return "ungrouped"
+}
+
+func (ungroupedFormat) Ungrouped() {}
+
+func TestOnlyAnUngroupedFormatServedOffersNoGroup(t *testing.T) {
+	svc := NewService(nil, nil, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), testFormat{}, ungroupedFormat{})
+	for format, want := range map[string]bool{"test": true, "ungrouped": false, "unknown": true} {
+		if got := svc.Groups(format); got != want {
+			t.Errorf("Groups(%q) = %t, want %t", format, got, want)
+		}
+	}
+}
+func TestAnIndexWhoseEntriesChangeWhileComputedIsNotKeptForTheFormerState(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	hosted := f.repo(t, meta.Repository{Name: "hosted", Type: meta.Hosted})
+	computed := 0
+	// The first computation sees an entry arrive under its prefix, as a concurrent upload would.
+	compute := func(ctx context.Context) (snapshot.Set, error) {
+		computed++
+		if computed == 1 {
+			if _, err := f.svc.Store(ctx, hosted, Upload{Path: "pool/late", ContentType: "text/plain", Attributes: []byte(`{}`)}, strings.NewReader("late")); err != nil {
+				return nil, err
+			}
+		}
+		return snapshot.Set{"list": []byte(fmt.Sprint(computed))}, nil
+	}
+	if _, err := f.svc.Snapshot(ctx, hosted, "index", "pool/", compute); err != nil {
+		t.Fatal(err)
+	}
+	// The entry goes: the state is the first one again, whose set must not be the one computed with the entry.
+	if err := f.svc.Delete(ctx, hosted, "pool/late"); err != nil {
+		t.Fatal(err)
+	}
+	if set, err := f.svc.Snapshot(ctx, hosted, "index", "pool/", compute); err != nil || string(set["list"]) != "2" {
+		t.Errorf("the set of the first state = %q, %v; want one computed again", set["list"], err)
+	}
+}
+
+func TestOnlyAHostedRepositoryHasItsIndexComputedFromItsEntries(t *testing.T) {
+	f := newFixture(t)
+	hosted := f.repo(t, meta.Repository{Name: "hosted", Type: meta.Hosted})
+	group := f.group(t, "all", hosted)
+	_, err := f.svc.Snapshot(context.Background(), group, "index", "pool/", func(context.Context) (snapshot.Set, error) {
+		return snapshot.Set{}, nil
+	})
+	if !errors.Is(err, ErrReadOnly) {
+		t.Errorf("the index of a group = %v, want ErrReadOnly", err)
 	}
 }

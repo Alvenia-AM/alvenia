@@ -95,6 +95,8 @@ func formatIcon(
 		return "package"
 	case "rubygems":
 		return "diamond"
+	case "apt":
+		return "package"
 	default:
 		return "file"
 	}
@@ -248,6 +250,22 @@ func clientSetup(
 			{Title: "Shell", Code: "bundle config set --global " + shellArg(url) + " me:alv_..."},
 		}
 		s.Publish = []snippet{{Title: "Shell", Code: "GEM_HOST_API_KEY=alv_... gem push mygem-1.0.0.gem --host " + shellArg(url)}}
+	case "apt":
+		// A hosted repository signs with its own key; a proxy passes the remote's signatures, checked with its key.
+		signedBy := "Signed-By: /usr/share/keyrings/alvenia.gpg"
+		key := []snippet{{Title: "Shell", Code: "curl -fsSL -u me " + shellArg(url+"public.key") + " | sudo gpg --dearmor -o /usr/share/keyrings/alvenia.gpg"}}
+		if repo.Type == meta.Proxy {
+			signedBy = "# The keyring of the remote's distribution, Debian's for the quick start's proxy.\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg"
+			key = nil
+		}
+		s.Install = append(key,
+			snippet{Title: "/etc/apt/sources.list.d/alvenia.sources", Code: "Types: deb\nURIs: " + url + "\nSuites: bookworm\nComponents: main\n" + signedBy},
+			// Without its scheme, a machine line matches https only.
+			snippet{Title: "/etc/apt/auth.conf.d/alvenia.conf", Code: "machine " + url + " login me password alv_..."},
+			// The file holds a token: only root reads it.
+			snippet{Title: "Shell", Code: "sudo chmod 600 /etc/apt/auth.conf.d/alvenia.conf"},
+		)
+		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file mypkg_1.0.0_amd64.deb " + shellArg(url+"mypkg_1.0.0_amd64.deb?distribution=bookworm")}}
 	default:
 		s.Install = []snippet{{Title: "Shell", Code: "curl -u me -O " + shellArg(url+"path/to/file.tar.gz")}}
 		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file file.tar.gz " + shellArg(url+"path/to/file.tar.gz")}}
@@ -315,6 +333,8 @@ func versionSetup(
 			out = appendCommand(out, "conan install --requires", c.Name+"/"+c.Version)
 		case "rubygems":
 			out = appendVersioned(out, "bundle add", c.Name, c.Version)
+		case "apt":
+			out = appendCommand(out, "sudo apt-get install", c.Name+"="+c.Version)
 		}
 	}
 	return append(out, snippet{Title: "This file", Code: "curl -u me -O " + shellArg(download)})
@@ -374,8 +394,10 @@ type guideFormat struct {
 	Publish []snippet
 }
 
+// guideFormats is a tab per format, groups telling which formats offer groups.
 func guideFormats(
 	base string,
+	groups func(string) bool,
 ) []guideFormat {
 	formats := []struct{ format, label string }{
 		{"maven2", "Maven"},
@@ -392,6 +414,7 @@ func guideFormats(
 		{"nuget", "NuGet"},
 		{"conan", "Conan"},
 		{"rubygems", "RubyGems"},
+		{"apt", "APT"},
 		{"raw", "Raw files"},
 	}
 	// The repositories of the examples of a format without public registry, hence without quick start.
@@ -408,16 +431,22 @@ func guideFormats(
 			names = examples[f.format]
 		}
 		example := meta.Repository{Organization: meta.DefaultOrganization, Format: f.format}
-		example.Name, example.Type = names.Group, meta.Group
-		group := clientSetup(base, example)
 		example.Name, example.Type = names.Hosted, meta.Hosted
 		hosted := clientSetup(base, example)
+		// A format without group installs from its hosted repository, its proxy being a second source.
+		install := hosted.Install
+		if groups(f.format) {
+			example.Name, example.Type = names.Group, meta.Group
+			install = clientSetup(base, example).Install
+		} else {
+			names.Group = ""
+		}
 		out = append(out, guideFormat{
 			Format:  f.format,
 			Label:   f.label,
 			Group:   names.Group,
 			Hosted:  names.Hosted,
-			Install: group.Install,
+			Install: install,
 			Publish: hosted.Publish,
 		})
 	}

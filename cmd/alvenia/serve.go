@@ -16,6 +16,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/admin"
 	"github.com/alvenia-am/alvenia/internal/config"
 	"github.com/alvenia-am/alvenia/internal/core"
+	"github.com/alvenia-am/alvenia/internal/format/apt"
 	"github.com/alvenia-am/alvenia/internal/format/cargo"
 	"github.com/alvenia-am/alvenia/internal/format/composer"
 	"github.com/alvenia-am/alvenia/internal/format/conan"
@@ -101,6 +102,7 @@ func serveListener(
 		nuget.Format{},
 		conan.Format{},
 		rubygems.Format{},
+		apt.Format{},
 	}
 	srv, err := server.New(live, pool, keys, client, logger, storage, formats...)
 	if err != nil {

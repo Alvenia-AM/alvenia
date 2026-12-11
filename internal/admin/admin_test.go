@@ -16,6 +16,7 @@ import (
 
 	"github.com/alvenia-am/alvenia/internal/auth"
 	"github.com/alvenia-am/alvenia/internal/core"
+	"github.com/alvenia-am/alvenia/internal/format/apt"
 	"github.com/alvenia-am/alvenia/internal/format/maven"
 	"github.com/alvenia-am/alvenia/internal/format/raw"
 	"github.com/alvenia-am/alvenia/internal/meta"
@@ -36,7 +37,7 @@ func newAdmin(
 	}
 	db := meta.New(pool, keys)
 	authn := auth.New(pool, keys)
-	svc := core.NewService(db, authn, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), raw.Format{}, maven.Format{}, signedFormat{})
+	svc := core.NewService(db, authn, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), raw.Format{}, maven.Format{}, signedFormat{}, apt.Format{})
 	a := New(db, authn, svc, Storage{Root: t.TempDir(), FileStores: true})
 	org, err := a.Organization(ctx, meta.DefaultOrganization)
 	if err != nil {
@@ -231,6 +232,24 @@ func TestAStarterSetIsAHostedAProxyAndTheirGroup(t *testing.T) {
 	}
 	if _, err := a.CreateStarterSet(ctx, org, "npm", "default"); err == nil {
 		t.Error("a starter set was created for a format the server does not serve")
+	}
+}
+
+func TestAStarterSetOfAFormatWithoutGroupIsAHostedAndAProxy(t *testing.T) {
+	a, org := newAdmin(t)
+	ctx := context.Background()
+	last, err := a.CreateStarterSet(ctx, org, "apt", "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last.Name != "apt-proxy" || last.Type != meta.Proxy || last.RemoteURL != starters["apt"].remote {
+		t.Errorf("returned %+v, want the proxy apt-proxy", last)
+	}
+	if _, err := a.db.RepositoryByName(ctx, org, "apt-hosted"); err != nil {
+		t.Errorf("the hosted repository: %v", err)
+	}
+	if _, err := a.db.RepositoryByName(ctx, org, "apt-all"); !errors.Is(err, meta.ErrNotFound) {
+		t.Errorf("a group was created: %v", err)
 	}
 }
 

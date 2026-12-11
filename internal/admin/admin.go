@@ -278,6 +278,9 @@ func (a *Admin) repository(
 	if !a.svc.HasFormat(spec.Format) {
 		return repo, Invalid("unknown format %q", spec.Format)
 	}
+	if repo.Type == meta.Group && !a.svc.Groups(spec.Format) {
+		return repo, Invalid("%s offers no group: clients list its hosted and proxy repositories as two sources", spec.Format)
+	}
 	if spec.CleanupUnusedDays < 0 || spec.CleanupUnusedDays > MaxCleanupUnusedDays {
 		return repo, Invalid("cleanup_unused_days must be from 0 to %d", MaxCleanupUnusedDays)
 	}
@@ -563,6 +566,7 @@ var starters = map[string]starter{
 	"nuget":    {prefix: "nuget", remote: "https://api.nuget.org/v3/index.json"},
 	"conan":    {prefix: "conan", remote: "https://center2.conan.io"},
 	"rubygems": {prefix: "rubygems", remote: "https://rubygems.org"},
+	"apt":      {prefix: "apt", remote: "https://deb.debian.org/debian"},
 }
 
 // StarterNames are the repositories a starter set creates for a format.
@@ -593,30 +597,46 @@ func (a *Admin) Starter(
 	if !ok || !a.svc.HasFormat(format) {
 		return StarterNames{}, false
 	}
+	if !a.svc.Groups(format) {
+		names.Group = ""
+	}
 	return names, true
 }
 
 // CreateStarterSet creates, for a format, the usual trio in blobStore: <prefix>-hosted for what is
-// published, <prefix>-proxy of the public registry and <prefix>-all grouping both, hosted first.
-// A name already taken creates nothing; a failure after the first creation, such as a concurrent
-// request taking a name, leaves the repositories created so far. It returns the group.
+// published, <prefix>-proxy of the public registry and <prefix>-all grouping both, hosted first; a format
+// without group gets the first two only. A name already taken creates nothing; a failure after the first
+// creation, such as a concurrent request taking a name, leaves the repositories created so far. It returns the
+// last one created: the group, or the proxy.
 func (a *Admin) CreateStarterSet(
 	ctx context.Context,
 	orgID int64,
 	format string,
 	blobStore string,
 ) (meta.Repository, error) {
-	st, ok := starters[format]
-	if !ok {
+	n, served := a.Starter(format)
+	if !served {
 		return meta.Repository{}, Invalid("no starter set for format %q", format)
 	}
-	n := st.names()
+	st := starters[format]
 	specs := []RepositorySpec{
 		{OrganizationID: orgID, Name: n.Hosted, Format: format, Type: string(meta.Hosted), BlobStore: blobStore},
 		{OrganizationID: orgID, Name: n.Proxy, Format: format, Type: string(meta.Proxy), BlobStore: blobStore, RemoteURL: st.remote},
-		{OrganizationID: orgID, Name: n.Group, Format: format, Type: string(meta.Group), Members: []string{n.Hosted, n.Proxy}},
 	}
-	taken, err := a.db.TakenRepositoryNames(ctx, orgID, []string{n.Hosted, n.Proxy, n.Group})
+	if n.Group != "" {
+		specs = append(specs, RepositorySpec{
+			OrganizationID: orgID,
+			Name:           n.Group,
+			Format:         format,
+			Type:           string(meta.Group),
+			Members:        []string{n.Hosted, n.Proxy},
+		})
+	}
+	names := make([]string, len(specs))
+	for i, s := range specs {
+		names[i] = s.Name
+	}
+	taken, err := a.db.TakenRepositoryNames(ctx, orgID, names)
 	if err != nil {
 		return meta.Repository{}, err
 	}

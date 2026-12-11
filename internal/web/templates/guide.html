@@ -80,7 +80,7 @@ SPDX-License-Identifier: EUPL-1.2
 				<div class="tab-content">
 					{{range $i, $f := .Data}}
 					<div class="tab-pane{{if not $i}} active show{{end}}" id="setup-{{$f.Format}}">
-						<p class="text-secondary">These examples use a group named <code>{{$f.Group}}</code> to install and a hosted repository named <code>{{$f.Hosted}}</code> to publish. Each repository's page shows the same setup with its own name.</p>
+						<p class="text-secondary">{{if $f.Group}}These examples use a group named <code>{{$f.Group}}</code> to install and a hosted repository named <code>{{$f.Hosted}}</code> to publish.{{else}}{{$f.Label}} offers no group: these examples install from and publish to a hosted repository named <code>{{$f.Hosted}}</code>, and a proxy is added the same way, as a second source.{{end}} Each repository's page shows the same setup with its own name.</p>
 						<h4>Install</h4>
 						{{template "snippets" $f.Install}}
 						<h4>Publish</h4>

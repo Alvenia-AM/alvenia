@@ -23,6 +23,13 @@ type SigningKeyChange struct {
 	TransitionDays int
 }
 
+// Groups reports whether the format named format offers groups.
+func (a *Admin) Groups(
+	format string,
+) bool {
+	return a.svc.Groups(format)
+}
+
 // Signs reports whether repo signs its indexes, so takes a signing key.
 func (a *Admin) Signs(
 	repo meta.Repository,

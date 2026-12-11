@@ -24,9 +24,12 @@ func TestOnlyAHostedRepositoryOffersToPublish(t *testing.T) {
 }
 
 func TestEveryGuideFormatHasExampleRepositories(t *testing.T) {
-	for _, f := range guideFormats("https://repo.example.org") {
-		if f.Hosted == "" || f.Group == "" || len(f.Install) == 0 || len(f.Publish) == 0 {
-			t.Errorf("%s: hosted %q, group %q, %d install and %d publish snippets; want all set", f.Format, f.Hosted, f.Group, len(f.Install), len(f.Publish))
+	grouped := func(format string) bool {
+		return format != "apt"
+	}
+	for _, f := range guideFormats("https://repo.example.org", grouped) {
+		if f.Hosted == "" || (f.Group == "") == grouped(f.Format) || len(f.Install) == 0 || len(f.Publish) == 0 {
+			t.Errorf("%s: hosted %q, group %q, %d install and %d publish snippets; want a group exactly when the format has some", f.Format, f.Hosted, f.Group, len(f.Install), len(f.Publish))
 		}
 	}
 }

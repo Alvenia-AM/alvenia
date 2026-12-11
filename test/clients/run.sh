@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: EUPL-1.2
-# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R, conda, composer, cargo, dotnet, conan, gem and bundler) against a fresh Alvenia in containers.
-# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs] [r] [conda] [composer] [cargo] [nuget] [conan] [rubygems]   (all scenarios without argument)
-# Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org, charts.jetstack.io, proxy.golang.org, CRAN, Packagist, crates.io, nuget.org, ConanCenter and rubygems.org.
+# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R, conda, composer, cargo, dotnet, conan, gem, bundler and apt) against a fresh Alvenia in containers.
+# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs] [r] [conda] [composer] [cargo] [nuget] [conan] [rubygems] [apt]   (all scenarios without argument)
+# Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org, charts.jetstack.io, proxy.golang.org, CRAN, Packagist, crates.io, nuget.org, ConanCenter, rubygems.org and deb.debian.org.
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -249,8 +249,27 @@ scenario_rubygems() {
 	if $ruby sh -c "cd hello && gem build hello.gemspec >/dev/null 2>&1 && $push" >&2 && ! $ruby sh -c "cd hello && $push" >/dev/null 2>&1 && $ruby sh -c "gem install hello --clear-sources --source $auth --no-document" >&2 && [ "$($ruby sh -c 'cd app && bundle install --quiet >&2 && bundle exec ruby -e "require \"hello\"; print Hello.greet"')" = "hello from alvenia" ]; then pass rubygems; else fail rubygems; fi
 }
 
+scenario_apt() {
+	repos="/api/v1beta/organizations/$ORG/repositories"
+	api POST "$repos" '{"name":"apt-hosted","format":"apt","type":"hosted","blob_store":"default"}'
+	api POST "$repos" '{"name":"apt-proxy","format":"apt","type":"proxy","blob_store":"default","remote_url":"https://deb.debian.org/debian"}'
+	base="$URL/repository/$ORG"
+	upload="-sf -u admin:$PASSWORD -T hello-alvenia_1.0-1_all.deb $base/apt-hosted/hello-alvenia_1.0-1_all.deb?distribution=bookworm"
+	mkdir -p "$WORK/apt/pkg/DEBIAN" "$WORK/apt/pkg/usr/bin"
+	printf '#!/bin/sh\necho hello from alvenia\n' >"$WORK/apt/pkg/usr/bin/hello-alvenia"
+	chmod 0755 "$WORK/apt/pkg/usr/bin/hello-alvenia"
+	printf 'Package: hello-alvenia\nVersion: 1.0-1\nArchitecture: all\nMaintainer: Acme <dev@example.org>\nDescription: says hello\n' >"$WORK/apt/pkg/DEBIAN/control"
+	# apt runs as root, on its own copy of the files; the hosted repository's packages are checked with its key and
+	# Debian's, through the proxy, with Debian's.
+	script="rm -f /etc/apt/sources.list.d/debian.sources && install -d /etc/apt/keyrings && cp /work/apt/alvenia.asc /etc/apt/keyrings/
+		printf 'Types: deb\\nURIs: $base/apt-hosted/\\nSuites: bookworm\\nComponents: main\\nSigned-By: /etc/apt/keyrings/alvenia.asc\\n\\nTypes: deb\\nURIs: $base/apt-proxy/\\nSuites: bookworm\\nComponents: main\\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\\n' >/etc/apt/sources.list.d/alvenia.sources
+		printf 'machine $base/ login admin password $PASSWORD\\n' >/etc/apt/auth.conf.d/alvenia.conf
+		apt-get update -qq && apt-get install -y -qq hello-alvenia sl >/dev/null && hello-alvenia | grep -q 'hello from alvenia' && dpkg -s sl >/dev/null"
+	if on debian:bookworm sh -c "cd apt && dpkg-deb --root-owner-group --build pkg hello-alvenia_1.0-1_all.deb >/dev/null" && (cd "$WORK/apt" && on curlimages/curl:8.11.1 sh -c "cd apt && curl $upload" >/dev/null) && ! on curlimages/curl:8.11.1 sh -c "cd apt && curl $upload" >/dev/null 2>&1 && on curlimages/curl:8.11.1 -sf -u "admin:$PASSWORD" -o apt/alvenia.asc "$base/apt-hosted/public.key" && docker run --rm --network "$NET" -v "$WORK:/work:ro" debian:bookworm sh -c "$script"; then pass apt; else fail apt; fi
+}
+
 start
-for s in ${*:-raw maven npm docker pypi helm go gitlfs r conda composer cargo nuget conan rubygems}; do
+for s in ${*:-raw maven npm docker pypi helm go gitlfs r conda composer cargo nuget conan rubygems apt}; do
 	"scenario_$s"
 done
 exit $FAILED

@@ -7,6 +7,7 @@ package archive
 import (
 	"archive/tar"
 	"archive/zip"
+	"bytes"
 	"compress/gzip"
 	"errors"
 	"fmt"
@@ -133,4 +134,20 @@ func find(
 		}
 		return raw, nil
 	}
+}
+
+// Gzip compresses data the same way every time: no name nor time in its header, so an index listing the digest
+// of the compressed file stays true.
+func Gzip(
+	data []byte,
+) ([]byte, error) {
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	if _, err := z.Write(data); err != nil {
+		return nil, fmt.Errorf("gzip: %w", err)
+	}
+	if err := z.Close(); err != nil {
+		return nil, fmt.Errorf("gzip: %w", err)
+	}
+	return b.Bytes(), nil
 }
