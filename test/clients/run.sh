@@ -192,8 +192,19 @@ scenario_composer() {
 	if $composer sh -c 'cd /work/hello && composer archive -q --format=zip --file=../hello' && on curlimages/curl:8.11.1 $upload >/dev/null && ! on curlimages/curl:8.11.1 $upload >/dev/null 2>&1 && [ "$($composer sh -c 'cd /work/app && composer install -q --no-interaction 2>/dev/null && php -r "require \"vendor/autoload.php\"; echo (new Acme\\Hello\\Hello())->greet();"')" = "hello from alvenia" ] && [ -d "$WORK/app/vendor/psr/log" ]; then pass composer; else fail composer; fi
 }
 
+scenario_cargo() {
+	repositories cargo cargo https://index.crates.io
+	token=$(on curlimages/curl:8.11.1 -sf -u "admin:$PASSWORD" -X POST -H 'Content-Type: application/json' -d "{\"name\":\"cargo-clients\",\"organization\":\"$ORG\"}" "$URL/api/v1beta/me/tokens" | sed 's/.*"token":"\([^"]*\)".*/\1/')
+	base="$URL/repository/$ORG"
+	mkdir -p "$WORK/cargo"
+	printf '[registry]\nglobal-credential-providers = ["cargo:token"]\n[registries.hosted]\nindex = "sparse+%s/cargo-hosted/"\n[registries.all]\nindex = "sparse+%s/cargo-all/"\n[source.crates-io]\nreplace-with = "all"\n[source.all]\nregistry = "sparse+%s/cargo-all/"\n' "$base" "$base" "$base" >"$WORK/cargo/config.toml"
+	rust="docker run --rm --network $NET -u $(id -u):$(id -g) -e HOME=/tmp -e CARGO_HOME=/work/cargo -e CARGO_REGISTRIES_HOSTED_TOKEN=$token -e CARGO_REGISTRIES_ALL_TOKEN=$token -e CARGO_TERM_QUIET=true -v $WORK:/work -w /work rust:1.100-slim"
+	publish="cd hello && cargo publish --registry hosted --allow-dirty --no-verify"
+	if $rust sh -c "cargo new -q --lib hello && $publish" 2>/dev/null && ! $rust sh -c "$publish" >/dev/null 2>&1 && $rust sh -c 'cargo new -q app && cd app && printf "hello = { version = \"0.1.0\", registry = \"all\" }\nitoa = \"1\"\nInflector = { version = \"0.11\", default-features = false }\n" >>Cargo.toml && cargo build' 2>/dev/null; then pass cargo; else fail cargo; fi
+}
+
 start
-for s in ${*:-raw maven npm docker pypi helm go gitlfs r conda composer}; do
+for s in ${*:-raw maven npm docker pypi helm go gitlfs r conda composer cargo}; do
 	"scenario_$s"
 done
 exit $FAILED

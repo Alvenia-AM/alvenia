@@ -94,6 +94,7 @@ func (e FileBlobStoreType) Valid() bool {
 
 // Defines values for Format.
 const (
+	Cargo    Format = "cargo"
 	Composer Format = "composer"
 	Conda    Format = "conda"
 	Docker   Format = "docker"
@@ -110,6 +111,8 @@ const (
 // Valid indicates whether the value is a known member of the Format enum.
 func (e Format) Valid() bool {
 	switch e {
+	case Cargo:
+		return true
 	case Composer:
 		return true
 	case Conda:
