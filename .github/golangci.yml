@@ -32,3 +32,9 @@ linters:
       - path: internal/format/nuget/push\.go
         linters: [gosec]
         text: "G709"
+      # Conan's login answers with the token conan then sends, as text/plain, like Conan's own server
+      # (https://github.com/conan-io/conan/blob/develop2/conans/server/rest/controller/v2/users.py); Alvenia
+      # hands back the token the client logged in with, under nosniff.
+      - path: internal/format/conan/conan\.go
+        linters: [gosec]
+        text: "G705"

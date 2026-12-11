@@ -10,7 +10,7 @@ import (
 )
 
 func TestOnlyAHostedRepositoryOffersToPublish(t *testing.T) {
-	for _, format := range []string{"maven2", "npm", "pypi", "docker", "helm", "go", "gitlfs", "r", "conda", "composer", "cargo", "nuget", "raw"} {
+	for _, format := range []string{"maven2", "npm", "pypi", "docker", "helm", "go", "gitlfs", "r", "conda", "composer", "cargo", "nuget", "conan", "raw"} {
 		for _, typ := range []meta.RepositoryType{meta.Hosted, meta.Proxy, meta.Group} {
 			s := clientSetup("https://repo.example.org", meta.Repository{Name: "r", Format: format, Type: typ})
 			if len(s.Install) == 0 {
@@ -70,6 +70,7 @@ func TestTheSetupAddressesTheRepositoryAtTheServerReached(t *testing.T) {
 		"composer": {`"url": "https://repo.example.org:8447/repository/acme/libs/"`, "http-basic.repo.example.org:8447 me"},
 		"cargo":    {`index = "sparse+https://repo.example.org:8447/repository/acme/libs/"`, "cargo publish --registry alvenia"},
 		"nuget":    {"dotnet nuget add source https://repo.example.org:8447/repository/acme/libs/index.json --name alvenia", "dotnet nuget push MyLib.1.0.0.nupkg --source alvenia"},
+		"conan":    {"conan remote add alvenia https://repo.example.org:8447/repository/acme/libs/\n", "conan upload 'mylib/1.0' -r alvenia"},
 		"raw":      {"https://repo.example.org:8447/repository/acme/libs/path/"},
 	} {
 		s := clientSetup("https://repo.example.org:8447", meta.Repository{Organization: "acme", Name: "libs", Format: format, Type: meta.Hosted})
@@ -102,6 +103,7 @@ func TestAVersionIsFetchedTheWayItsFormatNamesIt(t *testing.T) {
 		"composer":      {meta.ComponentKey{Name: "acme/lib", Version: "1.0.0"}, "composer require acme/lib:1.0.0"},
 		"cargo":         {meta.ComponentKey{Name: "hello", Version: "0.1.0"}, "cargo add hello@0.1.0"},
 		"nuget":         {meta.ComponentKey{Name: "Acme.Lib", Version: "1.0.0"}, "dotnet add package Acme.Lib --version 1.0.0"},
+		"conan":         {meta.ComponentKey{Name: "hello", Version: "1.0"}, "conan install --requires hello/1.0"},
 	} {
 		repo := meta.Repository{Organization: "acme", Name: "r", Format: strings.Fields(format)[0]}
 		got := versionSetup("https://repo.example.org", repo, &tc.c, "https://repo.example.org/repository/acme/r/f")

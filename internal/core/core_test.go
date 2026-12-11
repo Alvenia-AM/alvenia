@@ -710,8 +710,16 @@ func TestListShowsWhatTheRepositoryHolds(t *testing.T) {
 	hosted := f.repo(t, meta.Repository{Name: "hosted", Type: meta.Hosted})
 	f.put(t, hosted, "dir/a", "1")
 	f.put(t, hosted, "dir/sub/b", "2")
+	f.put(t, hosted, "dir/sub/c", "3")
 	entries, err := f.svc.List(context.Background(), hosted, "dir/")
-	if err != nil || len(entries) != 2 || entries[0] != (meta.Entry{Name: "sub", Dir: true}) || entries[1].Name != "a" {
-		t.Errorf("List = %+v, %v", entries, err)
+	if err != nil || len(entries) != 2 || entries[0].Name != "sub" || !entries[0].Dir || entries[0].Size != 0 || entries[1].Name != "a" {
+		t.Fatalf("List = %+v, %v", entries, err)
+	}
+	b, err := f.db.Asset(context.Background(), hosted.ID, "dir/sub/b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !entries[0].First.Equal(b.CreatedAt) {
+		t.Errorf("sub first stored at %v, want %v, when its first file was", entries[0].First, b.CreatedAt)
 	}
 }
