@@ -25,6 +25,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/format/lfs"
 	"github.com/alvenia-am/alvenia/internal/format/maven"
 	"github.com/alvenia-am/alvenia/internal/format/npm"
+	"github.com/alvenia-am/alvenia/internal/format/nuget"
 	"github.com/alvenia-am/alvenia/internal/format/oci"
 	"github.com/alvenia-am/alvenia/internal/format/pypi"
 	"github.com/alvenia-am/alvenia/internal/format/raw"
@@ -95,6 +96,7 @@ func serveListener(
 		conda.Format{},
 		composer.Format{},
 		cargo.Format{},
+		nuget.Format{},
 	}
 	srv, err := server.New(live, pool, keys, client, logger, storage, formats...)
 	if err != nil {

@@ -4,7 +4,8 @@
 // access to repositories.
 //
 // Clients send credentials with HTTP Basic, the scheme every package manager
-// supports, as a Bearer token, or as a token alone, the header Cargo sends.
+// supports, as a Bearer token, as a token alone, the header Cargo sends, or as
+// the API key dotnet nuget push sends.
 // A Basic password starting with the token
 // prefix is read as a token of that user, so a CI job can put a revocable token
 // where its tool expects a password.
@@ -482,6 +483,10 @@ func (s *Service) Authenticate(
 	// Cargo sends its token as the whole header, without a scheme.
 	if strings.HasPrefix(header, TokenPrefix) {
 		return s.byToken(ctx, header)
+	}
+	// dotnet nuget push sends its API key in a header of its own.
+	if key := r.Header.Get("X-NuGet-ApiKey"); strings.HasPrefix(key, TokenPrefix) {
+		return s.byToken(ctx, key)
 	}
 	if c, err := r.Cookie(SessionCookie); err == nil {
 		return s.byToken(ctx, c.Value)
