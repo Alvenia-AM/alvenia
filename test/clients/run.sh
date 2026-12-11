@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: EUPL-1.2
-# Runs the real clients (curl, mvn, npm, docker, pip, twine and helm) against a fresh Alvenia in containers.
-# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm]   (all scenarios without argument)
-# Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org and charts.jetstack.io.
+# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm and go) against a fresh Alvenia in containers.
+# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go]   (all scenarios without argument)
+# Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org, charts.jetstack.io and proxy.golang.org.
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -125,8 +125,25 @@ scenario_helm() {
 	if on "$helm" create web >/dev/null && on "$helm" package web >/dev/null && on curlimages/curl:8.11.1 $upload >/dev/null && ! on curlimages/curl:8.11.1 $upload >/dev/null 2>&1 && on "$helm" pull web --version 0.1.0 $pull && on "$helm" pull cert-manager --version v1.16.2 $pull && [ -s "$WORK/pulled/web-0.1.0.tgz" ] && [ -s "$WORK/pulled/cert-manager-v1.16.2.tgz" ]; then pass helm; else fail helm; fi
 }
 
+scenario_go() {
+	# The go command sends no credentials over plain HTTP: these repositories are read anonymously.
+	repos="/api/v1beta/organizations/$ORG/repositories"
+	api POST "$repos" '{"name":"go-hosted","format":"go","type":"hosted","blob_store":"default","anonymous_read":true}'
+	api POST "$repos" '{"name":"go-proxy","format":"go","type":"proxy","blob_store":"default","remote_url":"https://proxy.golang.org","anonymous_read":true}'
+	api POST "$repos" '{"name":"go-all","format":"go","type":"group","members":["go-hosted","go-proxy"],"anonymous_read":true}'
+	base="$URL/repository/$ORG"
+	# Downloaded through the group's proxy, uploaded to the hosted repository, then downloaded from it alone.
+	script="GOPROXY=$base/go-all/ GOMODCACHE=/tmp/a go mod download rsc.io/quote@v1.5.2 || exit 1
+		cd /tmp/a/cache/download/rsc.io/quote/@v
+		for f in v1.5.2.info v1.5.2.mod v1.5.2.zip; do curl -sf -u admin:$PASSWORD -T \$f $base/go-hosted/rsc.io/quote/@v/\$f >/dev/null || exit 1; done
+		curl -sf -u admin:$PASSWORD -T v1.5.2.mod $base/go-hosted/rsc.io/quote/@v/v1.5.2.mod >/dev/null 2>&1 && exit 1
+		GOPROXY=$base/go-hosted/ GOMODCACHE=/tmp/b go mod download rsc.io/quote@v1.5.2 || exit 1
+		GOPROXY=$base/go-all/ GOMODCACHE=/tmp/c go list -m -versions rsc.io/quote | grep -q v1.5.2"
+	if on golang:1.27 sh -c "$script"; then pass go; else fail go; fi
+}
+
 start
-for s in ${*:-raw maven npm docker pypi helm}; do
+for s in ${*:-raw maven npm docker pypi helm go}; do
 	"scenario_$s"
 done
 exit $FAILED
