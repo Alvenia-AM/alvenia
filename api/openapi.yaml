@@ -1105,7 +1105,7 @@ components:
           description: Holds uploads while they are hashed; the system temporary directory when absent.
     Format:
       type: string
-      enum: [raw, maven2, npm, docker, pypi, helm, go, gitlfs]
+      enum: [raw, maven2, npm, docker, pypi, helm, go, gitlfs, r]
     RepositoryType:
       type: string
       enum: [hosted, proxy, group]

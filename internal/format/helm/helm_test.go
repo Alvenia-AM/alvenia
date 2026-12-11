@@ -20,11 +20,12 @@ import (
 
 	"github.com/alvenia-am/alvenia/internal/blob"
 	"github.com/alvenia-am/alvenia/internal/core/coretest"
+	"github.com/alvenia-am/alvenia/internal/format/archive"
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
 
-// archive builds a chart archive holding files, keyed by their path in the archive.
-func archive(
+// tarball builds a chart archive holding files, keyed by their path in the archive.
+func tarball(
 	t *testing.T,
 	files map[string]string,
 ) []byte {
@@ -56,7 +57,7 @@ func chartArchive(
 	version string,
 ) []byte {
 	t.Helper()
-	return archive(t, map[string]string{
+	return tarball(t, map[string]string{
 		name + "/Chart.yaml":            "apiVersion: v2\nname: " + name + "\nversion: " + version + "\ndescription: A chart\nappVersion: \"2.0\"\n",
 		name + "/values.yaml":           "replicas: 1\n",
 		name + "/charts/sub/Chart.yaml": "apiVersion: v2\nname: sub\nversion: 9.9.9\n",
@@ -110,14 +111,14 @@ func TestReadChartTakesTheTopChartYAML(t *testing.T) {
 func TestReadChartRefusesWhatIsNotAChart(t *testing.T) {
 	cases := map[string][]byte{
 		"not gzip":         []byte("plain"),
-		"no Chart.yaml":    archive(t, map[string]string{"web/values.yaml": "a: 1\n"}),
-		"bad YAML":         archive(t, map[string]string{"web/Chart.yaml": "name: [\n"}),
-		"uppercase name":   archive(t, map[string]string{"web/Chart.yaml": "name: Web\nversion: 1.0.0\n"}),
-		"no version":       archive(t, map[string]string{"web/Chart.yaml": "name: web\n"}),
-		"bad version":      archive(t, map[string]string{"web/Chart.yaml": "name: web\nversion: latest\n"}),
-		"huge Chart.yaml":  archive(t, map[string]string{"web/Chart.yaml": "name: web\nversion: 1.0.0\ndescription: " + strings.Repeat("x", maxChartYAML) + "\n"}),
+		"no Chart.yaml":    tarball(t, map[string]string{"web/values.yaml": "a: 1\n"}),
+		"bad YAML":         tarball(t, map[string]string{"web/Chart.yaml": "name: [\n"}),
+		"uppercase name":   tarball(t, map[string]string{"web/Chart.yaml": "name: Web\nversion: 1.0.0\n"}),
+		"no version":       tarball(t, map[string]string{"web/Chart.yaml": "name: web\n"}),
+		"bad version":      tarball(t, map[string]string{"web/Chart.yaml": "name: web\nversion: latest\n"}),
+		"huge Chart.yaml":  tarball(t, map[string]string{"web/Chart.yaml": "name: web\nversion: 1.0.0\ndescription: " + strings.Repeat("x", archive.MaxFile) + "\n"}),
 		"truncated gzip":   chartArchive(t, "web", "1.0.0")[:20],
-		"Chart.yaml alone": archive(t, map[string]string{"Chart.yaml": "name: web\nversion: 1.0.0\n"}),
+		"Chart.yaml alone": tarball(t, map[string]string{"Chart.yaml": "name: web\nversion: 1.0.0\n"}),
 	}
 	for name, b := range cases {
 		if c, err := readChart(b); err == nil {
@@ -130,7 +131,7 @@ func TestAnArchiveCutInsideItsChartYAMLIsRefused(t *testing.T) {
 	// Random bytes do not compress, so cutting the archive in half cuts the Chart.yaml after its header.
 	noise := make([]byte, 64<<10)
 	_, _ = rand.Read(noise)
-	whole := archive(t, map[string]string{"web/Chart.yaml": "name: web\nversion: 1.0.0\ndescription: " + hex.EncodeToString(noise) + "\n"})
+	whole := tarball(t, map[string]string{"web/Chart.yaml": "name: web\nversion: 1.0.0\ndescription: " + hex.EncodeToString(noise) + "\n"})
 	if c, err := readChart(whole[:len(whole)/2]); err == nil || !strings.Contains(err.Error(), "read Chart.yaml") {
 		t.Errorf("readChart of a cut archive = %+v, %v; want an error reading the Chart.yaml", c, err)
 	}
@@ -189,8 +190,8 @@ func TestAnUploadIsRefusedUnlessItIsAChartAtItsName(t *testing.T) {
 		"not a chart":   {"web-1.0.0.tgz", []byte("plain"), "not a gzipped archive"},
 		"another name":  {"other-1.0.0.tgz", chartArchive(t, "web", "1.0.0"), "goes to web-1.0.0.tgz"},
 		"the index":     {"index.yaml", chartArchive(t, "web", "1.0.0"), "goes to web-1.0.0.tgz"},
-		"invalid Chart": {"web-1.0.0.tgz", archive(t, map[string]string{"web/Chart.yaml": "name: web\nversion: x\n"}), "invalid chart version"},
-		"not JSON":      {"web-1.0.0.tgz", archive(t, map[string]string{"web/Chart.yaml": "name: web\nversion: 1.0.0\nweight: .nan\n"}), "Chart.yaml"},
+		"invalid Chart": {"web-1.0.0.tgz", tarball(t, map[string]string{"web/Chart.yaml": "name: web\nversion: x\n"}), "invalid chart version"},
+		"not JSON":      {"web-1.0.0.tgz", tarball(t, map[string]string{"web/Chart.yaml": "name: web\nversion: 1.0.0\nweight: .nan\n"}), "Chart.yaml"},
 	}
 	for name, c := range cases {
 		resp := env.Do(t, http.MethodPut, address+c.path, bytes.NewReader(c.body), nil)
