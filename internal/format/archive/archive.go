@@ -74,6 +74,33 @@ func ZipFile(
 	return nil, fmt.Errorf("%w: no %s in the archive", ErrMissing, name)
 }
 
+// ZipFiles returns the files of a zip whose names match, by name; a file larger than MaxFile is refused, and
+// more than maxFiles of them too.
+func ZipFiles(
+	data io.ReaderAt,
+	size int64,
+	match func(string) bool,
+	maxFiles int,
+) (map[string][]byte, error) {
+	zr, err := zip.NewReader(data, size)
+	if err != nil {
+		return nil, fmt.Errorf("not a zip archive: %w", err)
+	}
+	files := map[string][]byte{}
+	for _, f := range zr.File {
+		if !match(f.Name) || f.FileInfo().IsDir() {
+			continue
+		}
+		if len(files) == maxFiles {
+			return nil, fmt.Errorf("more than %d files of the kind looked for in the archive", maxFiles)
+		}
+		if files[f.Name], err = zipEntry(f, f.Name); err != nil {
+			return nil, err
+		}
+	}
+	return files, nil
+}
+
 // zipEntry reads an entry of at most MaxFile, whatever size its header claims: MaxFile+1 bytes at most are
 // decompressed.
 func zipEntry(

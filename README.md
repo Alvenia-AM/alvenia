@@ -288,6 +288,12 @@ Yum and dnf, hosted and proxy, with no group for the reason APT has none. An `.r
 curl -u me --upload-file hello-1.0-1.x86_64.rpm https://repo.example.org/repository/default/yum-hosted/hello-1.0-1.x86_64.rpm && printf '[alvenia]\nname=Alvenia\nbaseurl=https://repo.example.org/repository/default/yum-hosted/\nusername=me\npassword=alv_...\nrepo_gpgcheck=1\ngpgkey=https://repo.example.org/repository/default/yum-hosted/public.key\n' | sudo tee /etc/yum.repos.d/alvenia.repo && sudo dnf install hello
 ```
 
+Swift, hosted, proxy and group, by the Swift Package Registry protocol (SE-0292): a release is published by `swift package-registry publish`, once per version, and resolved by `.package(id:)`. Scopes and names compare case-insensitively. No URL is mapped to a package identifier, Alvenia validating no repository ownership:
+
+```sh
+swift package-registry set https://repo.example.org/repository/default/swift-all/ && swift package-registry login https://repo.example.org/repository/default/swift-all/ --username me --token alv_... && swift package-registry publish acme.LinkedList 1.0.0 --url https://repo.example.org/repository/default/swift-hosted/
+```
+
 Alpine, hosted and proxy, with no group for the reason APT has none. A `.apk` is sent by PUT into the folder of its architecture, under the name its `.PKGINFO` gives; the hosted repository computes each folder's `APKINDEX.tar.gz` and signs it the way apk verifies, with RSA keys, as apk reads no other: `keys/` lists them, the current one first, and each goes into `/etc/apk/keys` under its name. apk takes credentials in the repository's address. A proxy passes its remote's indexes on, checked with Alpine's own keys:
 
 ```sh

@@ -92,6 +92,8 @@ func formatIcon(
 		return "brand-c-sharp"
 	case "rubygems":
 		return "diamond"
+	case "swift":
+		return "brand-swift"
 	case "conda", "conan", "apt", "yum", "terraform", "alpine":
 		return "package"
 	default:
@@ -313,6 +315,12 @@ func clientSetup(
 			{Title: "Shell", Code: "sudo chmod 600 /etc/yum.repos.d/alvenia.repo"},
 		}
 		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file mypkg-1.0-1.x86_64.rpm " + shellArg(url+"mypkg-1.0-1.x86_64.rpm")}}
+	case "swift":
+		s.Install = []snippet{
+			{Title: "Shell", Code: "swift package-registry set " + shellArg(url) + "\nswift package-registry login " + shellArg(url) + " --username me --token alv_..."},
+			{Title: "Package.swift", Code: `dependencies: [.package(id: "acme.LinkedList", from: "1.0.0")]`},
+		}
+		s.Publish = []snippet{{Title: "Shell", Code: "swift package-registry publish acme.LinkedList 1.0.0 --url " + shellArg(url)}}
 	case "alpine":
 		// apk takes credentials in a repository's address only; it reads <folder>/<architecture>/APKINDEX.tar.gz.
 		credentialed := strings.Replace(url, "://", "://me:alv_...@", 1)
@@ -503,6 +511,7 @@ func guideFormats(
 		{"yum", "Yum and dnf"},
 		{"terraform", "Terraform and OpenTofu"},
 		{"alpine", "Alpine and apk"},
+		{"swift", "Swift Package Manager"},
 		{"raw", "Raw files"},
 	}
 	// The repositories of the examples of a format without public registry, hence without quick start.
@@ -510,6 +519,7 @@ func guideFormats(
 		"helm":   {Hosted: "charts", Group: "charts-all"},
 		"gitlfs": {Hosted: "lfs", Group: "lfs-all"},
 		"raw":    {Hosted: "files", Group: "files-all"},
+		"swift":  {Hosted: "swift", Group: "swift-all"},
 	}
 	out := make([]guideFormat, 0, len(formats))
 	for _, f := range formats {

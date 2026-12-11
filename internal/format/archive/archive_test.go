@@ -181,3 +181,31 @@ func gzipBytes(
 	}
 	return b.Bytes()
 }
+
+func TestZipFilesReadsTheMatchingFilesUpToTheirCount(t *testing.T) {
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for name, content := range map[string]string{"pkg/Package.swift": "a", "pkg/Package@swift-5.swift": "b", "pkg/README.md": "c"} {
+		f, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = f.Write([]byte(content))
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	swift := func(name string) bool {
+		return strings.HasSuffix(name, ".swift")
+	}
+	files, err := ZipFiles(bytes.NewReader(b.Bytes()), int64(b.Len()), swift, 2)
+	if err != nil || len(files) != 2 || string(files["pkg/Package.swift"]) != "a" || string(files["pkg/Package@swift-5.swift"]) != "b" {
+		t.Errorf("ZipFiles = %q, %v", files, err)
+	}
+	if _, err := ZipFiles(bytes.NewReader(b.Bytes()), int64(b.Len()), swift, 1); err == nil {
+		t.Error("more files than allowed are read")
+	}
+	if _, err := ZipFiles(strings.NewReader("not a zip"), 9, swift, 2); err == nil {
+		t.Error("a file that is no zip is read")
+	}
+}
