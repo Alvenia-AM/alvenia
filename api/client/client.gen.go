@@ -94,21 +94,24 @@ func (e FileBlobStoreType) Valid() bool {
 
 // Defines values for Format.
 const (
-	Conda  Format = "conda"
-	Docker Format = "docker"
-	Gitlfs Format = "gitlfs"
-	Go     Format = "go"
-	Helm   Format = "helm"
-	Maven2 Format = "maven2"
-	Npm    Format = "npm"
-	Pypi   Format = "pypi"
-	R      Format = "r"
-	Raw    Format = "raw"
+	Composer Format = "composer"
+	Conda    Format = "conda"
+	Docker   Format = "docker"
+	Gitlfs   Format = "gitlfs"
+	Go       Format = "go"
+	Helm     Format = "helm"
+	Maven2   Format = "maven2"
+	Npm      Format = "npm"
+	Pypi     Format = "pypi"
+	R        Format = "r"
+	Raw      Format = "raw"
 )
 
 // Valid indicates whether the value is a known member of the Format enum.
 func (e Format) Valid() bool {
 	switch e {
+	case Composer:
+		return true
 	case Conda:
 		return true
 	case Docker:

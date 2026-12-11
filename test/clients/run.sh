@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: EUPL-1.2
-# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R and conda) against a fresh Alvenia in containers.
-# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs] [r] [conda]   (all scenarios without argument)
+# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R, conda and composer) against a fresh Alvenia in containers.
+# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs] [r] [conda] [composer]   (all scenarios without argument)
 # Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org, charts.jetstack.io, proxy.golang.org and CRAN.
 set -eu
 
@@ -179,8 +179,21 @@ scenario_conda() {
 	if on curlimages/curl:8.11.1 $upload >/dev/null && ! on curlimages/curl:8.11.1 $upload >/dev/null 2>&1 && on condaforge/miniforge3:26.9.4-2 sh -c "CONDA_PKGS_DIRS=/tmp/pkgs conda create -q -y -p /tmp/env --override-channels -c $channel hello=1.0.0 >/dev/null && test -f /tmp/env/conda-meta/hello-1.0.0-0.json"; then pass conda; else fail conda; fi
 }
 
+scenario_composer() {
+	repositories composer composer https://repo.packagist.org
+	mkdir -p "$WORK/hello/src" "$WORK/app"
+	printf '%s\n' '{"name": "acme/hello", "autoload": {"psr-4": {"Acme\\Hello\\": "src/"}}}' >"$WORK/hello/composer.json"
+	printf '<?php\nnamespace Acme\\Hello;\nfinal class Hello { public function greet(): string { return "hello from alvenia"; } }\n' >"$WORK/hello/src/Hello.php"
+	printf '{"repositories": [{"type": "composer", "url": "%s/repository/%s/composer-all/"}], "repositories-packagist": false, "config": {"secure-http": false}, "require": {"acme/hello": "1.0.0", "psr/log": "^3.0"}}\n' "$URL" "$ORG" >"$WORK/app/composer.json"
+	upload="-sf -u admin:$PASSWORD -T hello.zip $URL/repository/$ORG/composer-hosted/packages/acme/hello/1.0.0.zip"
+	# Composer names a server by host and port when the port is not the scheme's.
+	auth="{\"http-basic\": {\"$SERVER:8081\": {\"username\": \"admin\", \"password\": \"$PASSWORD\"}}}"
+	composer="docker run --rm --network $NET -u $(id -u):$(id -g) -e HOME=/tmp -e COMPOSER_HOME=/tmp/composer -e COMPOSER_AUTH=$(printf %s "$auth" | sed 's/ //g') -v $WORK:/work composer:2.11.3"
+	if $composer sh -c 'cd /work/hello && composer archive -q --format=zip --file=../hello' && on curlimages/curl:8.11.1 $upload >/dev/null && ! on curlimages/curl:8.11.1 $upload >/dev/null 2>&1 && [ "$($composer sh -c 'cd /work/app && composer install -q --no-interaction 2>/dev/null && php -r "require \"vendor/autoload.php\"; echo (new Acme\\Hello\\Hello())->greet();"')" = "hello from alvenia" ] && [ -d "$WORK/app/vendor/psr/log" ]; then pass composer; else fail composer; fi
+}
+
 start
-for s in ${*:-raw maven npm docker pypi helm go gitlfs r conda}; do
+for s in ${*:-raw maven npm docker pypi helm go gitlfs r conda composer}; do
 	"scenario_$s"
 done
 exit $FAILED
