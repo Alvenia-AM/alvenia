@@ -3,29 +3,19 @@
 package helm
 
 import (
-	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"regexp"
-	"strings"
 
 	"go.yaml.in/yaml/v3"
 
 	"github.com/alvenia-am/alvenia/internal/core"
+	"github.com/alvenia-am/alvenia/internal/format/archive"
 	"github.com/alvenia-am/alvenia/internal/meta"
-)
-
-const (
-	// maxChartYAML bounds the Chart.yaml read from an archive.
-	maxChartYAML = 1 << 20
-	// maxUnpacked bounds what is decompressed while looking for the Chart.yaml: helm package writes it first,
-	// so a larger read is an archive built to burn CPU.
-	maxUnpacked = 64 << 20
 )
 
 var (
@@ -48,37 +38,15 @@ func (c chart) file() string {
 	return c.name + "-" + c.version + ".tgz"
 }
 
-// readChart reads the Chart.yaml at the top folder of a gzipped tar archive.
+// readChart reads the Chart.yaml at the top folder of a chart archive.
 func readChart(
-	archive []byte,
+	gzipped []byte,
 ) (chart, error) {
-	gz, err := gzip.NewReader(bytes.NewReader(archive))
+	raw, err := archive.TopFile(gzipped, "Chart.yaml")
 	if err != nil {
-		return chart{}, fmt.Errorf("not a gzipped archive: %w", err)
+		return chart{}, err
 	}
-	tr := tar.NewReader(io.LimitReader(gz, maxUnpacked))
-	for {
-		h, err := tr.Next()
-		// The limit cuts the archive anywhere, an entry's middle included.
-		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return chart{}, fmt.Errorf("no Chart.yaml at the top folder of the archive's first %d MiB", maxUnpacked>>20)
-		}
-		if err != nil {
-			return chart{}, fmt.Errorf("read archive: %w", err)
-		}
-		top, rest, _ := strings.Cut(h.Name, "/")
-		if top == "" || rest != "Chart.yaml" || h.Typeflag != tar.TypeReg {
-			continue
-		}
-		raw, err := io.ReadAll(io.LimitReader(tr, maxChartYAML+1))
-		if err != nil {
-			return chart{}, fmt.Errorf("read Chart.yaml: %w", err)
-		}
-		if len(raw) > maxChartYAML {
-			return chart{}, fmt.Errorf("the Chart.yaml is larger than %d MiB", maxChartYAML>>20)
-		}
-		return parseChart(raw)
-	}
+	return parseChart(raw)
 }
 
 func parseChart(
@@ -107,12 +75,12 @@ func upload(
 	svc *core.Service,
 	p string,
 ) {
-	archive, err := io.ReadAll(r.Body)
+	gzipped, err := io.ReadAll(r.Body)
 	if err != nil {
 		svc.BadBody(w, r, "chart archive", err)
 		return
 	}
-	c, err := readChart(archive)
+	c, err := readChart(gzipped)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -132,7 +100,7 @@ func upload(
 		Component:   &meta.ComponentKey{Name: c.name, Version: c.version},
 		Attributes:  attributes,
 		New:         true,
-	}, bytes.NewReader(archive))
+	}, bytes.NewReader(gzipped))
 	switch {
 	case errors.Is(err, core.ErrExists):
 		http.Error(w, "chart already exists: "+p, http.StatusBadRequest)
