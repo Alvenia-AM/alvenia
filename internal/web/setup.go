@@ -4,6 +4,7 @@ package web
 
 import (
 	"html"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -75,6 +76,8 @@ func formatIcon(
 		return "brand-python"
 	case "helm":
 		return "wheel"
+	case "go":
+		return "brand-golang"
 	default:
 		return "file"
 	}
@@ -176,6 +179,23 @@ func clientSetup(
 			Code:  "echo \"$ALVENIA_TOKEN\" | helm repo add alvenia " + shellArg(url) + " --username me --password-stdin\nhelm install my-release alvenia/my-chart",
 		}}
 		s.Publish = []snippet{{Title: "Shell", Code: "helm package my-chart\ncurl -u me --upload-file my-chart-1.0.0.tgz " + shellArg(url)}}
+	case "go":
+		const private, module = "example.com/private", "example.com/private/lib"
+		// .netrc names a machine without its port.
+		machine := strings.Trim(host, "[]")
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			machine = h
+		}
+		s.Install = []snippet{
+			{Title: "~/.netrc", Code: "machine " + machine + " login me password alv_..."},
+			{Title: "Shell", Code: "go env -w GOPROXY=" + shellArg(url) + " GONOSUMDB=" + private},
+		}
+		// The go command has no publish verb: a version's three files are the ones go mod download caches.
+		s.Publish = []snippet{{
+			Title: "Shell",
+			Code: "cd \"$(go env GOMODCACHE)/cache/download/" + module + "/@v\"\n" +
+				"for f in v1.0.0.info v1.0.0.mod v1.0.0.zip; do curl -u me --upload-file \"$f\" " + shellArg(url+module+"/@v/") + "; done",
+		}}
 	default:
 		s.Install = []snippet{{Title: "Shell", Code: "curl -u me -O " + shellArg(url+"path/to/file.tar.gz")}}
 		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file file.tar.gz " + shellArg(url+"path/to/file.tar.gz")}}
@@ -219,6 +239,8 @@ func versionSetup(
 		case "helm":
 			// The version is the value of --version, never read as an option of its own.
 			out = append(out, snippet{Title: "Shell", Code: "helm pull " + shellArg("alvenia/"+c.Name) + " --version " + shellArg(c.Version)})
+		case "go":
+			out = appendCommand(out, "go get", c.Name+"@"+c.Version)
 		}
 	}
 	return append(out, snippet{Title: "This file", Code: "curl -u me -O " + shellArg(download)})
@@ -264,6 +286,7 @@ func guideFormats(
 		{"pypi", "PyPI"},
 		{"docker", "Docker"},
 		{"helm", "Helm"},
+		{"go", "Go modules"},
 		{"raw", "Raw files"},
 	}
 	// The repositories of the examples of a format without public registry, hence without quick start.

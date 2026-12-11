@@ -528,6 +528,7 @@ var starters = map[string]starter{
 	"npm":    {prefix: "npm", remote: "https://registry.npmjs.org/"},
 	"pypi":   {prefix: "pypi", remote: "https://pypi.org"},
 	"docker": {prefix: "docker", remote: "https://registry-1.docker.io"},
+	"go":     {prefix: "go", remote: "https://proxy.golang.org"},
 }
 
 // StarterNames are the repositories a starter set creates for a format.
