@@ -23,6 +23,9 @@ const (
 	MaxFile = 1 << 20
 )
 
+// ErrMissing means an archive holds no file of the name looked for, as opposed to one it cannot read.
+var ErrMissing = errors.New("missing file")
+
 // TopFile returns the regular file name at the top folder of a gzipped tar, <folder>/<name>.
 func TopFile(
 	gzipped io.Reader,
@@ -34,7 +37,7 @@ func TopFile(
 	}
 	return find(gz, name, func(entry string) bool {
 		top, rest, _ := strings.Cut(entry, "/")
-		return top != "" && rest == name
+		return top != "" && top != "." && rest == name
 	})
 }
 
@@ -71,9 +74,6 @@ func ZipFile(
 	return nil, fmt.Errorf("%w: no %s in the archive", ErrMissing, name)
 }
 
-// ErrMissing means a zip holds no file of the name looked for, as opposed to one it cannot read.
-var ErrMissing = errors.New("missing file")
-
 // zipEntry reads an entry of at most MaxFile, whatever size its header claims: MaxFile+1 bytes at most are
 // decompressed.
 func zipEntry(
@@ -87,6 +87,14 @@ func zipEntry(
 	defer func() {
 		_ = r.Close()
 	}()
+	return readBounded(r, name)
+}
+
+// readBounded reads the file name from r, refusing one larger than MaxFile: MaxFile+1 bytes at most are read.
+func readBounded(
+	r io.Reader,
+	name string,
+) ([]byte, error) {
 	raw, err := io.ReadAll(io.LimitReader(r, MaxFile+1))
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", name, err)
@@ -115,24 +123,18 @@ func find(
 		case err != nil && cut():
 			return nil, fmt.Errorf("no %s in the archive's first %d MiB", name, maxUnpacked>>20)
 		case errors.Is(err, io.EOF):
-			return nil, fmt.Errorf("no %s in the archive", name)
+			return nil, fmt.Errorf("%w: no %s in the archive", ErrMissing, name)
 		case err != nil:
 			return nil, fmt.Errorf("read archive: %w", err)
 		}
 		if !match(h.Name) || h.Typeflag != tar.TypeReg {
 			continue
 		}
-		raw, err := io.ReadAll(io.LimitReader(tr, MaxFile+1))
-		switch {
-		case err != nil && cut():
+		raw, err := readBounded(tr, name)
+		if err != nil && cut() {
 			return nil, fmt.Errorf("the %s goes past the archive's first %d MiB", name, maxUnpacked>>20)
-		case err != nil:
-			return nil, fmt.Errorf("read %s: %w", name, err)
 		}
-		if len(raw) > MaxFile {
-			return nil, fmt.Errorf("the %s is larger than %d MiB", name, MaxFile>>20)
-		}
-		return raw, nil
+		return raw, err
 	}
 }
 

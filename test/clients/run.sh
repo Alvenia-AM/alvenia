@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: EUPL-1.2
-# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R, conda, composer, cargo, dotnet, conan, gem, bundler and apt) against a fresh Alvenia in containers.
-# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs] [r] [conda] [composer] [cargo] [nuget] [conan] [rubygems] [apt]   (all scenarios without argument)
-# Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org, charts.jetstack.io, proxy.golang.org, CRAN, Packagist, crates.io, nuget.org, ConanCenter, rubygems.org and deb.debian.org.
+# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R, conda, composer, cargo, dotnet, conan, gem, bundler, apt and dnf) against a fresh Alvenia in containers.
+# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs] [r] [conda] [composer] [cargo] [nuget] [conan] [rubygems] [apt] [yum]   (all scenarios without argument)
+# Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org, charts.jetstack.io, proxy.golang.org, CRAN, Packagist, crates.io, nuget.org, ConanCenter, rubygems.org, deb.debian.org and dl.rockylinux.org.
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -268,8 +268,49 @@ scenario_apt() {
 	if on debian:bookworm sh -c "cd apt && dpkg-deb --root-owner-group --build pkg hello-alvenia_1.0-1_all.deb >/dev/null" && (cd "$WORK/apt" && on curlimages/curl:8.11.1 sh -c "cd apt && curl $upload" >/dev/null) && ! on curlimages/curl:8.11.1 sh -c "cd apt && curl $upload" >/dev/null 2>&1 && on curlimages/curl:8.11.1 -sf -u "admin:$PASSWORD" -o apt/alvenia.asc "$base/apt-hosted/public.key" && docker run --rm --network "$NET" -v "$WORK:/work:ro" debian:bookworm sh -c "$script"; then pass apt; else fail apt; fi
 }
 
+scenario_yum() {
+	repos="/api/v1beta/organizations/$ORG/repositories"
+	api POST "$repos" '{"name":"yum-hosted","format":"yum","type":"hosted","blob_store":"default"}'
+	api POST "$repos" '{"name":"yum-proxy","format":"yum","type":"proxy","blob_store":"default","remote_url":"https://dl.rockylinux.org/pub/rocky/9/BaseOS/x86_64/os"}'
+	base="$URL/repository/$ORG"
+	mkdir -p "$WORK/yum"
+	# dnf runs as root in its container, which builds the package, uploads it, then installs it and a Rocky
+	# package through the proxy; the hosted repository's metadata is checked with its key.
+	cat >"$WORK/yum/run.sh" <<SCRIPT
+set -e
+dnf install -y -q rpm-build >/dev/null
+mkdir -p ~/rpmbuild/SPECS
+cat >~/rpmbuild/SPECS/hello.spec <<'SPEC'
+Name: hello-alvenia
+Version: 1.0
+Release: 1
+Summary: Says hello
+License: MIT
+BuildArch: noarch
+%description
+Says hello from Alvenia.
+%install
+mkdir -p %{buildroot}/usr/bin
+printf '#!/bin/sh\necho hello from alvenia\n' >%{buildroot}/usr/bin/hello-alvenia
+chmod 755 %{buildroot}/usr/bin/hello-alvenia
+%files
+/usr/bin/hello-alvenia
+SPEC
+rpmbuild -bb ~/rpmbuild/SPECS/hello.spec >/dev/null 2>&1
+rpm=~/rpmbuild/RPMS/noarch/hello-alvenia-1.0-1.noarch.rpm
+curl -sf -u admin:$PASSWORD -T \$rpm $base/yum-hosted/hello-alvenia-1.0-1.noarch.rpm >/dev/null
+if curl -sf -u admin:$PASSWORD -T \$rpm $base/yum-hosted/hello-alvenia-1.0-1.noarch.rpm >/dev/null 2>&1; then exit 1; fi
+curl -sf -u admin:$PASSWORD -o /tmp/alvenia.asc $base/yum-hosted/public.key
+printf '[alvenia]\nname=Alvenia\nbaseurl=$base/yum-hosted/\nusername=admin\npassword=$PASSWORD\nrepo_gpgcheck=1\ngpgcheck=0\ngpgkey=file:///tmp/alvenia.asc\n\n[alvenia-proxy]\nname=Rocky through Alvenia\nbaseurl=$base/yum-proxy/\nusername=admin\npassword=$PASSWORD\ngpgcheck=1\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-Rocky-9\n' >/etc/yum.repos.d/alvenia.repo
+dnf -y -q --disablerepo='*' --enablerepo='alvenia*' install hello-alvenia tree >/dev/null
+hello-alvenia | grep -q 'hello from alvenia'
+rpm -q tree >/dev/null
+SCRIPT
+	if docker run --rm --network "$NET" -v "$WORK:/work:ro" rockylinux:9 sh /work/yum/run.sh; then pass yum; else fail yum; fi
+}
+
 start
-for s in ${*:-raw maven npm docker pypi helm go gitlfs r conda composer cargo nuget conan rubygems apt}; do
+for s in ${*:-raw maven npm docker pypi helm go gitlfs r conda composer cargo nuget conan rubygems apt yum}; do
 	"scenario_$s"
 done
 exit $FAILED

@@ -1140,7 +1140,7 @@ components:
           description: Holds uploads while they are hashed; the system temporary directory when absent.
     Format:
       type: string
-      enum: [raw, maven2, npm, docker, pypi, helm, go, gitlfs, r, conda, composer, cargo, nuget, conan, rubygems, apt]
+      enum: [raw, maven2, npm, docker, pypi, helm, go, gitlfs, r, conda, composer, cargo, nuget, conan, rubygems, apt, yum]
     RepositoryType:
       type: string
       enum: [hosted, proxy, group]
@@ -1188,7 +1188,7 @@ components:
           readOnly: true
           items:
             $ref: "#/components/schemas/SigningKey"
-          description: The keys a hosted or group repository of a format that signs (apt, yum, terraform) signs its indexes with, the current one first; absent for any other.
+          description: The keys a hosted or group repository of a format that signs (apt, yum) signs its indexes with, the current one first; absent for any other.
     SigningKey:
       type: object
       readOnly: true

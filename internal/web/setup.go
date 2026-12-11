@@ -83,19 +83,15 @@ func formatIcon(
 		return "brand-git"
 	case "r":
 		return "letter-r"
-	case "conda":
-		return "package"
 	case "composer":
 		return "brand-php"
 	case "cargo":
 		return "brand-rust"
 	case "nuget":
 		return "brand-c-sharp"
-	case "conan":
-		return "package"
 	case "rubygems":
 		return "diamond"
-	case "apt":
+	case "conda", "conan", "apt", "yum":
 		return "package"
 	default:
 		return "file"
@@ -266,6 +262,19 @@ func clientSetup(
 			snippet{Title: "Shell", Code: "sudo chmod 600 /etc/apt/auth.conf.d/alvenia.conf"},
 		)
 		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file mypkg_1.0.0_amd64.deb " + shellArg(url+"mypkg_1.0.0_amd64.deb?distribution=bookworm")}}
+	case "yum":
+		// A hosted repository signs its repomd.xml; a proxy's packages keep their distribution's signatures, whose
+		// key the system has already.
+		check := "repo_gpgcheck=1\ngpgkey=" + url + "public.key"
+		if repo.Type == meta.Proxy {
+			check = "gpgcheck=1"
+		}
+		s.Install = []snippet{
+			{Title: "/etc/yum.repos.d/alvenia.repo", Code: "[alvenia]\nname=Alvenia\nbaseurl=" + url + "\nusername=me\npassword=alv_...\n" + check},
+			// The file holds a token: only root reads it.
+			{Title: "Shell", Code: "sudo chmod 600 /etc/yum.repos.d/alvenia.repo"},
+		}
+		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file mypkg-1.0-1.x86_64.rpm " + shellArg(url+"mypkg-1.0-1.x86_64.rpm")}}
 	default:
 		s.Install = []snippet{{Title: "Shell", Code: "curl -u me -O " + shellArg(url+"path/to/file.tar.gz")}}
 		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file file.tar.gz " + shellArg(url+"path/to/file.tar.gz")}}
@@ -335,6 +344,8 @@ func versionSetup(
 			out = appendVersioned(out, "bundle add", c.Name, c.Version)
 		case "apt":
 			out = appendCommand(out, "sudo apt-get install", c.Name+"="+c.Version)
+		case "yum":
+			out = appendCommand(out, "sudo dnf install", c.Name+"-"+c.Version)
 		}
 	}
 	return append(out, snippet{Title: "This file", Code: "curl -u me -O " + shellArg(download)})
@@ -415,6 +426,7 @@ func guideFormats(
 		{"conan", "Conan"},
 		{"rubygems", "RubyGems"},
 		{"apt", "APT"},
+		{"yum", "Yum and dnf"},
 		{"raw", "Raw files"},
 	}
 	// The repositories of the examples of a format without public registry, hence without quick start.

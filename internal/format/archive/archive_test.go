@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 )
@@ -53,6 +54,7 @@ func TestTopFileReadsTheFileOfTheTopFolderOnly(t *testing.T) {
 	got, err := TopFile(bytes.NewReader(gzipped(t,
 		entry{name: "pkg/inst/DESCRIPTION", content: "nested"},
 		entry{name: "DESCRIPTION", content: "at the root"},
+		entry{name: "./DESCRIPTION", content: "at the root, as tar writes it"},
 		entry{name: "pkg/DESCRIPTION", content: "the one"},
 	)), "DESCRIPTION")
 	if err != nil || string(got) != "the one" {
@@ -97,6 +99,42 @@ func TestTopFileRefusesWhatHoldsNoSuchRegularFile(t *testing.T) {
 			t.Errorf("%s: TopFile = %q, %v; want an error with %q", name, got, err, c.want)
 		}
 	}
+	// Only an archive without the file says it is missing.
+	if _, err := TopFile(bytes.NewReader(cases["missing"].archive), "DESCRIPTION"); !errors.Is(err, ErrMissing) {
+		t.Errorf("a missing file: %v, want ErrMissing", err)
+	}
+	if _, err := TopFile(bytes.NewReader(cases["too large"].archive), "DESCRIPTION"); errors.Is(err, ErrMissing) {
+		t.Error("a file too large is said missing")
+	}
+}
+
+func TestGzipWritesTheSameBytesEveryTime(t *testing.T) {
+	data := []byte(strings.Repeat("Package: hello\n", 100))
+	first, err := Gzip(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _ := Gzip(data)
+	if !bytes.Equal(first, second) {
+		t.Error("two compressions of the same data differ")
+	}
+	// No time and no name in the header: bytes 4 to 7 hold the modification time.
+	if !bytes.Equal(first[4:8], []byte{0, 0, 0, 0}) {
+		t.Errorf("the header holds a time: % x", first[:10])
+	}
+	if out, err := gunzip(first); err != nil || !bytes.Equal(out, data) {
+		t.Errorf("gunzip = %v", err)
+	}
+}
+
+func gunzip(
+	data []byte,
+) ([]byte, error) {
+	z, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	return io.ReadAll(z)
 }
 
 func TestZipFileReadsNoMoreThanItsLimit(t *testing.T) {

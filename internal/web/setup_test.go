@@ -25,7 +25,7 @@ func TestOnlyAHostedRepositoryOffersToPublish(t *testing.T) {
 
 func TestEveryGuideFormatHasExampleRepositories(t *testing.T) {
 	grouped := func(format string) bool {
-		return format != "apt"
+		return format != "apt" && format != "yum"
 	}
 	for _, f := range guideFormats("https://repo.example.org", grouped) {
 		if f.Hosted == "" || (f.Group == "") == grouped(f.Format) || len(f.Install) == 0 || len(f.Publish) == 0 {

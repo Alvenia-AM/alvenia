@@ -32,6 +32,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/format/pypi"
 	"github.com/alvenia-am/alvenia/internal/format/raw"
 	"github.com/alvenia-am/alvenia/internal/format/rubygems"
+	"github.com/alvenia-am/alvenia/internal/format/yum"
 	"github.com/alvenia-am/alvenia/internal/meta"
 	"github.com/alvenia-am/alvenia/internal/server"
 )
@@ -103,6 +104,7 @@ func serveListener(
 		conan.Format{},
 		rubygems.Format{},
 		apt.Format{},
+		yum.Format{},
 	}
 	srv, err := server.New(live, pool, keys, client, logger, storage, formats...)
 	if err != nil {
