@@ -1047,6 +1047,35 @@ func (db *DB) TouchDownload(
 	return nil
 }
 
+// DeleteAssetsWithDigest removes the assets of a repository under prefix whose content is digest, and the
+// components they leave empty, returning how many went: a manifest and every tag naming it, for one.
+func (db *DB) DeleteAssetsWithDigest(
+	ctx context.Context,
+	repositoryID int64,
+	prefix string,
+	digest blob.Digest,
+) (int64, error) {
+	var deleted int64
+	err := pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `DELETE FROM assets WHERE repository_id = $1 AND left(path, length($2)) = $2 AND blob_digest = $3
+			RETURNING component_id`, repositoryID, prefix, string(digest))
+		if err != nil {
+			return fmt.Errorf("delete the assets of %s under %s: %w", digest, prefix, err)
+		}
+		components, err := pgx.CollectRows(rows, pgx.RowTo[*int64])
+		if err != nil {
+			return fmt.Errorf("delete the assets of %s under %s: %w", digest, prefix, err)
+		}
+		deleted = int64(len(components))
+		_, err = tx.Exec(ctx, `DELETE FROM components c WHERE c.id = ANY($1) AND NOT EXISTS (SELECT 1 FROM assets a WHERE a.component_id = c.id)`, components)
+		if err != nil {
+			return fmt.Errorf("delete empty components: %w", err)
+		}
+		return nil
+	})
+	return deleted, err
+}
+
 // DeleteUnusedAssets applies every repository's cleanup policy: it deletes the assets neither downloaded
 // nor written for cleanup_unused_days, then the components left empty. It returns the assets deleted.
 func (db *DB) DeleteUnusedAssets(

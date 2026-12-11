@@ -51,6 +51,7 @@ func TestOnlyTagsAreMutable(t *testing.T) {
 		"alpine/manifests/3.20":             true,
 		"alpine/manifests/" + digestOf("x"): false,
 		"alpine/blobs/" + digestOf("x"):     false,
+		"alpine/referrers/" + digestOf("x"): true,
 	} {
 		if got := f.Mutable(p); got != want {
 			t.Errorf("Mutable(%s) = %v, want %v", p, got, want)

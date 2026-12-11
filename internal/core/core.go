@@ -761,3 +761,20 @@ func (s *Service) Delete(
 	}
 	return err
 }
+
+// DeleteWithDigest deletes the entries of repo under prefix whose content is digest, ErrNotFound when none is.
+func (s *Service) DeleteWithDigest(
+	ctx context.Context,
+	repo meta.Repository,
+	prefix string,
+	digest blob.Digest,
+) error {
+	if repo.Type == meta.Group {
+		return fmt.Errorf("delete from group %s: %w", repo.Name, ErrReadOnly)
+	}
+	deleted, err := s.db.DeleteAssetsWithDigest(ctx, repo.ID, prefix, digest)
+	if err == nil && deleted == 0 {
+		return fmt.Errorf("%s under %s in %s: %w", digest, prefix, repo.Name, ErrNotFound)
+	}
+	return err
+}

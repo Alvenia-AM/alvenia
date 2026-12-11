@@ -34,8 +34,8 @@ func (*Format) Fetch(
 	p string,
 ) (*http.Response, error) {
 	rt, ok := parseRoute(p)
-	if !ok || (rt.Kind != "manifests" && rt.Kind != "blobs") {
-		return nil, fmt.Errorf("%s is not a manifest or a blob: %w", p, core.ErrNotFound)
+	if !ok || (rt.Kind != "manifests" && rt.Kind != "blobs" && rt.Kind != "referrers") {
+		return nil, fmt.Errorf("%s is not a manifest, a blob or a list of referrers: %w", p, core.ErrNotFound)
 	}
 	base := strings.TrimSuffix(repo.RemoteURL, "/")
 	image := rt.Image
@@ -69,8 +69,11 @@ func get(
 		return nil, err
 	}
 	req.Header.Set("User-Agent", core.UserAgent)
-	if kind == "manifests" {
+	switch kind {
+	case "manifests":
 		req.Header.Set("Accept", manifestTypes)
+	case "referrers":
+		req.Header.Set("Accept", indexType)
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)

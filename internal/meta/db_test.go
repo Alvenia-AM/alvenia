@@ -560,6 +560,39 @@ func TestSavingAnAssetNotifiesTheChannelOfItsSchema(t *testing.T) {
 	}
 }
 
+func TestDeletingByDigestTakesTheEntriesOfThatContentUnderThePrefixAndTheirEmptyComponents(t *testing.T) {
+	db, bs, org := newDB(t)
+	ctx := context.Background()
+	repo, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "images", Format: "docker", Type: Hosted, BlobStoreID: bs.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, content := range map[string]string{"app/manifests/1.0": "m", "app/manifests/latest": "m", "app/manifests/2.0": "n", "other/manifests/1.0": "m"} {
+		in := AssetInput{Repository: repo, Path: path, Blob: blob.Info{Digest: digest(content), Size: 1}, ContentType: "x", Component: &ComponentKey{Name: path, Version: "v"}}
+		if _, err := db.SaveAsset(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deleted, err := db.DeleteAssetsWithDigest(ctx, repo.ID, "app/manifests/", digest("m"))
+	if err != nil || deleted != 2 {
+		t.Fatalf("deleted %d, %v; want the two entries of m under app", deleted, err)
+	}
+	var paths []string
+	if err := db.pool.QueryRow(ctx, `SELECT array_agg(path ORDER BY path) FROM assets WHERE repository_id = $1`, repo.ID).Scan(&paths); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(paths, " ") != "app/manifests/2.0 other/manifests/1.0" {
+		t.Errorf("left %q", paths)
+	}
+	var components int
+	if err := db.pool.QueryRow(ctx, `SELECT count(*) FROM components WHERE repository_id = $1`, repo.ID).Scan(&components); err != nil || components != 2 {
+		t.Errorf("%d components left, %v; want those of the two entries left", components, err)
+	}
+	if deleted, err := db.DeleteAssetsWithDigest(ctx, repo.ID, "app/manifests/", digest("m")); err != nil || deleted != 0 {
+		t.Errorf("deleting again = %d, %v", deleted, err)
+	}
+}
+
 func TestTheIndexedAssetsDirectlyUnderAPrefixLeaveItsSubFoldersOut(t *testing.T) {
 	db, bs, org := newDB(t)
 	ctx := context.Background()

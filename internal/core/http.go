@@ -3,8 +3,10 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -47,6 +49,39 @@ func (s *Service) Authorize(
 	return s.authz.Authorize(r, repo, write)
 }
 
+// ReadableRepository returns the repository name of the organization org, of format unless empty, when r may
+// read it: a format reading another repository than the one a request names, as a registry mounting a blob
+// from it, finds and authorizes it as Dispatch does.
+func (s *Service) ReadableRepository(
+	r *http.Request,
+	org string,
+	name string,
+	format string,
+) (meta.Repository, error) {
+	repo, err := s.repositoryAt(r.Context(), org, name, format)
+	if err != nil {
+		return meta.Repository{}, err
+	}
+	if err := s.authz.Authorize(r, repo, false); err != nil {
+		return meta.Repository{}, err
+	}
+	return repo, nil
+}
+
+// repositoryAt is the repository name of the organization org, ErrNotFound unless of format when one is given.
+func (s *Service) repositoryAt(
+	ctx context.Context,
+	org string,
+	name string,
+	format string,
+) (meta.Repository, error) {
+	repo, err := s.db.RepositoryAt(ctx, org, name)
+	if errors.Is(err, meta.ErrNotFound) || (err == nil && format != "" && repo.Format != format) {
+		return meta.Repository{}, fmt.Errorf("repository %s/%s: %w", org, name, ErrNotFound)
+	}
+	return repo, err
+}
+
 // Router dispatches /repository/<organization>/<name>/... to the format of the named repository.
 func (s *Service) Router() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -67,8 +102,8 @@ func (s *Service) Dispatch(
 	rest string,
 	format string,
 ) {
-	repo, err := s.db.RepositoryAt(r.Context(), org, name)
-	if errors.Is(err, meta.ErrNotFound) || (err == nil && format != "" && repo.Format != format) {
+	repo, err := s.repositoryAt(r.Context(), org, name, format)
+	if errors.Is(err, ErrNotFound) {
 		http.Error(w, "repository not found", http.StatusNotFound)
 		return
 	}

@@ -84,17 +84,25 @@ func putManifest(
 		return
 	}
 	ct := r.Header.Get("Content-Type")
-	component := &meta.ComponentKey{Name: rt.Image, Version: rt.Ref}
-	paths := []string{manifestPath(rt.Image, digest)}
-	if !isDigest {
-		paths = append(paths, manifestPath(rt.Image, rt.Ref))
+	attributes, subject, err := referrerOf(body, ct)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "MANIFEST_INVALID", err.Error())
+		return
 	}
-	for _, p := range paths {
-		manifest := core.Upload{Path: p, ContentType: ct, Component: component}
-		if _, err := svc.Store(r.Context(), repo, manifest, bytes.NewReader(body)); err != nil {
+	component := &meta.ComponentKey{Name: rt.Image, Version: rt.Ref}
+	// The manifest by digest carries what the referrers of its subject list; a tag of it repeats nothing.
+	uploads := []core.Upload{{Path: manifestPath(rt.Image, digest), ContentType: ct, Component: component, Attributes: attributes}}
+	if !isDigest {
+		uploads = append(uploads, core.Upload{Path: manifestPath(rt.Image, rt.Ref), ContentType: ct, Component: component})
+	}
+	for _, u := range uploads {
+		if _, err := svc.Store(r.Context(), repo, u, bytes.NewReader(body)); err != nil {
 			svc.WriteError(w, r, err)
 			return
 		}
+	}
+	if subject != "" {
+		w.Header().Set("OCI-Subject", subject)
 	}
 	w.Header().Set("Location", registryPath(repo, manifestPath(rt.Image, digest)))
 	w.Header().Set(digestHeader, digest)

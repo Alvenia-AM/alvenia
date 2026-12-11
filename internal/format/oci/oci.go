@@ -14,6 +14,10 @@
 // revalidates it after the repository's metadata max age. A proxy authenticates
 // to its remote with the anonymous Bearer token flow Docker Hub requires.
 //
+// A manifest naming a subject, such as a cosign signature, keeps it as its asset's
+// attributes, which the referrers API lists; deleting a manifest by digest takes
+// the tags naming it too. An upload may mount a blob another repository holds.
+//
 // Uploads arrive in chunks across several requests and are spooled on the
 // instance that started them: a deployment of several instances needs sticky
 // sessions on /v2/ until uploads move to shared storage.
@@ -84,6 +88,10 @@ func (*Format) MaxUpload() int64 {
 func (*Format) Mutable(
 	p string,
 ) bool {
+	// The referrers of a manifest change as signatures and attestations arrive.
+	if strings.Contains(p, "/referrers/") {
+		return true
+	}
 	_, ref, ok := strings.Cut(p, "/manifests/")
 	return ok && !strings.HasPrefix(ref, digestPrefix)
 }
@@ -124,12 +132,12 @@ type route struct {
 	Ref string
 }
 
-// parseRoute splits <image>/manifests/<ref>, <image>/blobs/<digest>, <image>/blobs/uploads/[<id>]
-// and <image>/tags/list, the image name possibly holding slashes.
+// parseRoute splits <image>/manifests/<ref>, <image>/blobs/<digest>, <image>/blobs/uploads/[<id>],
+// <image>/tags/list and <image>/referrers/<digest>, the image name possibly holding slashes.
 func parseRoute(
 	p string,
 ) (route, bool) {
-	for _, kind := range []string{"/blobs/uploads/", "/manifests/", "/blobs/", "/tags/list"} {
+	for _, kind := range []string{"/blobs/uploads/", "/manifests/", "/blobs/", "/tags/list", "/referrers/"} {
 		i := strings.LastIndex(p, kind)
 		if i <= 0 {
 			continue
@@ -220,6 +228,10 @@ func (f *Format) Handler(
 			getManifest(w, r, repo, svc, rt)
 		case rt.Kind == "manifests" && r.Method == http.MethodPut:
 			putManifest(w, r, repo, svc, rt)
+		case rt.Kind == "manifests" && r.Method == http.MethodDelete && repo.Type == meta.Hosted:
+			deleteManifest(w, r, repo, svc, rt)
+		case rt.Kind == "referrers" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+			listReferrers(w, r, repo, svc, rt)
 		case rt.Kind == "blobs" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 			getBlob(w, r, repo, svc, rt)
 		case rt.Kind == "blobs/uploads":
