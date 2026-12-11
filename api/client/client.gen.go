@@ -108,6 +108,7 @@ const (
 	Pypi     Format = "pypi"
 	R        Format = "r"
 	Raw      Format = "raw"
+	Rubygems Format = "rubygems"
 )
 
 // Valid indicates whether the value is a known member of the Format enum.
@@ -140,6 +141,8 @@ func (e Format) Valid() bool {
 	case R:
 		return true
 	case Raw:
+		return true
+	case Rubygems:
 		return true
 	default:
 		return false

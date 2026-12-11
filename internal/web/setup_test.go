@@ -10,7 +10,7 @@ import (
 )
 
 func TestOnlyAHostedRepositoryOffersToPublish(t *testing.T) {
-	for _, format := range []string{"maven2", "npm", "pypi", "docker", "helm", "go", "gitlfs", "r", "conda", "composer", "cargo", "nuget", "conan", "raw"} {
+	for _, format := range []string{"maven2", "npm", "pypi", "docker", "helm", "go", "gitlfs", "r", "conda", "composer", "cargo", "nuget", "conan", "rubygems", "raw"} {
 		for _, typ := range []meta.RepositoryType{meta.Hosted, meta.Proxy, meta.Group} {
 			s := clientSetup("https://repo.example.org", meta.Repository{Name: "r", Format: format, Type: typ})
 			if len(s.Install) == 0 {
@@ -71,6 +71,7 @@ func TestTheSetupAddressesTheRepositoryAtTheServerReached(t *testing.T) {
 		"cargo":    {`index = "sparse+https://repo.example.org:8447/repository/acme/libs/"`, "cargo publish --registry alvenia"},
 		"nuget":    {"dotnet nuget add source https://repo.example.org:8447/repository/acme/libs/index.json --name alvenia", "dotnet nuget push MyLib.1.0.0.nupkg --source alvenia"},
 		"conan":    {"conan remote add alvenia https://repo.example.org:8447/repository/acme/libs/\n", "conan upload 'mylib/1.0' -r alvenia"},
+		"rubygems": {`source "https://repo.example.org:8447/repository/acme/libs/"`, "gem push mygem-1.0.0.gem --host https://repo.example.org:8447/repository/acme/libs/"},
 		"raw":      {"https://repo.example.org:8447/repository/acme/libs/path/"},
 	} {
 		s := clientSetup("https://repo.example.org:8447", meta.Repository{Organization: "acme", Name: "libs", Format: format, Type: meta.Hosted})
@@ -104,6 +105,7 @@ func TestAVersionIsFetchedTheWayItsFormatNamesIt(t *testing.T) {
 		"cargo":         {meta.ComponentKey{Name: "hello", Version: "0.1.0"}, "cargo add --registry alvenia hello@0.1.0"},
 		"nuget":         {meta.ComponentKey{Name: "Acme.Lib", Version: "1.0.0"}, "dotnet add package Acme.Lib --version 1.0.0"},
 		"conan":         {meta.ComponentKey{Name: "hello", Version: "1.0"}, "conan install --requires hello/1.0"},
+		"rubygems":      {meta.ComponentKey{Name: "hello", Version: "1.0.0"}, "bundle add hello --version 1.0.0"},
 	} {
 		repo := meta.Repository{Organization: "acme", Name: "r", Format: strings.Fields(format)[0]}
 		got := versionSetup("https://repo.example.org", repo, &tc.c, "https://repo.example.org/repository/acme/r/f")
@@ -137,8 +139,10 @@ func TestPublishedNamesNeverBreakOutOfTheCommand(t *testing.T) {
 		t.Errorf("helm = %q", helm[0].Code)
 	}
 	for _, c := range []meta.ComponentKey{{Name: "--source=https://evil.example/", Version: "1"}, {Name: "a", Version: "--source=https://evil.example/"}} {
-		if nuget := versionSetup("https://x", meta.Repository{Format: "nuget"}, &c, "https://x/f"); len(nuget) != 1 {
-			t.Errorf("a NuGet name or version read as an option is offered: %+v", nuget)
+		for _, format := range []string{"nuget", "rubygems"} {
+			if got := versionSetup("https://x", meta.Repository{Format: format}, &c, "https://x/f"); len(got) != 1 {
+				t.Errorf("a %s name or version read as an option is offered: %+v", format, got)
+			}
 		}
 	}
 	maven := versionSetup("https://x", meta.Repository{Format: "maven2"}, &meta.ComponentKey{Namespace: "a<b", Name: "c", Version: "1"}, "https://x/f")

@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: EUPL-1.2
-# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R, conda, composer, cargo, dotnet and conan) against a fresh Alvenia in containers.
-# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs] [r] [conda] [composer] [cargo] [nuget] [conan]   (all scenarios without argument)
-# Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org, charts.jetstack.io, proxy.golang.org, CRAN, Packagist, crates.io, nuget.org and ConanCenter.
+# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R, conda, composer, cargo, dotnet, conan, gem and bundler) against a fresh Alvenia in containers.
+# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs] [r] [conda] [composer] [cargo] [nuget] [conan] [rubygems]   (all scenarios without argument)
+# Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org, charts.jetstack.io, proxy.golang.org, CRAN, Packagist, crates.io, nuget.org, ConanCenter and rubygems.org.
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -235,8 +235,22 @@ scenario_conan() {
 	if $conan sh -c "$setup && mkdir -p conan/hello && cd conan/hello && conan new header_lib -d name=hello -d version=1.0 >/dev/null && conan create . -tf='' && conan upload 'hello/1.0' -r hosted -c" >&2 && $conan sh -c "$setup && conan remove '*' -c >/dev/null && conan install --requires=hello/1.0 -r all && conan download 'zlib/1.3.1' -r all -p os=Linux" >&2; then pass conan; else fail conan; fi
 }
 
+scenario_rubygems() {
+	repositories rubygems rubygems https://rubygems.org
+	token=$(on curlimages/curl:8.11.1 -sf -u "admin:$PASSWORD" -X POST -H 'Content-Type: application/json' -d "{\"name\":\"rubygems-clients\",\"organization\":\"$ORG\"}" "$URL/api/v1beta/me/tokens" | sed 's/.*"token":"\([^"]*\)".*/\1/')
+	all="$URL/repository/$ORG/rubygems-all/"
+	mkdir -p "$WORK/ruby/hello/lib" "$WORK/ruby/app"
+	printf 'Gem::Specification.new do |s|\n  s.name = "hello"\n  s.version = "1.0.0"\n  s.summary = "Hello"\n  s.authors = ["Acme"]\n  s.files = ["lib/hello.rb"]\n  s.add_dependency "rack", ">= 2.0"\n  s.required_ruby_version = ">= 3.0"\nend\n' >"$WORK/ruby/hello/hello.gemspec"
+	echo 'module Hello; def self.greet = "hello from alvenia"; end' >"$WORK/ruby/hello/lib/hello.rb"
+	printf 'source "%s"\ngem "hello"\ngem "rack-test"\n' "$all" >"$WORK/ruby/app/Gemfile"
+	ruby="docker run --rm --network $NET -u $(id -u):$(id -g) -e HOME=/tmp -e GEM_HOME=/tmp/gems -e GEM_HOST_API_KEY=$token -e BUNDLE_$(echo "$SERVER" | sed 's/-/___/g; s/\./__/g' | tr 'a-z' 'A-Z')=admin:$PASSWORD -v $WORK/ruby:/work -w /work ruby:3.4-slim"
+	push="gem push hello-1.0.0.gem --host $URL/repository/$ORG/rubygems-hosted"
+	auth=$(echo "$all" | sed "s|//|//admin:$PASSWORD@|")
+	if $ruby sh -c "cd hello && gem build hello.gemspec >/dev/null 2>&1 && $push" >&2 && ! $ruby sh -c "cd hello && $push" >/dev/null 2>&1 && $ruby sh -c "gem install hello --clear-sources --source $auth --no-document" >&2 && [ "$($ruby sh -c 'cd app && bundle install --quiet >&2 && bundle exec ruby -e "require \"hello\"; print Hello.greet"')" = "hello from alvenia" ]; then pass rubygems; else fail rubygems; fi
+}
+
 start
-for s in ${*:-raw maven npm docker pypi helm go gitlfs r conda composer cargo nuget conan}; do
+for s in ${*:-raw maven npm docker pypi helm go gitlfs r conda composer cargo nuget conan rubygems}; do
 	"scenario_$s"
 done
 exit $FAILED

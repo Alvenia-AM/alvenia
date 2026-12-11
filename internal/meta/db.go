@@ -664,6 +664,29 @@ func (db *DB) IndexedAssetsUnder(
 	return assets, nil
 }
 
+// IndexedAssetsWith returns the assets of a repository under prefix whose attributes give key the value value,
+// for a format whose paths do not single out what it looks for.
+func (db *DB) IndexedAssetsWith(
+	ctx context.Context,
+	repositoryID int64,
+	prefix string,
+	key string,
+	value string,
+) ([]Asset, error) {
+	rows, err := db.pool.Query(ctx, `SELECT `+assetColumns+` FROM assets
+		WHERE repository_id = $1 AND left(path, length($2)) = $2 AND attributes->>$3 = $4 ORDER BY path`, repositoryID, prefix, key, value)
+	if err != nil {
+		return nil, fmt.Errorf("list indexed assets under %s with %s: %w", prefix, key, err)
+	}
+	assets, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Asset, error) {
+		return scanAsset(row)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list indexed assets under %s with %s: %w", prefix, key, err)
+	}
+	return assets, nil
+}
+
 // Component returns the package version an asset belongs to, or ErrNotFound.
 func (db *DB) Component(
 	ctx context.Context,
