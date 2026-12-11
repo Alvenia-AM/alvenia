@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: EUPL-1.2
-# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs and R) against a fresh Alvenia in containers.
-# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs] [r]   (all scenarios without argument)
+# Runs the real clients (curl, mvn, npm, docker, pip, twine, helm, go, git, git-lfs, R and conda) against a fresh Alvenia in containers.
+# Usage: test/clients/run.sh [raw] [maven] [npm] [docker] [pypi] [helm] [go] [gitlfs] [r] [conda]   (all scenarios without argument)
 # Needs Docker and Internet access: proxies reach Maven Central, registry.npmjs.org, Docker Hub, pypi.org, charts.jetstack.io, proxy.golang.org and CRAN.
 set -eu
 
@@ -170,8 +170,17 @@ scenario_r() {
 	if on r-base:4.6.2 R CMD build hello >/dev/null && on curlimages/curl:8.11.1 $upload >/dev/null && ! on curlimages/curl:8.11.1 $upload >/dev/null 2>&1 && [ "$(on r-base:4.6.2 sh -c "mkdir -p /tmp/lib && Rscript -e \"$install\"" 2>/dev/null)" = "hello from alvenia" ]; then pass r; else fail r; fi
 }
 
+scenario_conda() {
+	# Hosted only: a group would pull conda-forge's repodata, hundreds of MiB, through its proxy.
+	api POST "/api/v1beta/organizations/$ORG/repositories" '{"name":"conda","format":"conda","type":"hosted","blob_store":"default"}'
+	cp "$ROOT/internal/format/conda/testdata/hello-1.0.0-0.tar.bz2" "$WORK/"
+	upload="-sf -u admin:$PASSWORD -T hello-1.0.0-0.tar.bz2 $URL/repository/$ORG/conda/noarch/"
+	channel="http://admin:$PASSWORD@$SERVER:8081/repository/$ORG/conda"
+	if on curlimages/curl:8.11.1 $upload >/dev/null && ! on curlimages/curl:8.11.1 $upload >/dev/null 2>&1 && on condaforge/miniforge3:26.9.4-2 sh -c "CONDA_PKGS_DIRS=/tmp/pkgs conda create -q -y -p /tmp/env --override-channels -c $channel hello=1.0.0 >/dev/null && test -f /tmp/env/conda-meta/hello-1.0.0-0.json"; then pass conda; else fail conda; fi
+}
+
 start
-for s in ${*:-raw maven npm docker pypi helm go gitlfs r}; do
+for s in ${*:-raw maven npm docker pypi helm go gitlfs r conda}; do
 	"scenario_$s"
 done
 exit $FAILED

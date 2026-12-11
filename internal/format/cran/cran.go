@@ -97,14 +97,21 @@ func upload(
 		http.Error(w, "a source package goes to src/contrib/<package>_<version>.tar.gz", http.StatusBadRequest)
 		return
 	}
-	gzipped, err := io.ReadAll(r.Body)
+	spooled, err := core.Spool(r.Body)
 	if err != nil {
 		svc.BadBody(w, r, "source package", err)
 		return
 	}
-	entry, err := readDescription(gzipped, parts[1], parts[2])
+	defer func() {
+		_ = spooled.Close()
+	}()
+	entry, err := readDescription(spooled, parts[1], parts[2])
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := spooled.Rewind(); err != nil {
+		svc.WriteError(w, r, err)
 		return
 	}
 	// A map of strings always marshals.
@@ -115,7 +122,7 @@ func upload(
 		Component:   &meta.ComponentKey{Name: parts[1], Version: parts[2]},
 		Attributes:  attributes,
 		New:         true,
-	}, bytes.NewReader(gzipped))
+	}, spooled)
 	switch {
 	case errors.Is(err, core.ErrExists):
 		http.Error(w, "package already exists: "+name, http.StatusBadRequest)
@@ -129,7 +136,7 @@ func upload(
 // readDescription reads the DESCRIPTION of a source package, which must name the package and version its file
 // does, and keeps the fields PACKAGES lists.
 func readDescription(
-	gzipped []byte,
+	gzipped io.Reader,
 	name string,
 	version string,
 ) (map[string]string, error) {
