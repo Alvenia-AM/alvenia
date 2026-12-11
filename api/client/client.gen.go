@@ -111,6 +111,7 @@ const (
 	R         Format = "r"
 	Raw       Format = "raw"
 	Rubygems  Format = "rubygems"
+	Swift     Format = "swift"
 	Terraform Format = "terraform"
 	Yum       Format = "yum"
 )
@@ -151,6 +152,8 @@ func (e Format) Valid() bool {
 	case Raw:
 		return true
 	case Rubygems:
+		return true
+	case Swift:
 		return true
 	case Terraform:
 		return true
