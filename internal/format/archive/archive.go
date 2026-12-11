@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: EUPL-1.2
+
+// Package archive reads the one file a format needs from a package archive, such as a Helm chart's Chart.yaml
+// or an R package's DESCRIPTION, bounded so an archive built to exhaust the server is refused.
+package archive
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+)
+
+const (
+	// maxUnpacked bounds what is decompressed while looking for the file: packaging tools write it first, so a
+	// larger read is an archive built to burn CPU.
+	maxUnpacked = 64 << 20
+	// MaxFile bounds the file read.
+	MaxFile = 1 << 20
+)
+
+// TopFile returns the regular file name at the top folder of a gzipped tar, <folder>/<name>.
+func TopFile(
+	gzipped []byte,
+	name string,
+) ([]byte, error) {
+	gz, err := gzip.NewReader(bytes.NewReader(gzipped))
+	if err != nil {
+		return nil, fmt.Errorf("not a gzipped archive: %w", err)
+	}
+	return find(gz, name, func(entry string) bool {
+		top, rest, _ := strings.Cut(entry, "/")
+		return top != "" && rest == name
+	})
+}
+
+// find returns the first regular file of the tar in r whose entry name matches, name naming it in errors.
+func find(
+	r io.Reader,
+	name string,
+	match func(string) bool,
+) ([]byte, error) {
+	unpacked := &io.LimitedReader{R: r, N: maxUnpacked}
+	// The limit cuts the archive anywhere, an entry's middle included.
+	cut := func() bool {
+		return unpacked.N <= 0
+	}
+	tr := tar.NewReader(unpacked)
+	for {
+		h, err := tr.Next()
+		switch {
+		case err != nil && cut():
+			return nil, fmt.Errorf("no %s in the archive's first %d MiB", name, maxUnpacked>>20)
+		case errors.Is(err, io.EOF):
+			return nil, fmt.Errorf("no %s in the archive", name)
+		case err != nil:
+			return nil, fmt.Errorf("read archive: %w", err)
+		}
+		if !match(h.Name) || h.Typeflag != tar.TypeReg {
+			continue
+		}
+		raw, err := io.ReadAll(io.LimitReader(tr, MaxFile+1))
+		switch {
+		case err != nil && cut():
+			return nil, fmt.Errorf("the %s goes past the archive's first %d MiB", name, maxUnpacked>>20)
+		case err != nil:
+			return nil, fmt.Errorf("read %s: %w", name, err)
+		}
+		if len(raw) > MaxFile {
+			return nil, fmt.Errorf("the %s is larger than %d MiB", name, MaxFile>>20)
+		}
+		return raw, nil
+	}
+}
