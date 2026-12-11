@@ -16,6 +16,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/admin"
 	"github.com/alvenia-am/alvenia/internal/config"
 	"github.com/alvenia-am/alvenia/internal/core"
+	"github.com/alvenia-am/alvenia/internal/format/alpine"
 	"github.com/alvenia-am/alvenia/internal/format/apt"
 	"github.com/alvenia-am/alvenia/internal/format/cargo"
 	"github.com/alvenia-am/alvenia/internal/format/composer"
@@ -107,6 +108,7 @@ func serveListener(
 		apt.Format{},
 		yum.Format{},
 		terraform.Format{},
+		alpine.Format{},
 	}
 	srv, err := server.New(live, pool, keys, client, logger, storage, formats...)
 	if err != nil {

@@ -559,3 +559,22 @@ func TestSavingAnAssetNotifiesTheChannelOfItsSchema(t *testing.T) {
 		t.Errorf("payload = %s, want %s", n.Payload, want)
 	}
 }
+
+func TestTheIndexedAssetsDirectlyUnderAPrefixLeaveItsSubFoldersOut(t *testing.T) {
+	db, bs, org := newDB(t)
+	ctx := context.Background()
+	repo, err := db.CreateRepository(ctx, Repository{OrganizationID: org, Name: "apk", Format: "alpine", Type: Hosted, BlobStoreID: bs.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, content := range map[string]string{"main/x86_64/a.apk": "a", "main/x86_64/extra/x86_64/b.apk": "b", "main/x86_64x/c.apk": "c"} {
+		in := AssetInput{Repository: repo, Path: path, Blob: blob.Info{Digest: digest(content), Size: 1}, ContentType: "x", Attributes: []byte(`{}`)}
+		if _, err := db.SaveAsset(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assets, err := db.IndexedAssetsDirectlyUnder(ctx, repo.ID, "main/x86_64/")
+	if err != nil || len(assets) != 1 || assets[0].Path != "main/x86_64/a.apk" {
+		t.Errorf("right under main/x86_64/ = %+v, %v", assets, err)
+	}
+}

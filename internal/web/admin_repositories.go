@@ -14,6 +14,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/bytesize"
 	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/meta"
+	"github.com/alvenia-am/alvenia/internal/signing"
 )
 
 // repositoryRow is a repository as the lists show it; Usage is nil for a group, which holds nothing.
@@ -113,8 +114,9 @@ type newRepositoryData struct {
 	Age        ageField
 	// UploadLimit is the default limit of an upload in the chosen format.
 	UploadLimit int64
-	// Signs is true when the repository to create signs its indexes, so takes a signing key.
-	Signs bool
+	// Signs is true when the repository to create signs its indexes, so takes a signing key of KeyFields.
+	Signs     bool
+	KeyFields keyFields
 	// Types are those the format offers.
 	Types []typeInfo
 	// Form is what a refused form sent, shown again so nothing is typed twice.
@@ -158,7 +160,22 @@ func (a *Admin) loadNewRepository(
 	data.Age = newAgeField(admin.DefaultMetadataMaxAge)
 	data.UploadLimit = a.rules.UploadLimit(meta.Repository{Format: format})
 	data.Signs = data.Type != "" && a.rules.Signs(meta.Repository{Format: format, Type: data.Type})
+	data.KeyFields = keyFields{Algorithms: a.rules.SigningAlgorithms(format)}
 	return data, nil
+}
+
+// keyFields are the algorithms a signing key may be generated with, the format's, and the one chosen.
+type keyFields struct {
+	Algorithms []signing.Algorithm
+	Chosen     string
+}
+
+// With is f with chosen as the algorithm chosen, as a refused form sent it.
+func (f keyFields) With(
+	chosen string,
+) keyFields {
+	f.Chosen = chosen
+	return f
 }
 
 func (a *Admin) newRepository(
@@ -264,9 +281,11 @@ type repositoryData struct {
 	Users []string
 	// UploadLimit is the size an upload to a hosted repository may reach, its own limit or the default.
 	UploadLimit int64
-	// Signs is true for a repository that signs its indexes, with SigningKeys, the current one first.
+	// Signs is true for a repository that signs its indexes, with SigningKeys, the current one first, replaced by
+	// a key of KeyFields.
 	Signs       bool
 	SigningKeys []meta.SigningKey
+	KeyFields   keyFields
 }
 
 // CleanupDays returns the cleanup set through the API as an int64, the type the count template function takes.
@@ -320,6 +339,7 @@ func (a *Admin) loadRepository(
 		return nil, err
 	}
 	if data.Signs = a.rules.Signs(repo); data.Signs {
+		data.KeyFields = keyFields{Algorithms: a.rules.SigningAlgorithms(repo.Format)}
 		var keys map[int64][]meta.SigningKey
 		if keys, err = a.ui.db.SigningFingerprints(ctx, []int64{repo.ID}); err != nil {
 			return nil, err

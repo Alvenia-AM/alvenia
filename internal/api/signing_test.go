@@ -83,6 +83,9 @@ func TestARepositoryThatSignsShowsItsKeysAndChangesThem(t *testing.T) {
 	if list := call(t, env, http.MethodGet, repos, "", http.StatusOK); !strings.Contains(list, changed[0].Fingerprint) || !strings.Contains(list, changed[1].Fingerprint) {
 		t.Errorf("the list misses the keys: %s", list)
 	}
+	if r := env.Do(t, http.MethodPost, repos+"/apt/signing-keys", strings.NewReader(`{"signing_key": "x", "signing_algorithm": "rsa4096"}`), http.Header{"Content-Type": {"application/json"}}); r.Status != http.StatusBadRequest {
+		t.Errorf("a key both provided and generated = %d, want 400", r.Status)
+	}
 	if r := env.Do(t, http.MethodPost, "/api/v1beta/organizations/nowhere/repositories/apt/signing-keys", strings.NewReader(`{}`), http.Header{"Content-Type": {"application/json"}}); r.Status != http.StatusNotFound {
 		t.Errorf("a new key in an organization that does not exist = %d, want 404", r.Status)
 	}

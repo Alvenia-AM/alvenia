@@ -94,6 +94,7 @@ func (e FileBlobStoreType) Valid() bool {
 
 // Defines values for Format.
 const (
+	Alpine    Format = "alpine"
 	Apt       Format = "apt"
 	Cargo     Format = "cargo"
 	Composer  Format = "composer"
@@ -117,6 +118,8 @@ const (
 // Valid indicates whether the value is a known member of the Format enum.
 func (e Format) Valid() bool {
 	switch e {
+	case Alpine:
+		return true
 	case Apt:
 		return true
 	case Cargo:
@@ -459,7 +462,7 @@ type GroupRepositoryCreate struct {
 	// Name A repository, user, blob store or token name, safe in a URL path segment.
 	Name Name `json:"name"`
 
-	// SigningAlgorithm The algorithm of a generated signing key. ed25519, the default, needs GnuPG 2.1 or later on the clients; rsa4096 suits older ones.
+	// SigningAlgorithm The algorithm of a generated signing key, ed25519 unless the format's clients verify some algorithms only, then the first of them (alpine, rsa4096 only). ed25519 needs GnuPG 2.1 or later on the clients; rsa4096 suits older ones. A provided key is checked against the algorithms the format's clients verify.
 	SigningAlgorithm *SigningAlgorithm `json:"signing_algorithm,omitempty"`
 
 	// SigningKey An armored OpenPGP private key, not protected by a passphrase, which Alvenia seals; absent, a key is generated with signing_algorithm. Giving both is refused (400). Never returned.
@@ -498,7 +501,7 @@ type HostedRepositoryCreate struct {
 	// Name A repository, user, blob store or token name, safe in a URL path segment.
 	Name Name `json:"name"`
 
-	// SigningAlgorithm The algorithm of a generated signing key. ed25519, the default, needs GnuPG 2.1 or later on the clients; rsa4096 suits older ones.
+	// SigningAlgorithm The algorithm of a generated signing key, ed25519 unless the format's clients verify some algorithms only, then the first of them (alpine, rsa4096 only). ed25519 needs GnuPG 2.1 or later on the clients; rsa4096 suits older ones. A provided key is checked against the algorithms the format's clients verify.
 	SigningAlgorithm *SigningAlgorithm `json:"signing_algorithm,omitempty"`
 
 	// SigningKey An armored OpenPGP private key, not protected by a passphrase, which Alvenia seals; absent, a key is generated with signing_algorithm. Giving both is refused (400). Never returned.
@@ -670,7 +673,7 @@ type Repository struct {
 	// RemoteUrl The remote a proxy serves, over HTTP or HTTPS.
 	RemoteUrl *RemoteUrl `json:"remote_url,omitempty"`
 
-	// SigningKeys The keys a hosted or group repository of a format that signs (apt, yum, terraform) signs its indexes with, the current one first; absent for any other.
+	// SigningKeys The keys a hosted or group repository of a format that signs (apt, yum, terraform, alpine) signs its indexes with, the current one first; absent for any other.
 	SigningKeys *[]SigningKey  `json:"signing_keys,omitempty"`
 	Type        RepositoryType `json:"type"`
 
@@ -761,7 +764,7 @@ type S3BlobStoreSettings struct {
 	SpoolDir *string `json:"spool_dir,omitempty"`
 }
 
-// SigningAlgorithm The algorithm of a generated signing key. ed25519, the default, needs GnuPG 2.1 or later on the clients; rsa4096 suits older ones.
+// SigningAlgorithm The algorithm of a generated signing key, ed25519 unless the format's clients verify some algorithms only, then the first of them (alpine, rsa4096 only). ed25519 needs GnuPG 2.1 or later on the clients; rsa4096 suits older ones. A provided key is checked against the algorithms the format's clients verify.
 type SigningAlgorithm string
 
 // SigningKey defines model for SigningKey.
@@ -778,7 +781,7 @@ type SigningKeyArmored = string
 
 // SigningKeyChange defines model for SigningKeyChange.
 type SigningKeyChange struct {
-	// SigningAlgorithm The algorithm of a generated signing key. ed25519, the default, needs GnuPG 2.1 or later on the clients; rsa4096 suits older ones.
+	// SigningAlgorithm The algorithm of a generated signing key, ed25519 unless the format's clients verify some algorithms only, then the first of them (alpine, rsa4096 only). ed25519 needs GnuPG 2.1 or later on the clients; rsa4096 suits older ones. A provided key is checked against the algorithms the format's clients verify.
 	SigningAlgorithm *SigningAlgorithm `json:"signing_algorithm,omitempty"`
 
 	// SigningKey An armored OpenPGP private key, not protected by a passphrase, which Alvenia seals; absent, a key is generated with signing_algorithm. Giving both is refused (400). Never returned.

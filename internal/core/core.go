@@ -107,6 +107,12 @@ type Signer interface {
 	SignsIndexes()
 }
 
+// KeyLimited is implemented by a Signer whose clients verify keys of some algorithms only (Alpine: RSA); a
+// generated key takes the first.
+type KeyLimited interface {
+	SigningAlgorithms() []signing.Algorithm
+}
+
 // Ungrouped is implemented by a format that offers no group (APT, Yum): a group would recompute and sign the
 // whole of its members' indexes, a distribution's hundreds of MB, at every change of one.
 type Ungrouped interface {
@@ -295,6 +301,15 @@ func (s *Service) IndexedUnder(
 	return s.db.IndexedAssetsUnder(ctx, repo.ID, prefix)
 }
 
+// IndexedDirectlyUnder returns the entries of repo's index right under prefix, none of its sub-folders.
+func (s *Service) IndexedDirectlyUnder(
+	ctx context.Context,
+	repo meta.Repository,
+	prefix string,
+) ([]meta.Asset, error) {
+	return s.db.IndexedAssetsDirectlyUnder(ctx, repo.ID, prefix)
+}
+
 // IndexedState names the state of repo's index under prefix, which changes with every entry added or deleted.
 func (s *Service) IndexedState(
 	ctx context.Context,
@@ -362,6 +377,16 @@ func (s *Service) Signs(
 ) bool {
 	_, ok := s.formats[repo.Format].(Signer)
 	return ok && repo.Type != meta.Proxy
+}
+
+// SigningAlgorithms are the algorithms of the keys the clients of format verify, the default first.
+func (s *Service) SigningAlgorithms(
+	format string,
+) []signing.Algorithm {
+	if limited, ok := s.formats[format].(KeyLimited); ok {
+		return limited.SigningAlgorithms()
+	}
+	return signing.Algorithms()
 }
 
 // SigningKeys returns the keys repo signs with, the current one first, then those being retired.

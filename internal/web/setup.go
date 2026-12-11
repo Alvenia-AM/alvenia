@@ -92,7 +92,7 @@ func formatIcon(
 		return "brand-c-sharp"
 	case "rubygems":
 		return "diamond"
-	case "conda", "conan", "apt", "yum", "terraform":
+	case "conda", "conan", "apt", "yum", "terraform", "alpine":
 		return "package"
 	default:
 		return "file"
@@ -313,6 +313,16 @@ func clientSetup(
 			{Title: "Shell", Code: "sudo chmod 600 /etc/yum.repos.d/alvenia.repo"},
 		}
 		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file mypkg-1.0-1.x86_64.rpm " + shellArg(url+"mypkg-1.0-1.x86_64.rpm")}}
+	case "alpine":
+		// apk takes credentials in a repository's address only; it reads <folder>/<architecture>/APKINDEX.tar.gz.
+		credentialed := strings.Replace(url, "://", "://me:alv_...@", 1)
+		s.Install = []snippet{{Title: "/etc/apk/repositories", Code: credentialed + "v3.21/main"}}
+		if repo.Type == meta.Hosted {
+			// Each key keys/ lists, a retiring one too, goes under the name its signatures give.
+			keys := shellArg(credentialed + "keys/")
+			s.Install = append(s.Install, snippet{Title: "Shell", Code: "wget -qO- " + keys + " | while read k; do wget -qO /etc/apk/keys/\"$k\" " + keys + "\"$k\"; done"})
+		}
+		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file tree-2.1.1-r0.apk " + shellArg(url+"v3.21/main/x86_64/tree-2.1.1-r0.apk")}}
 	case "terraform":
 		// The host block names the repository as a registry of its own; the server's discovery document reaches it
 		// too, its namespace carrying the organization and the repository.
@@ -408,6 +418,8 @@ func versionSetup(
 			out = appendCommand(out, "sudo apt-get install", c.Name+"="+c.Version)
 		case "yum":
 			out = appendCommand(out, "sudo dnf install", c.Name+"-"+c.Version)
+		case "alpine":
+			out = appendCommand(out, "apk add", c.Name+"="+c.Version)
 		}
 	}
 	return append(out, snippet{Title: "This file", Code: "curl -u me -O " + shellArg(download)})
@@ -490,6 +502,7 @@ func guideFormats(
 		{"apt", "APT"},
 		{"yum", "Yum and dnf"},
 		{"terraform", "Terraform and OpenTofu"},
+		{"alpine", "Alpine and apk"},
 		{"raw", "Raw files"},
 	}
 	// The repositories of the examples of a format without public registry, hence without quick start.

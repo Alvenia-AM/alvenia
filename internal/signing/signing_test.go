@@ -253,3 +253,35 @@ func TestTheKeyIDIsTheEndOfAV4Fingerprint(t *testing.T) {
 		t.Errorf("key ID %s of fingerprint %s", id, k.Fingerprint())
 	}
 }
+
+func TestAnAlgorithmAcceptsTheKeysOfItsKindOnly(t *testing.T) {
+	ed, err := Generate(Ed25519, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaKey, err := Generate(RSA4096, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		algorithm Algorithm
+		key       *Key
+		want      bool
+	}{
+		"ed25519, an Ed25519 key": {Ed25519, ed, true},
+		"ed25519, an RSA key":     {Ed25519, rsaKey, false},
+		"rsa4096, an RSA key":     {RSA4096, rsaKey, true},
+		"rsa4096, an Ed25519 key": {RSA4096, ed, false},
+		"an unknown algorithm":    {Algorithm("dsa"), rsaKey, false},
+	} {
+		if got := c.algorithm.Accepts(c.key); got != c.want {
+			t.Errorf("%s: Accepts = %t", name, got)
+		}
+	}
+	if _, ok := ed.RSA(); ok {
+		t.Error("an Ed25519 key gives an RSA key")
+	}
+	if private, ok := rsaKey.RSA(); !ok || private.N.BitLen() != 4096 {
+		t.Errorf("the RSA key = %v, %t", private, ok)
+	}
+}
