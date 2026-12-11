@@ -10,7 +10,7 @@ import (
 )
 
 func TestOnlyAHostedRepositoryOffersToPublish(t *testing.T) {
-	for _, format := range []string{"maven2", "npm", "pypi", "docker", "helm", "go", "gitlfs", "r", "conda", "composer", "raw"} {
+	for _, format := range []string{"maven2", "npm", "pypi", "docker", "helm", "go", "gitlfs", "r", "conda", "composer", "cargo", "raw"} {
 		for _, typ := range []meta.RepositoryType{meta.Hosted, meta.Proxy, meta.Group} {
 			s := clientSetup("https://repo.example.org", meta.Repository{Name: "r", Format: format, Type: typ})
 			if len(s.Install) == 0 {
@@ -27,6 +27,20 @@ func TestEveryGuideFormatHasExampleRepositories(t *testing.T) {
 	for _, f := range guideFormats("https://repo.example.org") {
 		if f.Hosted == "" || f.Group == "" || len(f.Install) == 0 || len(f.Publish) == 0 {
 			t.Errorf("%s: hosted %q, group %q, %d install and %d publish snippets; want all set", f.Format, f.Hosted, f.Group, len(f.Install), len(f.Publish))
+		}
+	}
+}
+
+func TestOnlyACargoGroupStandsInForCratesIO(t *testing.T) {
+	for typ, replaces := range map[meta.RepositoryType]bool{meta.Group: true, meta.Hosted: false, meta.Proxy: false} {
+		repo := meta.Repository{Organization: "acme", Name: "rust", Format: "cargo", Type: typ}
+		config := clientSetup("https://repo.example.org", repo).Install[0].Code
+		if strings.Contains(config, "replace-with") != replaces || !strings.Contains(config, `global-credential-providers = ["cargo:token"]`) {
+			t.Errorf("%s config:\n%s", typ, config)
+		}
+		add := versionSetup("https://repo.example.org", repo, &meta.ComponentKey{Name: "hello", Version: "0.1.0"}, "https://x/f")[0].Code
+		if strings.HasSuffix(add, "--registry alvenia") == replaces {
+			t.Errorf("%s: %q", typ, add)
 		}
 	}
 }
@@ -54,6 +68,7 @@ func TestTheSetupAddressesTheRepositoryAtTheServerReached(t *testing.T) {
 		"helm":     {"helm repo add alvenia https://repo.example.org:8447/repository/acme/libs/ ", "--upload-file my-chart-1.0.0.tgz https://repo.example.org:8447/repository/acme/libs/\n"},
 		"go":       {"machine repo.example.org login me", "GOPROXY=https://repo.example.org:8447/repository/acme/libs/ ", "https://repo.example.org:8447/repository/acme/libs/example.com/private/lib/@v/"},
 		"composer": {`"url": "https://repo.example.org:8447/repository/acme/libs/"`, "http-basic.repo.example.org:8447 me"},
+		"cargo":    {`index = "sparse+https://repo.example.org:8447/repository/acme/libs/"`, "cargo publish --registry alvenia"},
 		"raw":      {"https://repo.example.org:8447/repository/acme/libs/path/"},
 	} {
 		s := clientSetup("https://repo.example.org:8447", meta.Repository{Organization: "acme", Name: "libs", Format: format, Type: meta.Hosted})
@@ -84,6 +99,7 @@ func TestAVersionIsFetchedTheWayItsFormatNamesIt(t *testing.T) {
 		"r":             {meta.ComponentKey{Name: "hello", Version: "1.0.0"}, `Rscript -e 'install.packages("hello")'`},
 		"conda":         {meta.ComponentKey{Name: "hello", Version: "1.0.0-py_0"}, "conda install hello=1.0.0=py_0"},
 		"composer":      {meta.ComponentKey{Name: "acme/lib", Version: "1.0.0"}, "composer require acme/lib:1.0.0"},
+		"cargo":         {meta.ComponentKey{Name: "hello", Version: "0.1.0"}, "cargo add hello@0.1.0"},
 	} {
 		repo := meta.Repository{Organization: "acme", Name: "r", Format: strings.Fields(format)[0]}
 		got := versionSetup("https://repo.example.org", repo, &tc.c, "https://repo.example.org/repository/acme/r/f")

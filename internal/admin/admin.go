@@ -533,6 +533,7 @@ var starters = map[string]starter{
 	// conda-forge, the community channel: Anaconda's own, defaults, has terms of its own for organizations.
 	"conda":    {prefix: "conda", remote: "https://conda.anaconda.org/conda-forge"},
 	"composer": {prefix: "composer", remote: "https://repo.packagist.org"},
+	"cargo":    {prefix: "cargo", remote: "https://index.crates.io"},
 }
 
 // StarterNames are the repositories a starter set creates for a format.
