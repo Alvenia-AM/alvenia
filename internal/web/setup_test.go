@@ -11,7 +11,7 @@ import (
 )
 
 func TestOnlyAHostedRepositoryOffersToPublish(t *testing.T) {
-	for _, format := range []string{"maven2", "npm", "pypi", "docker", "helm", "raw"} {
+	for _, format := range []string{"maven2", "npm", "pypi", "docker", "helm", "go", "raw"} {
 		for _, typ := range []meta.RepositoryType{meta.Hosted, meta.Proxy, meta.Group} {
 			s := clientSetup("https://repo.example.org", meta.Repository{Name: "r", Format: format, Type: typ})
 			if len(s.Install) == 0 {
@@ -32,6 +32,20 @@ func TestEveryGuideFormatHasExampleRepositories(t *testing.T) {
 	}
 }
 
+func TestTheNetrcNamesTheMachineWithoutItsPort(t *testing.T) {
+	for base, want := range map[string]string{
+		"https://repo.example.org:8447": "machine repo.example.org login",
+		"https://repo.example.org":      "machine repo.example.org login",
+		"https://[::1]:8447":            "machine ::1 login",
+		"https://[::1]":                 "machine ::1 login",
+	} {
+		s := clientSetup(base, meta.Repository{Organization: "acme", Name: "go", Format: "go", Type: meta.Group})
+		if !strings.HasPrefix(s.Install[0].Code, want) {
+			t.Errorf("%s: .netrc = %q, want %q", base, s.Install[0].Code, want)
+		}
+	}
+}
+
 func TestTheSetupAddressesTheRepositoryAtTheServerReached(t *testing.T) {
 	for format, want := range map[string][]string{
 		"maven2": {"<url>https://repo.example.org:8447/repository/acme/libs/</url>"},
@@ -39,6 +53,7 @@ func TestTheSetupAddressesTheRepositoryAtTheServerReached(t *testing.T) {
 		"pypi":   {"index-url = https://repo.example.org:8447/repository/acme/libs/simple/"},
 		"docker": {"docker login repo.example.org:8447\n", "docker pull repo.example.org:8447/acme/libs/"},
 		"helm":   {"helm repo add alvenia https://repo.example.org:8447/repository/acme/libs/ ", "--upload-file my-chart-1.0.0.tgz https://repo.example.org:8447/repository/acme/libs/\n"},
+		"go":     {"machine repo.example.org login me", "GOPROXY=https://repo.example.org:8447/repository/acme/libs/ ", "https://repo.example.org:8447/repository/acme/libs/example.com/private/lib/@v/"},
 		"raw":    {"https://repo.example.org:8447/repository/acme/libs/path/"},
 	} {
 		s := clientSetup("https://repo.example.org:8447", meta.Repository{Organization: "acme", Name: "libs", Format: format, Type: meta.Hosted})
@@ -65,6 +80,7 @@ func TestAVersionIsFetchedTheWayItsFormatNamesIt(t *testing.T) {
 		"docker":        {meta.ComponentKey{Name: "library/alpine", Version: "3.20"}, "docker pull repo.example.org/acme/r/library/alpine:3.20"},
 		"docker digest": {meta.ComponentKey{Name: "app", Version: "sha256:abc"}, "docker pull repo.example.org/acme/r/app@sha256:abc"},
 		"helm":          {meta.ComponentKey{Name: "web", Version: "1.2.3"}, "helm pull alvenia/web --version 1.2.3"},
+		"go":            {meta.ComponentKey{Name: "github.com/acme/lib", Version: "v1.2.3"}, "go get github.com/acme/lib@v1.2.3"},
 	} {
 		repo := meta.Repository{Organization: "acme", Name: "r", Format: strings.Fields(format)[0]}
 		got := versionSetup("https://repo.example.org", repo, &tc.c, "https://repo.example.org/repository/acme/r/f")

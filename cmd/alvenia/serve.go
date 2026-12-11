@@ -16,6 +16,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/admin"
 	"github.com/alvenia-am/alvenia/internal/config"
 	"github.com/alvenia-am/alvenia/internal/core"
+	"github.com/alvenia-am/alvenia/internal/format/gomod"
 	"github.com/alvenia-am/alvenia/internal/format/helm"
 	"github.com/alvenia-am/alvenia/internal/format/maven"
 	"github.com/alvenia-am/alvenia/internal/format/npm"
@@ -76,7 +77,16 @@ func serveListener(
 	// The live updates end with this context, which a failed HTTP server cancels too, not only a signal.
 	live, stopLive := context.WithCancel(ctx)
 	storage := admin.Storage{Root: cfg.BlobRoot, FileStores: cfg.FileBlobStores, MaxUpload: cfg.MaxUpload}
-	srv, err := server.New(live, pool, keys, client, logger, storage, raw.Format{}, maven.Format{}, npm.Format{}, docker, pypi.Format{}, helm.Format{})
+	formats := []core.Format{
+		raw.Format{},
+		maven.Format{},
+		npm.Format{},
+		docker,
+		pypi.Format{},
+		helm.Format{},
+		gomod.Format{},
+	}
+	srv, err := server.New(live, pool, keys, client, logger, storage, formats...)
 	if err != nil {
 		stopLive()
 		_ = ln.Close()
