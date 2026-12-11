@@ -6,6 +6,7 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 
 ### Added
 
+- Go module repositories, hosted, proxy (of `https://proxy.golang.org` in the quick start) and group, for `GOPROXY`: a hosted repository receives a version's `.info`, `.mod` and `.zip` by PUT, once each, the `.info` naming its version and the `.mod` its module, and lists a version once its three files are there; a group lists the versions of all its repositories.
 - Helm repositories, hosted, proxy and group: `helm repo add` reads `index.yaml`, a chart is uploaded by PUT at the name `helm package` gives it (`curl --upload-file`) and never changes once there. A hosted repository computes its index from the database, so a deleted or cleaned up chart leaves it at once; a proxy serves its remote's index with the charts under the remote made its own, cached; a group merges the indexes of its repositories, the first listing a version winning.
 
 - An upload limit per hosted repository, `max_upload_bytes` in the API and a readable size such as `500MiB` in the administration: past it, an upload is answered 413, a Docker layer being counted over all its chunks. Empty, the format's default applies (Docker 10 GiB, npm 256 MiB, PyPI 100 MiB, 1 GiB otherwise), and `ALVENIA_MAX_UPLOAD` caps every limit for a hosted offer.
