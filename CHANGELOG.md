@@ -4,6 +4,8 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 
 ## [Unreleased]
 
+## [0.1.0-rc.2] - 2026-12-12
+
 ### Added
 
 - RubyGems repositories, hosted, proxy (of rubygems.org in the quick start) and group, for Bundler and `gem install`: `gem push` sends a gem to a hosted repository once, which computes the compact index and each gem's Marshal specification from it; a proxy passes its remote's files on; a group merges the info files and appends its hosted gems to its remote's versions file.
@@ -16,7 +18,6 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 - Git LFS repositories, hosted and group, at `<repository>/info/lfs`: the batch API and the basic transfer, an object kept only if its content hashes to its name and never replaced; a batch asking to download needs read permission only. The locking API is not served.
 - Go module repositories, hosted, proxy (of `https://proxy.golang.org` in the quick start) and group, for `GOPROXY`: a hosted repository receives a version's `.info`, `.mod` and `.zip` by PUT, once each, the `.info` naming its version and the `.mod` its module, and lists a version once its three files are there; a group lists the versions of all its repositories.
 - Helm repositories, hosted, proxy and group: `helm repo add` reads `index.yaml`, a chart is uploaded by PUT at the name `helm package` gives it (`curl --upload-file`) and never changes once there. A hosted repository computes its index from the database, so a deleted or cleaned up chart leaves it at once; a proxy serves its remote's index with the charts under the remote made its own, cached; a group merges the indexes of its repositories, the first listing a version winning.
-
 - Swift package registries (SE-0292), hosted, proxy and group: `swift package-registry publish` sends a release once per version, its source archive holding `Package.swift` at its top or in its one top folder; a hosted repository describes it, serves its manifests (one per version of Swift, linked as alternates) and its archive, and checksums it as `swift package compute-checksum` does. A proxy asks its remote with the registry's media types; a group merges the releases of its members. No URL is mapped to an identifier, as Alvenia validates no repository ownership.
 - Docker and OCI: the referrers API lists the manifests naming a subject, such as cosign signatures and attestations, those of every member of a group and a proxy's remote's included, filtered by `?artifactType=`; a manifest naming a subject answers `OCI-Subject`. A manifest of a hosted repository is deleted by digest, its tags with it, or a tag alone; an upload mounts a blob from another repository the caller may read (`?mount=&from=`).
 - Alpine package repositories, hosted and proxy (of dl-cdn.alpinelinux.org in the quick start), with no group: a `.apk` is sent by PUT at `<folder>/<architecture>/<name>-<version>.apk`, as its `.PKGINFO` names it; a hosted repository computes each folder's `APKINDEX.tar.gz` from the packages it holds and signs it the way apk verifies, with RSA keys listed at `keys/` under the names its signatures give; a proxy passes its remote's indexes and signatures on. A format can now take keys of some algorithms only: Alpine's are RSA, generated or given, and its administration form offers RSA alone.
@@ -52,6 +53,7 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 ### Security
 
 - A file blob store, like the spool directory of an S3 one, is set only inside `ALVENIA_BLOB_ROOT` (by default `/data/blobs`, a volume the image now declares), so an administrator can no longer make Alvenia write anywhere on the server; existing stores elsewhere keep working.
+- Built with Go 1.27.5 and `golang.org/x/net` 0.65.0, which fix GO-2026-7051 (CVE-2026-97044), excessive CPU use in the IDNA processing of `net/http`, and GO-2026-7052 (CVE-2026-97047), excessive CPU use in `ReverseProxy` forwarding many trailers.
 
 ## [0.1.0-rc.1] - 2026-12-08
 
