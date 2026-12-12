@@ -4,25 +4,30 @@
 
 European artifact repository manager: it stores, proxies and serves build artifacts and packages, as an alternative to Sonatype Nexus and JFrog Artifactory. Architecture decisions are in [PROJECT.md](PROJECT.md), changes in [CHANGELOG.md](CHANGELOG.md), how to report a vulnerability in [SECURITY.md](.github/SECURITY.md), and the rules of the community in [CODE_OF_CONDUCT.md](.github/CODE_OF_CONDUCT.md). The configuration of the tools (lint, release, Sonar, Renovate) lives under `.github/`.
 
-Each format has three kinds of repositories: **hosted** (what you publish), **proxy** (a cache of a public registry) and **group** (one URL resolving through several repositories, first match wins).
+A format has up to three kinds of repositories: **hosted** (what you publish), **proxy** (a cache of a public registry) and **group** (one URL resolving through several repositories, first match wins). APT, Yum and Alpine have no group: it would recompute and sign a whole distribution at every change of a member.
 
-| Format   | Clients               | Repository URL                               |
-|----------|-----------------------|----------------------------------------------|
-| raw      | curl, any HTTP client | `/repository/<org>/<name>/<path>`            |
-| maven2   | mvn, Gradle           | `/repository/<org>/<name>/`                  |
-| npm      | npm, pnpm, yarn       | `/repository/<org>/<name>/`                  |
-| docker   | docker, podman        | `<host>/<org>/<name>/<image>:<tag>` (`/v2/`) |
-| pypi     | pip, twine            | `/repository/<org>/<name>/simple/`           |
-| helm     | helm, curl            | `/repository/<org>/<name>/` (`index.yaml`)   |
-| go       | go (GOPROXY), curl    | `/repository/<org>/<name>/`                  |
-| gitlfs   | git, git-lfs          | `/repository/<org>/<name>/info/lfs`          |
-| r        | R, curl               | `/repository/<org>/<name>/` (`src/contrib/`) |
-| conda    | conda, mamba, curl    | `/repository/<org>/<name>/` (a channel)      |
-| composer | composer, curl        | `/repository/<org>/<name>/`                  |
-| cargo    | cargo                 | `sparse+/repository/<org>/<name>/`           |
-| nuget    | dotnet, nuget         | `/repository/<org>/<name>/index.json`        |
-| conan    | conan 2               | `/repository/<org>/<name>/`                  |
-| rubygems | gem, bundler          | `/repository/<org>/<name>/`                  |
+| Format    | Clients               | Repository URL                               |
+|-----------|-----------------------|----------------------------------------------|
+| raw       | curl, any HTTP client | `/repository/<org>/<name>/<path>`            |
+| maven2    | mvn, Gradle           | `/repository/<org>/<name>/`                  |
+| npm       | npm, pnpm, yarn       | `/repository/<org>/<name>/`                  |
+| docker    | docker, podman        | `<host>/<org>/<name>/<image>:<tag>` (`/v2/`) |
+| pypi      | pip, twine            | `/repository/<org>/<name>/simple/`           |
+| helm      | helm, curl            | `/repository/<org>/<name>/` (`index.yaml`)   |
+| go        | go (GOPROXY), curl    | `/repository/<org>/<name>/`                  |
+| gitlfs    | git, git-lfs          | `/repository/<org>/<name>/info/lfs`          |
+| r         | R, curl               | `/repository/<org>/<name>/` (`src/contrib/`) |
+| conda     | conda, mamba, curl    | `/repository/<org>/<name>/` (a channel)      |
+| composer  | composer, curl        | `/repository/<org>/<name>/`                  |
+| cargo     | cargo                 | `sparse+/repository/<org>/<name>/`           |
+| nuget     | dotnet, nuget         | `/repository/<org>/<name>/index.json`        |
+| conan     | conan 2               | `/repository/<org>/<name>/`                  |
+| rubygems  | gem, bundler          | `/repository/<org>/<name>/`                  |
+| apt       | apt                   | `/repository/<org>/<name>/` (`dists/`)       |
+| yum       | dnf, yum              | `/repository/<org>/<name>/` (`repodata/`)    |
+| terraform | terraform, tofu       | `/repository/<org>/<name>/v1/`               |
+| alpine    | apk                   | `/repository/<org>/<name>/<branch>/<repo>/`  |
+| swift     | swift                 | `/repository/<org>/<name>/`                  |
 
 One instance serves several **organizations**, arranged in a tree (a ministry, its directorates, their services), each with its own repositories, blob stores, members and administrators; an installation starts with one, `default`, administered by the account `create-admin` makes, and every repository address names its organization. The **platform administrator** creates the organizations, manages the accounts and names each organization's administrators, but reaches no repository nor blob store of an organization they are not a member of. An **organization administrator** manages its repositories, blob stores, members and permissions, and those of every organization below it. A blob store serves the repositories of its organization and, when the organization shares it, of every organization below or of those it chooses and the ones under them; of two with one name, the nearest serves. Withdrawing a share leaves the repositories already in the blob store working, and names them. A member reaches the repositories a permission or anonymous read opens to them. A token is issued for one organization and reaches it and those below it only.
 
