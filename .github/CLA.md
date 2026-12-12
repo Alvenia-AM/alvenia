@@ -52,7 +52,7 @@ SOBER-IT agrees that every Contribution it distributes as part of Alvenia under 
 
 ## 7. Contributions on behalf of a Legal Entity
 
-7.1. A Legal Entity accepts this Agreement by writing to contact@sober-it.fr from an address of its domain, signed by a person authorized to bind it, and stating its legal name, its registration number, and the GitHub accounts of the people authorized to Submit Contributions on its behalf (the "Designated Contributors"). It updates that list by the same means; the Agreement applies to every Contribution Submitted by a Designated Contributor until SOBER-IT receives the update removing them.
+7.1. A Legal Entity accepts this Agreement by writing to contact@alvenia.eu from an address of its domain, signed by a person authorized to bind it, and stating its legal name, its registration number, and the GitHub accounts of the people authorized to Submit Contributions on its behalf (the "Designated Contributors"). It updates that list by the same means; the Agreement applies to every Contribution Submitted by a Designated Contributor until SOBER-IT receives the update removing them.
 
 7.2. Each Designated Contributor also accepts this Agreement individually in their first pull request, as described in section 9.
 
@@ -68,7 +68,7 @@ Unless required by applicable law or agreed in writing, You provide Your Contrib
 
 ## 10. Personal data
 
-To record Your acceptance, SOBER-IT keeps Your GitHub user name and numeric identifier, the version of this Agreement You signed, and the date of Your signature. These are collected through CLA Assistant (https://cla-assistant.io), a service operated by SAP SE under its own terms and privacy statement, and SOBER-IT keeps its own copy of the signature records. SOBER-IT processes this data to establish and prove the rights it holds on Alvenia, which is necessary for the performance of this Agreement and for its legitimate interest in defending these rights, and keeps it for as long as Your Contributions are distributed and for the limitation periods that follow. You may exercise Your rights of access, rectification, objection and erasure, within the limits of these purposes, by writing to contact@sober-it.fr, and lodge a complaint with your data protection authority, in France the CNIL.
+To record Your acceptance, SOBER-IT keeps Your GitHub user name and numeric identifier, the version of this Agreement You signed, and the date of Your signature. These are collected through CLA Assistant (https://cla-assistant.io), a service operated by SAP SE under its own terms and privacy statement, and SOBER-IT keeps its own copy of the signature records. SOBER-IT processes this data to establish and prove the rights it holds on Alvenia, which is necessary for the performance of this Agreement and for its legitimate interest in defending these rights, and keeps it for as long as Your Contributions are distributed and for the limitation periods that follow. You may exercise Your rights of access, rectification, objection and erasure, within the limits of these purposes, by writing to contact@alvenia.eu, and lodge a complaint with your data protection authority, in France the CNIL.
 
 ## 11. General provisions
 
