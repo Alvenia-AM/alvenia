@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -106,4 +107,35 @@ func (s *Service) fetch(
 		return meta.Asset{}, err
 	}
 	return v.(meta.Asset), nil
+}
+
+// Forward sends a request the remote of a proxy answers without anything to cache, such as an audit of
+// dependencies, and returns its response for the caller to pass on and close.
+func (s *Service) Forward(
+	ctx context.Context,
+	repo meta.Repository,
+	method string,
+	path string,
+	header http.Header,
+	body io.Reader,
+) (*http.Response, error) {
+	if repo.Type != meta.Proxy {
+		return nil, fmt.Errorf("forward to %s repository %s: %w", repo.Type, repo.Name, ErrNotFound)
+	}
+	url := strings.TrimSuffix(repo.RemoteURL, "/") + "/" + path
+	req, err := http.NewRequestWithContext(ctx, method, url, body)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range []string{"Accept", "Content-Type", "Content-Encoding"} {
+		if v := header.Get(name); v != "" {
+			req.Header.Set(name, v)
+		}
+	}
+	req.Header.Set("User-Agent", UserAgent)
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s %s: %v", ErrRemote, method, url, err)
+	}
+	return resp, nil
 }

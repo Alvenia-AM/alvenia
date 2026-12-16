@@ -164,6 +164,8 @@ registry=https://repo.example.org/repository/default/npm-all/
 //repo.example.org/repository/default/npm-all/:_authToken=alv_...
 ```
 
+A hosted repository takes `npm publish`, never over a version published before, even unpublished since, as npm does; publications of one package sent at once are applied one after the other. `npm dist-tag`, `npm deprecate` and `npm unpublish` work against it, a deprecation changing nothing of a version but its message; an unpublished version's tarball is deleted, and latest moves to the highest version left. `npm audit` through a group or a proxy asks the remote of its first proxy; a repository of hosted packages answers that it knows no advisory.
+
 Docker:
 
 ```sh

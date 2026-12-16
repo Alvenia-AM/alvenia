@@ -6,6 +6,7 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 
 ### Added
 
+- npm: `npm dist-tag` lists, adds and removes the tags of a package (latest cannot be removed, a tag must not read as a version); `npm deprecate` sets or clears a version's message, and nothing else of it; `npm unpublish` removes a version, its tarball deleted and latest moved to the highest version left, or the whole package, which no install then finds. A version number is never reused, even unpublished. `npm audit` asks the remote of the first proxy a repository stands for.
 - PyPI: the Simple API in JSON (PEP 691) beside HTML, as the client's `Accept` asks; the list of projects at `/simple/`, a group merging its repositories'; the core metadata of an uploaded wheel served at `<file>.metadata` and announced on its project's page (PEP 658, 714), so pip resolves without downloading wheels; the Python versions a file installs on, from twine's `requires_python`; the deletion of a file by `DELETE`. A wheel holding no core metadata is refused, as on PyPI.
 
 ### Changed
@@ -14,6 +15,7 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 
 ### Fixed
 
+- npm: two publications of one package sent at once could lose one of their versions; the changes of a package now run one after the other, on every instance.
 - The orphan purge could delete the content of a blob that an upload of the same content was recording, leaving its new asset pointing at nothing. An upload now reserves the blob before storing its content, and the purge deletes a blob only under a lock that the upload also takes: an upload of content being purged waits, then stores it again. An upload that outlasts the purge's grace (an hour) is refused rather than recorded without its content.
 - Content refused because its digest differs from the one announced is no longer stored.
 
