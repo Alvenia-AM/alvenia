@@ -62,11 +62,7 @@ func TestOnlyTagsAreMutable(t *testing.T) {
 func newEnv(
 	t *testing.T,
 ) *coretest.Env {
-	f, err := New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	env := coretest.New(t, f, raw.Format{})
+	env := coretest.New(t, &Format{}, raw.Format{})
 	env.Repository(t, meta.Repository{Name: "images", Format: Name, Type: meta.Hosted})
 	return env
 }
@@ -108,11 +104,7 @@ func TestAChunkedUploadIsCheckedThenStored(t *testing.T) {
 }
 
 func TestALayerPastTheLimitIsGivenUpWhicheverChunkCrossesIt(t *testing.T) {
-	f, err := New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	env := coretest.New(t, f)
+	env := coretest.New(t, &Format{})
 	env.Repository(t, meta.Repository{Name: "small", Format: Name, Type: meta.Hosted, MaxUploadBytes: 10})
 	start := env.Do(t, http.MethodPost, "/v2/default/small/acme/base/blobs/uploads/", nil, nil)
 	location := start.Header.Get("Location")

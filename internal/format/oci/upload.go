@@ -3,49 +3,15 @@
 package oci
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
-	"io"
-	"math"
+	"errors"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 
+	"github.com/alvenia-am/alvenia/internal/blob"
 	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
-
-// upload is a blob being received in chunks, bound to the repository and image that started it; its
-// bytes are spooled in the file named after its id.
-type upload struct {
-	RepositoryID int64
-	Image        string
-}
-
-func (f *Format) session(
-	id string,
-	repo meta.Repository,
-	image string,
-) (upload, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	u, ok := f.uploads[id]
-	return u, ok && u.RepositoryID == repo.ID && u.Image == image
-}
-
-func (f *Format) end(
-	id string,
-) {
-	f.mu.Lock()
-	_, ok := f.uploads[id]
-	delete(f.uploads, id)
-	f.mu.Unlock()
-	if ok {
-		_ = f.spool.Remove(id)
-	}
-}
 
 func uploadLocation(
 	repo meta.Repository,
@@ -56,7 +22,8 @@ func uploadLocation(
 }
 
 // upload runs the chunked upload protocol: POST starts (or, with ?digest=, completes in one request),
-// PATCH appends, PUT ?digest= appends the last bytes and stores the blob, DELETE cancels.
+// PATCH appends, PUT ?digest= appends the last bytes and stores the blob, DELETE cancels. An upload in
+// progress lives in the database and the blob store, so any instance continues it.
 func (f *Format) upload(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -65,45 +32,49 @@ func (f *Format) upload(
 	rt route,
 ) {
 	if r.Method == http.MethodPost && rt.Ref == "" {
-		f.start(w, r, repo, svc, rt)
+		start(w, r, repo, svc, rt)
 		return
 	}
-	if _, ok := f.session(rt.Ref, repo, rt.Image); !ok {
-		fail(w, http.StatusNotFound, "BLOB_UPLOAD_UNKNOWN", "unknown upload")
-		return
-	}
-	limit := svc.UploadLimit(repo)
+	ctx := r.Context()
 	switch r.Method {
 	case http.MethodPatch:
-		size, err := f.appendTo(rt.Ref, r.Body, limit)
+		size, err := svc.AppendUpload(ctx, repo, rt.Image, rt.Ref, r.Body)
 		if err != nil {
-			f.refuse(w, r, svc, rt.Ref, err)
+			refuse(w, r, repo, svc, rt, err)
 			return
 		}
 		progress(w, repo, rt.Image, rt.Ref, size, http.StatusAccepted)
 	case http.MethodPut:
-		if _, err := f.appendTo(rt.Ref, r.Body, limit); err != nil {
-			f.refuse(w, r, svc, rt.Ref, err)
-			return
+		if r.ContentLength != 0 {
+			if _, err := svc.AppendUpload(ctx, repo, rt.Image, rt.Ref, r.Body); err != nil {
+				refuse(w, r, repo, svc, rt, err)
+				return
+			}
 		}
-		f.complete(w, r, repo, svc, rt.Image, rt.Ref, r.URL.Query().Get("digest"))
-		f.end(rt.Ref)
+		complete(w, r, repo, svc, rt.Image, r.URL.Query().Get("digest"), func(layer core.Upload) error {
+			_, err := svc.FinishUpload(ctx, repo, rt.Image, rt.Ref, layer)
+			return err
+		})
 	case http.MethodGet:
-		size, err := f.appendTo(rt.Ref, http.NoBody, limit)
+		size, err := svc.UploadSize(ctx, repo, rt.Image, rt.Ref)
 		if err != nil {
-			f.refuse(w, r, svc, rt.Ref, err)
+			answer(w, r, svc, err)
 			return
 		}
 		progress(w, repo, rt.Image, rt.Ref, size, http.StatusNoContent)
 	case http.MethodDelete:
-		f.end(rt.Ref)
+		if err := svc.CancelUpload(ctx, repo, rt.Image, rt.Ref); err != nil {
+			answer(w, r, svc, err)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		fail(w, http.StatusMethodNotAllowed, "UNSUPPORTED", "unsupported upload operation")
 	}
 }
 
-func (f *Format) start(
+// start mounts a blob, stores one sent whole with ?digest=, or opens an upload in chunks.
+func start(
 	w http.ResponseWriter,
 	r *http.Request,
 	repo meta.Repository,
@@ -114,25 +85,26 @@ func (f *Format) start(
 	if q.Has("mount") && mount(w, r, repo, svc, rt.Image, q.Get("mount"), q.Get("from")) {
 		return
 	}
-	id, err := newID()
+	if q.Has("digest") {
+		complete(w, r, repo, svc, rt.Image, q.Get("digest"), func(layer core.Upload) error {
+			_, err := svc.Store(r.Context(), repo, layer, r.Body)
+			return err
+		})
+		return
+	}
+	token, err := svc.StartUpload(r.Context(), repo, rt.Image)
 	if err != nil {
 		svc.WriteError(w, r, err)
 		return
 	}
-	size, err := f.appendTo(id, r.Body, svc.UploadLimit(repo))
-	if err != nil {
-		f.refuse(w, r, svc, id, err)
-		return
+	var size int64
+	if r.ContentLength != 0 {
+		if size, err = svc.AppendUpload(r.Context(), repo, rt.Image, token, r.Body); err != nil {
+			refuse(w, r, repo, svc, route{Image: rt.Image, Ref: token}, err)
+			return
+		}
 	}
-	if digest := r.URL.Query().Get("digest"); digest != "" {
-		f.complete(w, r, repo, svc, rt.Image, id, digest)
-		_ = f.spool.Remove(id)
-		return
-	}
-	f.mu.Lock()
-	f.uploads[id] = upload{RepositoryID: repo.ID, Image: rt.Image}
-	f.mu.Unlock()
-	progress(w, repo, rt.Image, id, size, http.StatusAccepted)
+	progress(w, repo, rt.Image, token, size, http.StatusAccepted)
 }
 
 // mount stores in image the blob digest of the image from, named as a client names it,
@@ -178,18 +150,31 @@ func mount(
 	return true
 }
 
-// refuse answers a failed append; an upload past the repository's limit is given up, its bytes deleted.
-func (f *Format) refuse(
+// refuse answers a failed append; an upload past the repository's limit is given up.
+func refuse(
 	w http.ResponseWriter,
 	r *http.Request,
+	repo meta.Repository,
 	svc *core.Service,
-	id string,
+	rt route,
 	err error,
 ) {
 	if core.TooLarge(err) {
-		// end forgets a session in progress; an upload refused at its first request has none, only bytes.
-		f.end(id)
-		_ = f.spool.Remove(id)
+		_ = svc.CancelUpload(r.Context(), repo, rt.Image, rt.Ref)
+	}
+	answer(w, r, svc, err)
+}
+
+// answer reports a failed upload operation, an unknown upload as the distribution spec names it.
+func answer(
+	w http.ResponseWriter,
+	r *http.Request,
+	svc *core.Service,
+	err error,
+) {
+	if errors.Is(err, core.ErrNotFound) {
+		fail(w, http.StatusNotFound, "BLOB_UPLOAD_UNKNOWN", "unknown upload")
+		return
 	}
 	svc.WriteError(w, r, err)
 }
@@ -210,76 +195,29 @@ func progress(
 	w.WriteHeader(status)
 }
 
-// appendTo adds r to the spool file of upload id, creating it, and returns the new size.
-func (f *Format) appendTo(
-	id string,
-	r io.Reader,
-	limit int64,
-) (int64, error) {
-	fh, err := f.spool.OpenFile(id, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return 0, fmt.Errorf("open upload: %w", err)
-	}
-	fi, err := fh.Stat()
-	if err != nil {
-		_ = fh.Close()
-		return 0, fmt.Errorf("read upload: %w", err)
-	}
-	// The limit holds for the whole layer, chunks included: one byte past it gives the upload up. The room left is
-	// capped so that adding that byte never overflows, whatever the limit.
-	room := min(limit-fi.Size(), math.MaxInt64-1)
-	n, err := io.Copy(fh, io.LimitReader(r, room+1))
-	if err != nil {
-		_ = fh.Close()
-		return 0, fmt.Errorf("receive upload: %w", err)
-	}
-	if err := fh.Close(); err != nil {
-		return 0, fmt.Errorf("close upload: %w", err)
-	}
-	if n > room {
-		return 0, fmt.Errorf("layer upload past %d bytes: %w", limit, core.ErrTooLarge)
-	}
-	return fi.Size() + n, nil
-}
-
-// complete checks the received bytes against the digest the client announced, then stores the blob.
-func (f *Format) complete(
+// complete stores a blob with store, refused unless its content has the digest the client announced.
+func complete(
 	w http.ResponseWriter,
 	r *http.Request,
 	repo meta.Repository,
 	svc *core.Service,
 	image string,
-	id string,
 	digest string,
+	store func(core.Upload) error,
 ) {
 	if !validDigest(digest) {
 		fail(w, http.StatusBadRequest, "DIGEST_INVALID", "a sha256 digest is required")
 		return
 	}
-	fh, err := f.spool.Open(id)
+	layer := core.Upload{Path: blobPath(image, digest), ContentType: "application/octet-stream",
+		Digest: blob.Digest(strings.TrimPrefix(digest, digestPrefix))}
+	err := store(layer)
+	if errors.Is(err, core.ErrDigestMismatch) {
+		fail(w, http.StatusBadRequest, "DIGEST_INVALID", "received content does not have digest "+digest)
+		return
+	}
 	if err != nil {
-		svc.WriteError(w, r, err)
-		return
-	}
-	defer func() {
-		_ = fh.Close()
-	}()
-	h := sha256.New()
-	if _, err := io.Copy(h, fh); err != nil {
-		svc.WriteError(w, r, err)
-		return
-	}
-	if got := digestPrefix + hex.EncodeToString(h.Sum(nil)); got != digest {
-		fail(w, http.StatusBadRequest, "DIGEST_INVALID", "received content has digest "+got)
-		return
-	}
-	if _, err := fh.Seek(0, io.SeekStart); err != nil {
-		svc.WriteError(w, r, err)
-		return
-	}
-	layer := core.Upload{Path: blobPath(image, digest), ContentType: "application/octet-stream"}
-	if _, err := svc.Store(r.Context(), repo, layer, fh); err != nil {
-		svc.WriteError(w, r, err)
+		answer(w, r, svc, err)
 		return
 	}
 	w.Header().Set("Location", registryPath(repo, blobPath(image, digest)))

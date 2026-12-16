@@ -17,6 +17,8 @@ var (
 	ErrConflict = errors.New("conflict")
 	// ErrBlobPurged is returned when the orphan purge removed a blob between its reservation and its asset.
 	ErrBlobPurged = errors.New("blob purged while it was stored")
+	// ErrTooLarge is returned when a chunk would take an upload past its limit.
+	ErrTooLarge = errors.New("upload too large")
 )
 
 // RepositoryType says where a repository's content comes from.

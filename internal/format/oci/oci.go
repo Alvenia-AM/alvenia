@@ -18,19 +18,15 @@
 // attributes, which the referrers API lists; deleting a manifest by digest takes
 // the tags naming it too. An upload may mount a blob another repository holds.
 //
-// Uploads arrive in chunks across several requests and are spooled on the
-// instance that started them: a deployment of several instances needs sticky
-// sessions on /v2/ until uploads move to shared storage.
+// Uploads arrive in chunks across several requests, kept in the database and
+// the blob store as they come (core.StartUpload), so any instance continues one.
 package oci
 
 import (
-	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
-	"os"
 	"strings"
-	"sync"
 
 	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/meta"
@@ -46,34 +42,14 @@ const (
 	digestPrefix = "sha256:"
 )
 
-// Format is the OCI format; it holds the uploads in progress, spooled in a directory that no file name
-// can leave.
-type Format struct {
-	spool *os.Root
-
-	mu      sync.Mutex
-	uploads map[string]upload
-}
+// Format is the OCI format.
+type Format struct{}
 
 var (
 	_ core.Format  = (*Format)(nil)
 	_ core.Fetcher = (*Format)(nil)
 	_ core.Fronted = (*Format)(nil)
 )
-
-// New spools uploads in dir, created if needed.
-func New(
-	dir string,
-) (*Format, error) {
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return nil, err
-	}
-	spool, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, err
-	}
-	return &Format{spool: spool, uploads: map[string]upload{}}, nil
-}
 
 func (*Format) Name() string {
 	return Name
@@ -242,12 +218,4 @@ func (f *Format) Handler(
 			fail(w, http.StatusMethodNotAllowed, "UNSUPPORTED", "unsupported operation")
 		}
 	})
-}
-
-func newID() (string, error) {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b), nil
 }
