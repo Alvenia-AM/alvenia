@@ -189,7 +189,11 @@ func TestABlobStoreIsDeletedOnlyOnceNothingDependsOnItAndARepositoryLeavesItsGro
 	// No repository left, but a blob recorded: still refused, for its blobs.
 	s, _ := a.db.BlobStoreByName(ctx, org, "default")
 	held, _ := a.db.CreateRepository(ctx, meta.Repository{OrganizationID: org, Name: "held", Format: "raw", Type: meta.Hosted, BlobStoreID: s.ID})
-	if _, err := a.db.SaveAsset(ctx, meta.AssetInput{Repository: held, Path: "f", Blob: blob.Info{Digest: blob.Digest(strings.Repeat("a", 64)), Size: 1}, ContentType: "x"}); err != nil {
+	in := meta.AssetInput{Repository: held, Path: "f", Blob: blob.Info{Digest: blob.Digest(strings.Repeat("a", 64)), Size: 1}, ContentType: "x"}
+	if err := a.db.ReserveBlob(ctx, s.ID, in.Blob); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.db.SaveAsset(ctx, in); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.DeleteRepository(ctx, org, "held"); err != nil {
@@ -199,7 +203,7 @@ func TestABlobStoreIsDeletedOnlyOnceNothingDependsOnItAndARepositoryLeavesItsGro
 		t.Errorf("a blob store holding a blob = %v, want ErrConflict about its blobs", err)
 	}
 	// A negative grace purges a blob written just now.
-	if _, err := a.db.PurgeOrphanBlobs(ctx, s.ID, -time.Hour); err != nil {
+	if _, err := a.db.PurgeOrphanBlobs(ctx, s.ID, -time.Hour, func(blob.Digest) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.DeleteBlobStore(ctx, o, "default"); err != nil {

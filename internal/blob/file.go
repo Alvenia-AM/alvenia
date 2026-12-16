@@ -39,8 +39,9 @@ func (s *FileStore) path(
 func (s *FileStore) Put(
 	_ context.Context,
 	r io.Reader,
+	accept func(Info) error,
 ) (Info, error) {
-	f, info, err := spool(filepath.Join(s.root, "tmp"), r)
+	f, info, err := spool(filepath.Join(s.root, "tmp"), r, accept)
 	if err != nil {
 		return Info{}, err
 	}

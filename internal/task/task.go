@@ -8,11 +8,10 @@
 // age. The order matters: assets deleted by the policy leave orphan blobs the
 // same pass reclaims.
 //
-// A blob is forgotten in the database before its bytes are deleted, and only
-// once it has not been written for a grace period, which spares a blob an
-// upload is in the middle of referencing. The guarantee is not absolute: an
-// upload of the very content of an orphan blob, landing in the instant between
-// the purge's check and its deletion, would point at deleted bytes.
+// A blob is purged once it has not been written for a grace period, its content
+// deleted before its record, under a lock on its digest that an upload of the
+// same content also takes to reserve the blob and to record its asset: an
+// asset never points at content the purge deleted (see meta.PurgeOrphanBlobs).
 package task
 
 import (
@@ -107,16 +106,13 @@ func (w *Worker) purge(
 	if err != nil {
 		return 0, fmt.Errorf("open blob store %s: %w", rec.Name, err)
 	}
-	digests, err := w.db.PurgeOrphanBlobs(ctx, rec.ID, w.Grace)
+	n, err := w.db.PurgeOrphanBlobs(ctx, rec.ID, w.Grace, func(d blob.Digest) error {
+		return store.Delete(ctx, d)
+	})
 	if err != nil {
-		return 0, err
+		return n, fmt.Errorf("purge blob store %s: %w", rec.Name, err)
 	}
-	for i, d := range digests {
-		if err := store.Delete(ctx, d); err != nil {
-			return i, fmt.Errorf("delete blob %s from %s: %w", d, rec.Name, err)
-		}
-	}
-	return len(digests), nil
+	return n, nil
 }
 
 // Run runs a pass at once, then every interval until ctx is done; a failed pass is logged and retried.

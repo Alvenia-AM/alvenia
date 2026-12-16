@@ -8,6 +8,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +49,7 @@ type fixture struct {
 	auth   *auth.Service
 	svc    *core.Service
 	store  blob.Store
+	dir    string
 	worker *Worker
 	repos  map[string]meta.Repository
 	// org is the default organization, where the repositories are.
@@ -78,7 +81,7 @@ func newFixture(
 		t.Fatal(err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	f := &fixture{pool: pool, db: db, auth: auth.New(pool, keys), store: store, repos: map[string]meta.Repository{}, org: org}
+	f := &fixture{pool: pool, db: db, auth: auth.New(pool, keys), store: store, dir: dir, repos: map[string]meta.Repository{}, org: org}
 	f.svc = core.NewService(db, nil, http.DefaultClient, logger, plainFormat{})
 	f.worker = New(db, f.auth, logger)
 	for name, days := range map[string]int{"short": 30, "kept": 0} {
@@ -211,6 +214,42 @@ func TestAnOrphanBlobIsKeptDuringItsGraceOrWhileShared(t *testing.T) {
 	}
 	if _, err := f.store.Stat(ctx, shared.Digest); err != nil {
 		t.Errorf("a blob still referenced by b was deleted: %v", err)
+	}
+}
+
+func TestAPassWhoseStoreCannotDeleteAnOrphanFailsAndKeepsItForTheNextPass(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	orphan := f.put(t, "kept", "a", "orphan bytes", nil)
+	if err := f.svc.Delete(ctx, f.repos["kept"], "a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE blobs SET written_at = now() - interval '2 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	// A non-empty folder in place of the blob's file, which the store cannot remove.
+	path := filepath.Join(f.dir, "blobs", string(orphan.Digest[0:2]), string(orphan.Digest[2:4]), string(orphan.Digest))
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "x"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.worker.RunOnce(ctx); err == nil {
+		t.Fatal("a pass whose store refused a deletion reported no failure")
+	}
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := f.worker.RunOnce(ctx); err != nil || rep.Blobs != 1 {
+		t.Fatalf("next pass = %+v, %v, want the kept orphan purged", rep, err)
+	}
+	if _, err := f.store.Stat(ctx, orphan.Digest); !errors.Is(err, blob.ErrNotFound) {
+		t.Errorf("the orphan is still stored: %v", err)
 	}
 }
 

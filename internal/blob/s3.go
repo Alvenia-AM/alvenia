@@ -61,8 +61,9 @@ func (s *S3Store) object(
 func (s *S3Store) Put(
 	ctx context.Context,
 	r io.Reader,
+	accept func(Info) error,
 ) (Info, error) {
-	f, info, err := spool(s.cfg.SpoolDir, r)
+	f, info, err := spool(s.cfg.SpoolDir, r, accept)
 	if err != nil {
 		return Info{}, err
 	}

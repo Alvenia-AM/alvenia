@@ -15,6 +15,8 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrConflict is returned when a write breaks a uniqueness or reference constraint.
 	ErrConflict = errors.New("conflict")
+	// ErrBlobPurged is returned when the orphan purge removed a blob between its reservation and its asset.
+	ErrBlobPurged = errors.New("blob purged while it was stored")
 )
 
 // RepositoryType says where a repository's content comes from.

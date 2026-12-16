@@ -577,7 +577,8 @@ type Upload struct {
 }
 
 // Store records r as the asset u describes in a hosted repository. The content is read once, as it is stored;
-// a refused one leaves an unrecorded blob, which the worker reclaims.
+// content of another digest than u.Digest is not stored, and a refusal after it is stored leaves its blob
+// recorded, which the worker reclaims.
 func (s *Service) Store(
 	ctx context.Context,
 	repo meta.Repository,
@@ -721,12 +722,15 @@ func (s *Service) save(
 	if err != nil {
 		return meta.Asset{}, err
 	}
-	info, err := st.Put(ctx, r)
+	// Reserved before its content is stored, for the orphan purge to leave the blob alone meanwhile.
+	info, err := st.Put(ctx, r, func(info blob.Info) error {
+		if u.Digest != "" && info.Digest != u.Digest {
+			return ErrDigestMismatch
+		}
+		return s.db.ReserveBlob(ctx, repo.BlobStoreID, info)
+	})
 	if err != nil {
 		return meta.Asset{}, fmt.Errorf("store %s in %s: %w", u.Path, repo.Name, err)
-	}
-	if u.Digest != "" && info.Digest != u.Digest {
-		return meta.Asset{}, fmt.Errorf("%s in %s: %w", u.Path, repo.Name, ErrDigestMismatch)
 	}
 	if u.ContentType == "" {
 		u.ContentType = "application/octet-stream"

@@ -48,6 +48,17 @@ type Env struct {
 	Password string
 }
 
+// SaveAsset records an asset as an upload does, its blob reserved first, without storing any content.
+func (e *Env) SaveAsset(
+	ctx context.Context,
+	in meta.AssetInput,
+) (meta.Asset, error) {
+	if err := e.DB.ReserveBlob(ctx, in.Repository.BlobStoreID, in.Blob); err != nil {
+		return meta.Asset{}, err
+	}
+	return e.DB.SaveAsset(ctx, in)
+}
+
 // New serves the formats under core.RoutePrefix; the test is skipped without a test database.
 func New(
 	t *testing.T,

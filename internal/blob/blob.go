@@ -45,8 +45,9 @@ type Info struct {
 
 // Store is a content-addressed blob storage backend.
 type Store interface {
-	// Put stores everything r yields and returns its digest and size.
-	Put(ctx context.Context, r io.Reader) (Info, error)
+	// Put stores everything r yields and returns its digest and size. It learns the digest before storing the
+	// content under it, and stores nothing when accept, called with it, refuses.
+	Put(ctx context.Context, r io.Reader, accept func(Info) error) (Info, error)
 	// Open streams a blob; the caller closes the reader.
 	Open(ctx context.Context, d Digest) (io.ReadCloser, error)
 	// Stat returns the size of a blob, or ErrNotFound.

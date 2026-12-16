@@ -112,7 +112,7 @@ func TestUsageCountsAssetsByRepositoryAndBlobsOnceByStore(t *testing.T) {
 		{Repository: a, Path: "z", Blob: blob.Info{Digest: digest("b"), Size: 5}, ContentType: "x"},
 		{Repository: b, Path: "x", Blob: blob.Info{Digest: digest("a"), Size: 10}, ContentType: "x"},
 	} {
-		if _, err := db.SaveAsset(ctx, in); err != nil {
+		if _, err := uploaded(ctx, db, in); err != nil {
 			t.Fatal(err)
 		}
 	}
