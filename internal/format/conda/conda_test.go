@@ -312,7 +312,7 @@ func TestEntriesOfRefusesWhatIsNotARepodata(t *testing.T) {
 func TestACorruptRecordFailsTheRepodata(t *testing.T) {
 	env := coretest.New(t, Format{})
 	repo := env.Repository(t, meta.Repository{Name: "conda", Format: "conda", Type: meta.Hosted})
-	if _, err := env.DB.SaveAsset(context.Background(), meta.AssetInput{Repository: repo, Path: "noarch/hello-1.0.0-0.tar.bz2", Blob: blob.Info{Digest: blob.Digest(strings.Repeat("a", 64)), Size: 1}, ContentType: "application/octet-stream", Attributes: []byte(`null`)}); err != nil {
+	if _, err := env.SaveAsset(context.Background(), meta.AssetInput{Repository: repo, Path: "noarch/hello-1.0.0-0.tar.bz2", Blob: blob.Info{Digest: blob.Digest(strings.Repeat("a", 64)), Size: 1}, ContentType: "application/octet-stream", Attributes: []byte(`null`)}); err != nil {
 		t.Fatal(err)
 	}
 	if r := env.Do(t, http.MethodGet, "/repository/default/conda/noarch/repodata.json", nil, nil); r.Status != http.StatusInternalServerError {

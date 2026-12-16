@@ -285,7 +285,7 @@ func TestAnUnreadableRecordFailsTheIndex(t *testing.T) {
 	env := coretest.New(t, Format{})
 	repo := env.Repository(t, meta.Repository{Name: "rust", Format: "cargo", Type: meta.Hosted})
 	for p, attributes := range map[string]string{downloadPath("serde", "1.0.0"): `{"vers":""}`, downloadPath("syn", "1.0.0"): `"text"`} {
-		if _, err := env.DB.SaveAsset(context.Background(), meta.AssetInput{Repository: repo, Path: p, Blob: blob.Info{Digest: blob.Digest(strings.Repeat("a", 64)), Size: 1}, ContentType: "application/x-tar", Attributes: []byte(attributes)}); err != nil {
+		if _, err := env.SaveAsset(context.Background(), meta.AssetInput{Repository: repo, Path: p, Blob: blob.Info{Digest: blob.Digest(strings.Repeat("a", 64)), Size: 1}, ContentType: "application/x-tar", Attributes: []byte(attributes)}); err != nil {
 			t.Fatal(err)
 		}
 	}

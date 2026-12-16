@@ -10,11 +10,12 @@ import (
 	"os"
 )
 
-// spool copies r into a new temporary file of dir while hashing it, and leaves the file rewound.
-// The caller owns the file and removes it.
+// spool copies r into a new temporary file of dir while hashing it, and leaves the file rewound once accept
+// took its digest. The caller owns the file and removes it.
 func spool(
 	dir string,
 	r io.Reader,
+	accept func(Info) error,
 ) (*os.File, Info, error) {
 	f, err := os.CreateTemp(dir, "upload-*")
 	if err != nil {
@@ -32,7 +33,12 @@ func spool(
 		discard(f)
 		return nil, Info{}, fmt.Errorf("spool upload: %w", err)
 	}
-	return f, Info{Digest: Digest(hex.EncodeToString(h.Sum(nil))), Size: n}, nil
+	info := Info{Digest: Digest(hex.EncodeToString(h.Sum(nil))), Size: n}
+	if err := accept(info); err != nil {
+		discard(f)
+		return nil, Info{}, err
+	}
+	return f, info, nil
 }
 
 // discard closes and removes a spool file; both errors are moot once the upload is abandoned or stored.

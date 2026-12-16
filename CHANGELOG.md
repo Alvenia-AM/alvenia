@@ -4,6 +4,11 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 
 ## [Unreleased]
 
+### Fixed
+
+- The orphan purge could delete the content of a blob that an upload of the same content was recording, leaving its new asset pointing at nothing. An upload now reserves the blob before storing its content, and the purge deletes a blob only under a lock that the upload also takes: an upload of content being purged waits, then stores it again. An upload that outlasts the purge's grace (an hour) is refused rather than recorded without its content.
+- Content refused because its digest differs from the one announced is no longer stored.
+
 ## [0.1.0-rc.2] - 2026-12-12
 
 ### Added

@@ -271,7 +271,7 @@ func TestAGroupRefusesARemoteMetadataItCannotRead(t *testing.T) {
 func TestACorruptRecordFailsTheMetadata(t *testing.T) {
 	env := coretest.New(t, Format{})
 	repo := env.Repository(t, meta.Repository{Name: "php", Format: "composer", Type: meta.Hosted})
-	if _, err := env.DB.SaveAsset(context.Background(), meta.AssetInput{Repository: repo, Path: "packages/acme/lib/1.0.0.zip", Blob: blob.Info{Digest: blob.Digest(strings.Repeat("a", 64)), Size: 1}, ContentType: "application/zip", Attributes: []byte(`null`)}); err != nil {
+	if _, err := env.SaveAsset(context.Background(), meta.AssetInput{Repository: repo, Path: "packages/acme/lib/1.0.0.zip", Blob: blob.Info{Digest: blob.Digest(strings.Repeat("a", 64)), Size: 1}, ContentType: "application/zip", Attributes: []byte(`null`)}); err != nil {
 		t.Fatal(err)
 	}
 	if status, _ := p2(t, env, "/repository/default/php/", "acme/lib.json"); status != http.StatusInternalServerError {

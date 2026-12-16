@@ -348,7 +348,7 @@ func TestAGroupWhoseRemoteFailsStillListsItsHostedGems(t *testing.T) {
 func TestAnUnreadableRecordFailsTheIndex(t *testing.T) {
 	env := coretest.New(t, Format{})
 	repo := env.Repository(t, meta.Repository{Name: "ruby", Format: "rubygems", Type: meta.Hosted})
-	if _, err := env.DB.SaveAsset(context.Background(), meta.AssetInput{Repository: repo, Path: gems + "bad-1.0.gem", Blob: blob.Info{Digest: blob.Digest(strings.Repeat("a", 64)), Size: 1}, ContentType: "application/octet-stream", Attributes: []byte(`{"name":"bad","ruby":"nonsense"}`)}); err != nil {
+	if _, err := env.SaveAsset(context.Background(), meta.AssetInput{Repository: repo, Path: gems + "bad-1.0.gem", Blob: blob.Info{Digest: blob.Digest(strings.Repeat("a", 64)), Size: 1}, ContentType: "application/octet-stream", Attributes: []byte(`{"name":"bad","ruby":"nonsense"}`)}); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{"versions", "info/bad", quick + "bad-1.0" + rzExt} {

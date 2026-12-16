@@ -207,7 +207,7 @@ func TestAnUploadIsRefusedUnlessItIsAChartAtItsName(t *testing.T) {
 func TestTheIndexSkipsAnAssetThatSaysNothing(t *testing.T) {
 	env := coretest.New(t, Format{})
 	repo := env.Repository(t, meta.Repository{Name: "charts", Format: "helm", Type: meta.Hosted})
-	if _, err := env.DB.SaveAsset(context.Background(), meta.AssetInput{Repository: repo, Path: "notes.txt", Blob: blob.Info{Digest: blob.Digest(sha([]byte("x"))), Size: 1}, ContentType: "text/plain"}); err != nil {
+	if _, err := env.SaveAsset(context.Background(), meta.AssetInput{Repository: repo, Path: "notes.txt", Blob: blob.Info{Digest: blob.Digest(sha([]byte("x"))), Size: 1}, ContentType: "text/plain"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := readIndex(t, env, "/repository/default/charts/"); len(got.Entries) != 0 {
@@ -220,7 +220,7 @@ func TestACorruptRecordFailsTheIndexRatherThanServingAWrongOne(t *testing.T) {
 	for i, attributes := range []string{`[1]`, `null`} {
 		name := "charts" + strconv.Itoa(i)
 		repo := env.Repository(t, meta.Repository{Name: name, Format: "helm", Type: meta.Hosted})
-		if _, err := env.DB.SaveAsset(context.Background(), meta.AssetInput{Repository: repo, Path: "web-1.0.0.tgz", Blob: blob.Info{Digest: blob.Digest(sha([]byte("x"))), Size: 1}, ContentType: "application/gzip", Attributes: []byte(attributes)}); err != nil {
+		if _, err := env.SaveAsset(context.Background(), meta.AssetInput{Repository: repo, Path: "web-1.0.0.tgz", Blob: blob.Info{Digest: blob.Digest(sha([]byte("x"))), Size: 1}, ContentType: "application/gzip", Attributes: []byte(attributes)}); err != nil {
 			t.Fatal(err)
 		}
 		if resp := env.Do(t, http.MethodGet, "/repository/default/"+name+"/index.yaml", nil, nil); resp.Status != http.StatusInternalServerError {

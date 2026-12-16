@@ -251,10 +251,10 @@ func TestAProxyWithoutABaseAddressOrWithABadListFails(t *testing.T) {
 func TestAnUnreadableRecordFailsTheVersions(t *testing.T) {
 	env := coretest.New(t, Format{})
 	repo := env.Repository(t, meta.Repository{Name: "dotnet", Format: "nuget", Type: meta.Hosted})
-	if _, err := env.DB.SaveAsset(context.Background(), meta.AssetInput{Repository: repo, Path: nupkgPath("a", "1.0.0"), Blob: blob.Info{Digest: blob.Digest(strings.Repeat("a", 64)), Size: 1}, ContentType: "application/octet-stream", Attributes: []byte(`"text"`)}); err != nil {
+	if _, err := env.SaveAsset(context.Background(), meta.AssetInput{Repository: repo, Path: nupkgPath("a", "1.0.0"), Blob: blob.Info{Digest: blob.Digest(strings.Repeat("a", 64)), Size: 1}, ContentType: "application/octet-stream", Attributes: []byte(`"text"`)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.DB.SaveAsset(context.Background(), meta.AssetInput{Repository: repo, Path: nupkgPath("b", "1.0.0"), Blob: blob.Info{Digest: blob.Digest(strings.Repeat("b", 64)), Size: 1}, ContentType: "application/octet-stream", Attributes: []byte(`{"version":"1.0.0"}`)}); err != nil {
+	if _, err := env.SaveAsset(context.Background(), meta.AssetInput{Repository: repo, Path: nupkgPath("b", "1.0.0"), Blob: blob.Info{Digest: blob.Digest(strings.Repeat("b", 64)), Size: 1}, ContentType: "application/octet-stream", Attributes: []byte(`{"version":"1.0.0"}`)}); err != nil {
 		t.Fatal(err)
 	}
 	if r := env.Do(t, http.MethodGet, "/repository/default/dotnet/v3-flatcontainer/b/1.0.0/b.nuspec", nil, nil); r.Status != http.StatusNotFound {

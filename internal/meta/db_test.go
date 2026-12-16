@@ -126,7 +126,7 @@ func TestSaveAssetReplacesThePathAndRecordsTheBlob(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, d := range []blob.Digest{digest("a"), digest("b")} {
-		if _, err := db.SaveAsset(ctx, AssetInput{Repository: repo, Path: "f", Blob: blob.Info{Digest: d, Size: 3}, ContentType: "text/plain"}); err != nil {
+		if _, err := uploaded(ctx, db, AssetInput{Repository: repo, Path: "f", Blob: blob.Info{Digest: d, Size: 3}, ContentType: "text/plain"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -159,7 +159,7 @@ func TestTheStateOfAnIndexChangesWithEveryEntryAddedDeletedOrReplaced(t *testing
 		if attributes != "" {
 			in.Attributes = []byte(attributes)
 		}
-		if _, err := db.SaveAsset(ctx, in); err != nil {
+		if _, err := uploaded(ctx, db, in); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -212,7 +212,7 @@ func TestDeletingTheLastAssetOfAComponentDeletesIt(t *testing.T) {
 	}
 	c := &ComponentKey{Namespace: "org.example", Name: "lib", Version: "1.0"}
 	for _, path := range []string{"lib-1.0.jar", "lib-1.0.pom"} {
-		if _, err := db.SaveAsset(ctx, AssetInput{Repository: repo, Path: path, Blob: blob.Info{Digest: digest("a"), Size: 1}, ContentType: "x", Component: c}); err != nil {
+		if _, err := uploaded(ctx, db, AssetInput{Repository: repo, Path: path, Blob: blob.Info{Digest: digest("a"), Size: 1}, ContentType: "x", Component: c}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -310,7 +310,7 @@ func TestChildrenListsOneLevelFoldersFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, size := range map[string]int64{"readme": 1, "org/a/1.jar": 10, "org/a/2.jar": 20, "org/b.txt": 3, "orga": 4} {
-		if _, err := db.SaveAsset(ctx, AssetInput{Repository: repo, Path: path, Blob: blob.Info{Digest: digest("a"), Size: size}, ContentType: "x"}); err != nil {
+		if _, err := uploaded(ctx, db, AssetInput{Repository: repo, Path: path, Blob: blob.Info{Digest: digest("a"), Size: size}, ContentType: "x"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -366,7 +366,7 @@ func TestSearchAssetsMatchesLiterallyAmongTheGivenRepositories(t *testing.T) {
 		}
 		ids = append(ids, repo.ID)
 		for _, path := range []string{"lib/Foo_1.0.jar", "lib/foox1.0.jar"} {
-			if _, err := db.SaveAsset(ctx, AssetInput{Repository: repo, Path: path, Blob: blob.Info{Digest: digest("a"), Size: 1}, ContentType: "x"}); err != nil {
+			if _, err := uploaded(ctx, db, AssetInput{Repository: repo, Path: path, Blob: blob.Info{Digest: digest("a"), Size: 1}, ContentType: "x"}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -391,7 +391,7 @@ func TestAssetsUnderAPrefixAtAnyDepth(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []string{"pkg/a/1.0/a.whl", "pkg/a/2.0/a.tar.gz", "pkg/ab/1.0/ab.whl", "other"} {
-		if _, err := db.SaveAsset(ctx, AssetInput{Repository: repo, Path: p, Blob: blob.Info{Digest: digest("a"), Size: 1}, ContentType: "x"}); err != nil {
+		if _, err := uploaded(ctx, db, AssetInput{Repository: repo, Path: p, Blob: blob.Info{Digest: digest("a"), Size: 1}, ContentType: "x"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -408,6 +408,18 @@ func TestAssetsUnderAPrefixAtAnyDepth(t *testing.T) {
 	}
 }
 
+// uploaded records an asset as an upload does, its blob reserved first, without storing any content.
+func uploaded(
+	ctx context.Context,
+	db *DB,
+	in AssetInput,
+) (Asset, error) {
+	if err := db.ReserveBlob(ctx, in.Repository.BlobStoreID, in.Blob); err != nil {
+		return Asset{}, err
+	}
+	return db.SaveAsset(ctx, in)
+}
+
 func TestCleanupQueries(t *testing.T) {
 	db, bs, org := newDB(t)
 	ctx := context.Background()
@@ -415,11 +427,11 @@ func TestCleanupQueries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stale, err := db.SaveAsset(ctx, AssetInput{Repository: repo, Path: "stale", Blob: blob.Info{Digest: digest("a"), Size: 1}, ContentType: "x"})
+	stale, err := uploaded(ctx, db, AssetInput{Repository: repo, Path: "stale", Blob: blob.Info{Digest: digest("a"), Size: 1}, ContentType: "x"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	fresh, err := db.SaveAsset(ctx, AssetInput{Repository: repo, Path: "fresh", Blob: blob.Info{Digest: digest("b"), Size: 1}, ContentType: "x"})
+	fresh, err := uploaded(ctx, db, AssetInput{Repository: repo, Path: "fresh", Blob: blob.Info{Digest: digest("b"), Size: 1}, ContentType: "x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,12 +453,17 @@ func TestCleanupQueries(t *testing.T) {
 	if err != nil || deleted != 1 {
 		t.Errorf("DeleteUnusedAssets = %d, %v, want the stale asset", deleted, err)
 	}
-	orphans, err := db.PurgeOrphanBlobs(ctx, bs.ID, time.Hour)
-	if err != nil || !slices.Equal(orphans, []blob.Digest{stale.Digest}) {
-		t.Errorf("PurgeOrphanBlobs = %v, %v, want the stale asset's blob", orphans, err)
+	var orphans []blob.Digest
+	collect := func(d blob.Digest) error {
+		orphans = append(orphans, d)
+		return nil
 	}
-	if again, err := db.PurgeOrphanBlobs(ctx, bs.ID, time.Hour); err != nil || len(again) != 0 {
-		t.Errorf("second purge = %v, %v, want nothing", again, err)
+	n, err := db.PurgeOrphanBlobs(ctx, bs.ID, time.Hour, collect)
+	if err != nil || n != 1 || !slices.Equal(orphans, []blob.Digest{stale.Digest}) {
+		t.Errorf("PurgeOrphanBlobs = %d %v, %v, want the stale asset's blob", n, orphans, err)
+	}
+	if n, err := db.PurgeOrphanBlobs(ctx, bs.ID, time.Hour, collect); err != nil || n != 0 {
+		t.Errorf("second purge = %d, %v, want nothing", n, err)
 	}
 }
 
@@ -478,7 +495,7 @@ func TestStatsCountASharedBlobOncePerBlobStore(t *testing.T) {
 			inputs = append(inputs, AssetInput{Repository: repo, Path: "own", Blob: blob.Info{Digest: digest("b"), Size: 5}, ContentType: "text/plain"})
 		}
 		for _, in := range inputs {
-			if _, err := db.SaveAsset(ctx, in); err != nil {
+			if _, err := uploaded(ctx, db, in); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -504,7 +521,7 @@ func TestAnAssetTellsItsComponentAndLastDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := ComponentKey{Namespace: "org.example", Name: "lib", Version: "1.0"}
-	saved, err := db.SaveAsset(ctx, AssetInput{Repository: repo, Path: "org/example/lib/1.0/lib-1.0.jar", Blob: blob.Info{Digest: digest("c"), Size: 1}, ContentType: "application/java-archive", Component: &key})
+	saved, err := uploaded(ctx, db, AssetInput{Repository: repo, Path: "org/example/lib/1.0/lib-1.0.jar", Blob: blob.Info{Digest: digest("c"), Size: 1}, ContentType: "application/java-archive", Component: &key})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -544,7 +561,7 @@ func TestSavingAnAssetNotifiesTheChannelOfItsSchema(t *testing.T) {
 	// A path too long for a notification is saved all the same, without an event.
 	long := strings.Repeat("d/", 4000) + "f"
 	for _, path := range []string{long, "org/lib.jar"} {
-		if _, err := db.SaveAsset(ctx, AssetInput{Repository: repo, Path: path, Blob: blob.Info{Digest: digest("e"), Size: 7}, ContentType: "text/plain"}); err != nil {
+		if _, err := uploaded(ctx, db, AssetInput{Repository: repo, Path: path, Blob: blob.Info{Digest: digest("e"), Size: 7}, ContentType: "text/plain"}); err != nil {
 			t.Fatalf("save %d bytes of path: %v", len(path), err)
 		}
 	}
@@ -569,7 +586,7 @@ func TestDeletingByDigestTakesTheEntriesOfThatContentUnderThePrefixAndTheirEmpty
 	}
 	for path, content := range map[string]string{"app/manifests/1.0": "m", "app/manifests/latest": "m", "app/manifests/2.0": "n", "other/manifests/1.0": "m"} {
 		in := AssetInput{Repository: repo, Path: path, Blob: blob.Info{Digest: digest(content), Size: 1}, ContentType: "x", Component: &ComponentKey{Name: path, Version: "v"}}
-		if _, err := db.SaveAsset(ctx, in); err != nil {
+		if _, err := uploaded(ctx, db, in); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -602,7 +619,7 @@ func TestTheIndexedAssetsDirectlyUnderAPrefixLeaveItsSubFoldersOut(t *testing.T)
 	}
 	for path, content := range map[string]string{"main/x86_64/a.apk": "a", "main/x86_64/extra/x86_64/b.apk": "b", "main/x86_64x/c.apk": "c"} {
 		in := AssetInput{Repository: repo, Path: path, Blob: blob.Info{Digest: digest(content), Size: 1}, ContentType: "x", Attributes: []byte(`{}`)}
-		if _, err := db.SaveAsset(ctx, in); err != nil {
+		if _, err := uploaded(ctx, db, in); err != nil {
 			t.Fatal(err)
 		}
 	}

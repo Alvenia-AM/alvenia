@@ -59,6 +59,10 @@ func newS3Store(
 	return s
 }
 
+func acceptAll(Info) error {
+	return nil
+}
+
 // forEachStore runs the same contract test on a fresh store of each backend.
 func forEachStore(
 	t *testing.T,
@@ -99,7 +103,7 @@ func read(
 
 func TestStoreNamesABlobByTheSha256OfItsBytes(t *testing.T) {
 	forEachStore(t, func(t *testing.T, s Store) {
-		info, err := s.Put(context.Background(), strings.NewReader("hello"))
+		info, err := s.Put(context.Background(), strings.NewReader("hello"), acceptAll)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -119,7 +123,7 @@ func TestStoreNamesABlobByTheSha256OfItsBytes(t *testing.T) {
 func TestStoreKeepsTheSameContentAsOneReadableBlob(t *testing.T) {
 	forEachStore(t, func(t *testing.T, s Store) {
 		for range 2 {
-			if _, err := s.Put(context.Background(), strings.NewReader("hello")); err != nil {
+			if _, err := s.Put(context.Background(), strings.NewReader("hello"), acceptAll); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -148,7 +152,7 @@ func TestStoreReportsAMissingBlobAsErrNotFound(t *testing.T) {
 func TestStoreDeletesABlob(t *testing.T) {
 	forEachStore(t, func(t *testing.T, s Store) {
 		ctx := context.Background()
-		info, err := s.Put(ctx, strings.NewReader("to delete"))
+		info, err := s.Put(ctx, strings.NewReader("to delete"), acceptAll)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -164,7 +168,7 @@ func TestStoreDeletesABlob(t *testing.T) {
 func TestStoreStreamsABlobLargerThanOneBuffer(t *testing.T) {
 	forEachStore(t, func(t *testing.T, s Store) {
 		big := bytes.Repeat([]byte("0123456789abcdef"), 1<<16)
-		info, err := s.Put(context.Background(), bytes.NewReader(big))
+		info, err := s.Put(context.Background(), bytes.NewReader(big), acceptAll)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -176,23 +180,41 @@ func TestStoreStreamsABlobLargerThanOneBuffer(t *testing.T) {
 
 func TestStoreFailsAnInterruptedUpload(t *testing.T) {
 	forEachStore(t, func(t *testing.T, s Store) {
-		if _, err := s.Put(context.Background(), &failingReader{}); err == nil {
+		if _, err := s.Put(context.Background(), &failingReader{}, acceptAll); err == nil {
 			t.Error("Put accepted an interrupted upload")
 		}
 	})
 }
 
-func TestFileStoreLeavesNothingBehindAnInterruptedUpload(t *testing.T) {
-	root := t.TempDir()
-	s, err := NewFileStore(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Put(context.Background(), &failingReader{}); err == nil {
-		t.Fatal("Put accepted an interrupted upload")
-	}
+func TestStoreStoresNothingAcceptRefuses(t *testing.T) {
+	forEachStore(t, func(t *testing.T, s Store) {
+		ctx := context.Background()
+		refused := errors.New("refused")
+		var seen Info
+		_, err := s.Put(ctx, strings.NewReader("hello"), func(info Info) error {
+			seen = info
+			return refused
+		})
+		if !errors.Is(err, refused) {
+			t.Fatalf("Put = %v, want accept's refusal", err)
+		}
+		if seen != (Info{Digest: helloDigest, Size: 5}) {
+			t.Errorf("accept saw %+v, want the digest and size of the content", seen)
+		}
+		if _, err := s.Stat(ctx, helloDigest); !errors.Is(err, ErrNotFound) {
+			t.Errorf("Stat of refused content = %v, want ErrNotFound", err)
+		}
+	})
+}
+
+// filesUnder lists the files left anywhere under root.
+func filesUnder(
+	t *testing.T,
+	root string,
+) []string {
+	t.Helper()
 	var files []string
-	err = filepath.WalkDir(root, func(path string, e os.DirEntry, err error) error {
+	err := filepath.WalkDir(root, func(path string, e os.DirEntry, err error) error {
 		if err == nil && !e.IsDir() {
 			files = append(files, path)
 		}
@@ -201,7 +223,33 @@ func TestFileStoreLeavesNothingBehindAnInterruptedUpload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 0 {
+	return files
+}
+
+func TestFileStoreLeavesNothingBehindARefusedUpload(t *testing.T) {
+	root := t.TempDir()
+	s, err := NewFileStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Put(context.Background(), strings.NewReader("hello"), func(Info) error { return errors.New("refused") }); err == nil {
+		t.Fatal("Put stored content accept refused")
+	}
+	if files := filesUnder(t, root); len(files) != 0 {
+		t.Errorf("refused upload left %v", files)
+	}
+}
+
+func TestFileStoreLeavesNothingBehindAnInterruptedUpload(t *testing.T) {
+	root := t.TempDir()
+	s, err := NewFileStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Put(context.Background(), &failingReader{}, acceptAll); err == nil {
+		t.Fatal("Put accepted an interrupted upload")
+	}
+	if files := filesUnder(t, root); len(files) != 0 {
 		t.Errorf("interrupted upload left %v", files)
 	}
 }

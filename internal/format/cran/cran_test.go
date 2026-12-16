@@ -232,7 +232,7 @@ func TestAProxyRefusesAPackagesFilePastItsLimit(t *testing.T) {
 func TestACorruptRecordFailsTheIndex(t *testing.T) {
 	env := coretest.New(t, Format{})
 	repo := env.Repository(t, meta.Repository{Name: "r", Format: "r", Type: meta.Hosted})
-	if _, err := env.DB.SaveAsset(context.Background(), meta.AssetInput{Repository: repo, Path: "src/contrib/hello_1.0.0.tar.gz", Blob: blob.Info{Digest: blob.Digest(strings.Repeat("a", 64)), Size: 1}, ContentType: "application/gzip", Attributes: []byte(`[1]`)}); err != nil {
+	if _, err := env.SaveAsset(context.Background(), meta.AssetInput{Repository: repo, Path: "src/contrib/hello_1.0.0.tar.gz", Blob: blob.Info{Digest: blob.Digest(strings.Repeat("a", 64)), Size: 1}, ContentType: "application/gzip", Attributes: []byte(`[1]`)}); err != nil {
 		t.Fatal(err)
 	}
 	if r := env.Do(t, http.MethodGet, "/repository/default/r/src/contrib/PACKAGES", nil, nil); r.Status != http.StatusInternalServerError {

@@ -814,18 +814,72 @@ type AssetInput struct {
 	New bool
 }
 
-// SaveAsset records the blob in its store and creates or replaces the asset at its path.
-// A replaced asset's former blob stays in the store until the orphan purge.
+// blobLockClass is the first key of the advisory locks on blobs, apart from every other lock of Alvenia.
+const blobLockClass = 0x626c6f62 // "blob"
+
+// blobLock is, in SQL, the key of the advisory lock on the blob of a store and a digest, given as SQL
+// expressions. An upload holds it while it records the blob, and the purge while it deletes one.
+func blobLock(
+	store string,
+	digest string,
+) string {
+	return fmt.Sprintf("%d, hashtext(%s::text || '/' || %s)", blobLockClass, store, digest)
+}
+
+// lockBlob takes, until the end of the transaction, the lock on the blob of store $1 and digest $2.
+var lockBlob = `SELECT pg_advisory_xact_lock(` + blobLock("$1::bigint", "$2::text") + `)`
+
+// orphanBlob is, in SQL, a blob b of store $1 that no asset references and that was not written within
+// grace, $2 seconds.
+const orphanBlob = `b.blob_store_id = $1 AND b.written_at < now() - make_interval(secs => $2)
+	AND NOT EXISTS (SELECT 1 FROM assets a JOIN repositories r ON r.id = a.repository_id
+		WHERE r.blob_store_id = b.blob_store_id AND a.blob_digest = b.digest)`
+
+// ReserveBlob records a blob before its content is stored, so the orphan purge, which spares a blob written
+// within its grace, leaves it alone until SaveAsset records its asset.
+func (db *DB) ReserveBlob(
+	ctx context.Context,
+	storeID int64,
+	info blob.Info,
+) error {
+	return pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, lockBlob, storeID, info.Digest); err != nil {
+			return fmt.Errorf("lock blob %s: %w", info.Digest, err)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO blobs (blob_store_id, digest, size) VALUES ($1, $2, $3)
+			ON CONFLICT (blob_store_id, digest) DO UPDATE SET written_at = now()`, storeID, info.Digest, info.Size); err != nil {
+			return fmt.Errorf("reserve blob %s: %w", info.Digest, err)
+		}
+		return nil
+	})
+}
+
+// SaveAsset records the asset of a blob ReserveBlob recorded before its content was stored, creating or
+// replacing the asset at its path; a replaced asset's former blob stays in the store until the orphan purge.
+// A blob the purge removed meanwhile, its content maybe deleted after it was stored, is recorded again for
+// the purge to reclaim, and the asset is refused with ErrBlobPurged.
 func (db *DB) SaveAsset(
 	ctx context.Context,
 	in AssetInput,
 ) (Asset, error) {
 	var a Asset
+	purged := false
 	err := pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO blobs (blob_store_id, digest, size) VALUES ($1, $2, $3)
-			ON CONFLICT (blob_store_id, digest) DO UPDATE SET written_at = now()`,
-			in.Repository.BlobStoreID, in.Blob.Digest, in.Blob.Size); err != nil {
+		if _, err := tx.Exec(ctx, lockBlob, in.Repository.BlobStoreID, in.Blob.Digest); err != nil {
+			return fmt.Errorf("lock blob: %w", err)
+		}
+		tag, err := tx.Exec(ctx, `UPDATE blobs SET written_at = now() WHERE blob_store_id = $1 AND digest = $2`,
+			in.Repository.BlobStoreID, in.Blob.Digest)
+		if err != nil {
 			return fmt.Errorf("record blob: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			purged = true
+			if _, err := tx.Exec(ctx, `INSERT INTO blobs (blob_store_id, digest, size) VALUES ($1, $2, $3)`,
+				in.Repository.BlobStoreID, in.Blob.Digest, in.Blob.Size); err != nil {
+				return fmt.Errorf("record blob: %w", err)
+			}
+			return nil
 		}
 		var componentID *int64
 		if c := in.Component; c != nil {
@@ -857,6 +911,9 @@ func (db *DB) SaveAsset(
 		a = saved
 		return notifyAssetSaved(ctx, tx, AssetEvent{RepositoryID: in.Repository.ID, Repository: in.Repository.QualifiedName(), Path: in.Path, Size: in.Blob.Size})
 	})
+	if err == nil && purged {
+		err = ErrBlobPurged
+	}
 	if err != nil {
 		return Asset{}, fmt.Errorf("save asset %s: %w", in.Path, err)
 	}
@@ -1099,24 +1156,118 @@ func (db *DB) DeleteUnusedAssets(
 	return deleted, err
 }
 
-// PurgeOrphanBlobs forgets the blobs of a store that no asset references and that were not written
-// within grace, and returns their digests for the caller to delete from the store.
+// purgeBatch bounds the blobs one round of the purge locks at once, within PostgreSQL's lock table.
+const purgeBatch = 500
+
+// PurgeOrphanBlobs deletes the blobs of a store that no asset references and that were not written within
+// grace: their content with del, then their record. It holds each blob's lock from the check that it is an
+// orphan until its record is gone, so an upload of the same content, which takes the lock to reserve the blob
+// and to record its asset, waits or stores it again afterwards, never pointing at deleted content. A blob an
+// upload holds is skipped until the next pass. A failure of del stops the purge and keeps that blob recorded.
 func (db *DB) PurgeOrphanBlobs(
 	ctx context.Context,
 	storeID int64,
 	grace time.Duration,
-) ([]blob.Digest, error) {
-	rows, err := db.pool.Query(ctx, `DELETE FROM blobs b
-		WHERE b.blob_store_id = $1 AND b.written_at < now() - make_interval(secs => $2)
-			AND NOT EXISTS (SELECT 1 FROM assets a JOIN repositories r ON r.id = a.repository_id
-				WHERE r.blob_store_id = b.blob_store_id AND a.blob_digest = b.digest)
-		RETURNING b.digest`, storeID, grace.Seconds())
+	del func(blob.Digest) error,
+) (int, error) {
+	conn, err := db.pool.Acquire(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("purge orphan blobs of store %d: %w", storeID, err)
+		return 0, fmt.Errorf("acquire connection: %w", err)
 	}
-	digests, err := pgx.CollectRows(rows, pgx.RowTo[blob.Digest])
+	defer func() {
+		_, _ = conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock_all()`)
+		conn.Release()
+	}()
+	purged := 0
+	after := ""
+	for {
+		candidates, locked, err := lockOrphanBlobs(ctx, conn, storeID, grace, after)
+		if err != nil {
+			return purged, err
+		}
+		n, err := purgeLocked(ctx, conn, storeID, grace, locked, del)
+		purged += n
+		if err != nil {
+			return purged, err
+		}
+		if len(candidates) < purgeBatch {
+			return purged, nil
+		}
+		after = string(candidates[len(candidates)-1])
+	}
+}
+
+// lockOrphanBlobs takes, on conn, the locks it can of the next orphan blobs after the digest after, and
+// returns those blobs and the ones it locked.
+func lockOrphanBlobs(
+	ctx context.Context,
+	conn *pgxpool.Conn,
+	storeID int64,
+	grace time.Duration,
+	after string,
+) ([]blob.Digest, []string, error) {
+	rows, err := conn.Query(ctx, `SELECT c.digest, pg_try_advisory_lock(`+blobLock("c.blob_store_id", "c.digest")+`)
+		FROM (SELECT b.blob_store_id, b.digest FROM blobs b WHERE `+orphanBlob+` AND b.digest > $3
+			ORDER BY b.digest LIMIT $4) c`, storeID, grace.Seconds(), after, purgeBatch)
 	if err != nil {
-		return nil, fmt.Errorf("purge orphan blobs of store %d: %w", storeID, err)
+		return nil, nil, fmt.Errorf("lock orphan blobs of store %d: %w", storeID, err)
 	}
-	return digests, nil
+	var candidates []blob.Digest
+	var locked []string
+	var d blob.Digest
+	var held bool
+	_, err = pgx.ForEachRow(rows, []any{&d, &held}, func() error {
+		candidates = append(candidates, d)
+		if held {
+			locked = append(locked, string(d))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("lock orphan blobs of store %d: %w", storeID, err)
+	}
+	return candidates, locked, nil
+}
+
+// purgeLocked deletes the blobs among locked that are still orphans now their locks are held, then releases
+// the locks of conn.
+func purgeLocked(
+	ctx context.Context,
+	conn *pgxpool.Conn,
+	storeID int64,
+	grace time.Duration,
+	locked []string,
+	del func(blob.Digest) error,
+) (int, error) {
+	if len(locked) == 0 {
+		return 0, nil
+	}
+	// Checked again: an upload may have reserved one of them before its lock was taken.
+	rows, err := conn.Query(ctx, `SELECT b.digest FROM blobs b WHERE `+orphanBlob+` AND b.digest = ANY($3) ORDER BY b.digest`,
+		storeID, grace.Seconds(), locked)
+	if err != nil {
+		return 0, fmt.Errorf("check orphan blobs of store %d: %w", storeID, err)
+	}
+	orphans, err := pgx.CollectRows(rows, pgx.RowTo[blob.Digest])
+	if err != nil {
+		return 0, fmt.Errorf("check orphan blobs of store %d: %w", storeID, err)
+	}
+	var deleted []string
+	var failure error
+	for _, d := range orphans {
+		if err := del(d); err != nil {
+			failure = fmt.Errorf("delete blob %s: %w", d, err)
+			break
+		}
+		deleted = append(deleted, string(d))
+	}
+	if len(deleted) > 0 {
+		if _, err := conn.Exec(ctx, `DELETE FROM blobs WHERE blob_store_id = $1 AND digest = ANY($2)`, storeID, deleted); err != nil {
+			return 0, fmt.Errorf("forget blobs of store %d: %w", storeID, err)
+		}
+	}
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_unlock_all()`); err != nil {
+		return len(deleted), fmt.Errorf("unlock blobs of store %d: %w", storeID, err)
+	}
+	return len(deleted), failure
 }

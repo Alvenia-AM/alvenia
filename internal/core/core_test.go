@@ -271,6 +271,20 @@ func TestContentNotMatchingItsDigestIsNotRecorded(t *testing.T) {
 	}
 	// The SHA-256 of "hello".
 	right := blob.Digest("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
+	rec, err := f.db.BlobStore(ctx, f.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := blob.Open(rec.Type, rec.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Stat(ctx, right); !errors.Is(err, blob.ErrNotFound) {
+		t.Errorf("the refused content is stored: %v", err)
+	}
+	if usage, err := f.db.BlobStoreUsage(ctx, []int64{f.store}); err != nil || usage[f.store].Count != 0 {
+		t.Errorf("blobs recorded after a refused content = %+v, %v, want none", usage, err)
+	}
 	if _, err := f.svc.Store(ctx, hosted, Upload{Path: "pkg/a.bin", Digest: right}, strings.NewReader("hello")); err != nil {
 		t.Errorf("the right digest = %v", err)
 	}
