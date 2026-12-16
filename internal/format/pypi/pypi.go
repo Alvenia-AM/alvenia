@@ -2,9 +2,12 @@
 
 // Package pypi serves the Python package index protocols pip installs from and twine uploads to.
 //
-// Clients read the Simple Repository API (PEP 503): /simple/<project>/ lists a
-// project's files with their sha256. A hosted repository builds that page from
-// its assets, the files living at packages/<project>/<version>/<file>. A proxy
+// Clients read the Simple Repository API, in HTML (PEP 503) or JSON (PEP 691)
+// as they ask: /simple/ lists the projects, /simple/<project>/ a project's files
+// with their sha256, the Python versions they install on and, for a wheel, the
+// core metadata served next to it (PEP 658, 714). A hosted repository builds a
+// project page from its assets, the files living at
+// packages/<project>/<version>/<file>, a wheel's METADATA at <file>.metadata. A proxy
 // caches the remote's page and revalidates it after the repository's metadata
 // max age; the page is rewritten when served so its links point at the
 // repository, a remote file at https://<host>/<path> becoming
@@ -13,10 +16,12 @@
 // are fetched that way, so a remote page cannot steer the proxy elsewhere.
 //
 // Files never change once uploaded; uploading one that exists is refused, as
-// PyPI does.
+// PyPI does. A file of a hosted repository is deleted by DELETE on its URL.
 package pypi
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -78,10 +83,16 @@ func (f Format) Handler(
 		switch {
 		case p == "" && r.Method == http.MethodPost:
 			upload(w, r, repo, svc)
+		case read && p == strings.TrimSuffix(simplePrefix, "/"):
+			http.Redirect(w, r, core.Address(repo.Organization, repo.Name)+simplePrefix, http.StatusMovedPermanently)
+		case read && p == simplePrefix:
+			serveRoot(w, r, repo, svc)
 		case read && strings.HasPrefix(p, simplePrefix):
 			routeProject(w, r, repo, svc, strings.TrimSuffix(strings.TrimPrefix(p, simplePrefix), "/"))
 		case read && strings.HasPrefix(p, packagesPrefix):
 			serveFile(w, r, repo, svc, p)
+		case r.Method == http.MethodDelete && strings.HasPrefix(p, packagesPrefix):
+			deleteFile(w, r, repo, svc, p)
 		default:
 			http.NotFound(w, r)
 		}
@@ -125,4 +136,37 @@ func serveFile(
 		return
 	}
 	svc.ServeContent(w, r, c)
+}
+
+// deleteFile deletes a distribution of a hosted repository, its core metadata with it, and rewrites its
+// project's page.
+func deleteFile(
+	w http.ResponseWriter,
+	r *http.Request,
+	repo meta.Repository,
+	svc *core.Service,
+	p string,
+) {
+	segs := strings.Split(strings.TrimPrefix(p, packagesPrefix), "/")
+	if len(segs) != 3 || !hasDistributionSuffix(segs[2]) || !validProject.MatchString(segs[0]) {
+		http.NotFound(w, r)
+		return
+	}
+	if repo.Type != meta.Hosted {
+		svc.WriteError(w, r, fmt.Errorf("delete from %s repository %s: %w", repo.Type, repo.Name, core.ErrReadOnly))
+		return
+	}
+	if err := svc.Delete(r.Context(), repo, p); err != nil {
+		svc.WriteError(w, r, err)
+		return
+	}
+	if err := svc.Delete(r.Context(), repo, p+metadataSuffix); err != nil && !errors.Is(err, core.ErrNotFound) {
+		svc.WriteError(w, r, err)
+		return
+	}
+	if err := writePage(r.Context(), repo, svc, segs[0]); err != nil {
+		svc.WriteError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

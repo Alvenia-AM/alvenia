@@ -180,6 +180,8 @@ pip install --index-url https://repo.example.org/repository/default/pypi-all/sim
 twine upload --repository-url https://repo.example.org/repository/default/pypi-hosted/ dist/*
 ```
 
+The index speaks HTML or JSON (PEP 691), as the client asks: `/simple/` lists the projects, those of a group's repositories merged, and a project page gives each file's sha256, the Python versions it installs on and, for a wheel, its core metadata at `<file>.metadata` (PEP 658), which pip reads without downloading the wheel. A file of a hosted repository is deleted by `DELETE` on its URL, its project's page then rewritten.
+
 Helm, which reads the group's `index.yaml`; a chart is uploaded under the name `helm package` gives it, and a version once uploaded never changes:
 
 ```sh
