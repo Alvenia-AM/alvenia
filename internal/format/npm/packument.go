@@ -4,6 +4,7 @@ package npm
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -136,6 +137,10 @@ func servePackument(
 	if err == nil {
 		err = rewriteTarballs(doc, repositoryURL(r, repo), pkg)
 	}
+	// An unpublished package keeps its packument, for its versions never to be reused, but no client finds it.
+	if string(doc["versions"]) == "{}" {
+		err = fmt.Errorf("%s in %s: %w", pkg, repo.Name, core.ErrNotFound)
+	}
 	if err != nil {
 		svc.WriteError(w, r, err)
 		return
@@ -192,6 +197,11 @@ func publish(
 		svc.BadBody(w, r, "publication", err)
 		return
 	}
+	// npm deprecate and npm unpublish send the packument back changed, with no tarball.
+	if len(pub.Attachments) == 0 {
+		change(w, r, repo, svc, pkg, pub.Versions)
+		return
+	}
 	err := store(r, repo, svc, pkg, pub)
 	var refused errPublish
 	if errors.As(err, &refused) {
@@ -207,7 +217,8 @@ func publish(
 	_, _ = io.WriteString(w, `{"ok":true}`)
 }
 
-// store saves the tarballs of a publication, then the packument holding the old and new versions.
+// store saves the tarballs of a publication, then the packument holding the old and new versions, while no
+// other change of the package runs: two publications of one package sent at once both keep their versions.
 func store(
 	r *http.Request,
 	repo meta.Repository,
@@ -215,64 +226,106 @@ func store(
 	pkg string,
 	pub publication,
 ) error {
-	ctx := r.Context()
 	if pub.Name != pkg || len(pub.Versions) == 0 {
 		return errPublish{http.StatusBadRequest, "the publication must name " + pkg + " and carry a version"}
 	}
-	doc := document{"_id": json.RawMessage(`""`), "name": json.RawMessage(`""`)}
+	return svc.Exclusive(r.Context(), repo, pkg, func() error {
+		p, err := loadPackage(r.Context(), repo, svc, pkg, true)
+		if err != nil {
+			return err
+		}
+		for v, manifest := range pub.Versions {
+			if p.published(v) {
+				return errPublish{http.StatusForbidden, "cannot publish over the previously published version " + v}
+			}
+			if err := storeTarball(r, repo, svc, pkg, v, manifest, pub); err != nil {
+				return err
+			}
+			p.versions[v] = manifest
+			p.times[v] = p.now
+		}
+		for tag, v := range pub.DistTags {
+			if p.tags[tag], err = json.Marshal(v); err != nil {
+				return err
+			}
+		}
+		return p.save(r.Context(), repo, svc)
+	})
+}
+
+// stored is a package's packument as stored, its edited fields decoded, read to be changed then saved.
+type stored struct {
+	name     string
+	doc      document
+	versions map[string]json.RawMessage
+	tags     map[string]json.RawMessage
+	times    map[string]json.RawMessage
+	// now is the time of the change, as the packument writes it.
+	now json.RawMessage
+}
+
+// loadPackage reads the packument of pkg; a package never published is ErrNotFound, unless fresh allows starting one.
+func loadPackage(
+	ctx context.Context,
+	repo meta.Repository,
+	svc *core.Service,
+	pkg string,
+	fresh bool,
+) (*stored, error) {
+	p := &stored{name: pkg, doc: document{"_id": json.RawMessage(`""`), "name": json.RawMessage(`""`)}}
 	switch c, err := svc.Get(ctx, repo, pkg); {
 	case err == nil:
-		if doc, err = readDocument(c); err != nil {
+		if p.doc, err = readDocument(c); err != nil {
+			return nil, err
+		}
+	case !fresh || !errors.Is(err, core.ErrNotFound):
+		return nil, err
+	}
+	var err error
+	if p.versions, err = p.doc.object("versions"); err != nil {
+		return nil, err
+	}
+	if p.tags, err = p.doc.object("dist-tags"); err != nil {
+		return nil, err
+	}
+	if p.times, err = p.doc.object("time"); err != nil {
+		return nil, err
+	}
+	if p.now, err = json.Marshal(time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// published reports whether version was ever published, even if unpublished since: npm never reuses a version.
+func (p *stored) published(
+	version string,
+) bool {
+	_, listed := p.versions[version]
+	_, dated := p.times[version]
+	return listed || (dated && version != "created" && version != "modified" && version != "unpublished")
+}
+
+// save stores the packument with its changed fields, dated now.
+func (p *stored) save(
+	ctx context.Context,
+	repo meta.Repository,
+	svc *core.Service,
+) error {
+	p.times["modified"] = p.now
+	if _, ok := p.times["created"]; !ok {
+		p.times["created"] = p.now
+	}
+	for key, value := range map[string]any{"_id": p.name, "name": p.name, "versions": p.versions, "dist-tags": p.tags, "time": p.times} {
+		if err := p.doc.set(key, value); err != nil {
 			return err
 		}
-	case !errors.Is(err, core.ErrNotFound):
-		return err
 	}
-	versions, err := doc.object("versions")
+	body, err := json.Marshal(p.doc)
 	if err != nil {
 		return err
 	}
-	tags, err := doc.object("dist-tags")
-	if err != nil {
-		return err
-	}
-	times, err := doc.object("time")
-	if err != nil {
-		return err
-	}
-	now, err := json.Marshal(time.Now().UTC().Format(time.RFC3339Nano))
-	if err != nil {
-		return err
-	}
-	for v, manifest := range pub.Versions {
-		if _, exists := versions[v]; exists {
-			return errPublish{http.StatusForbidden, "cannot publish over the previously published version " + v}
-		}
-		if err := storeTarball(r, repo, svc, pkg, v, manifest, pub); err != nil {
-			return err
-		}
-		versions[v] = manifest
-		times[v] = now
-	}
-	for tag, v := range pub.DistTags {
-		if tags[tag], err = json.Marshal(v); err != nil {
-			return err
-		}
-	}
-	times["modified"] = now
-	if _, ok := times["created"]; !ok {
-		times["created"] = now
-	}
-	for key, value := range map[string]any{"_id": pkg, "name": pkg, "versions": versions, "dist-tags": tags, "time": times} {
-		if err := doc.set(key, value); err != nil {
-			return err
-		}
-	}
-	body, err := json.Marshal(doc)
-	if err != nil {
-		return err
-	}
-	_, err = svc.Store(ctx, repo, core.Upload{Path: pkg, ContentType: jsonType}, bytes.NewReader(body))
+	_, err = svc.Store(ctx, repo, core.Upload{Path: p.name, ContentType: jsonType}, bytes.NewReader(body))
 	return err
 }
 

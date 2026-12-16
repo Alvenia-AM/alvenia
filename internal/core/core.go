@@ -782,3 +782,14 @@ func (s *Service) DeleteWithDigest(
 	}
 	return err
 }
+
+// Exclusive runs fn while no other call of any instance runs for the same name in repo, such as a read, change
+// and write of the metadata a format keeps for one package.
+func (s *Service) Exclusive(
+	ctx context.Context,
+	repo meta.Repository,
+	name string,
+	fn func() error,
+) error {
+	return s.db.Exclusive(ctx, strconv.FormatInt(repo.ID, 10)+"/"+name, fn)
+}

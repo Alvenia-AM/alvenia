@@ -290,6 +290,14 @@ func TestContentNotMatchingItsDigestIsNotRecorded(t *testing.T) {
 	}
 }
 
+func TestOnlyAProxyForwardsARequestToItsRemote(t *testing.T) {
+	f := newFixture(t)
+	hosted := f.repo(t, meta.Repository{Name: "hosted", Type: meta.Hosted})
+	if _, err := f.svc.Forward(context.Background(), hosted, http.MethodPost, "x", http.Header{}, nil); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Forward from a hosted repository = %v, want ErrNotFound", err)
+	}
+}
+
 func TestOnlyHostedRepositoriesAcceptUploads(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()

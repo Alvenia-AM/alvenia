@@ -25,7 +25,10 @@ import (
 // Format is the npm format.
 type Format struct{}
 
-var _ core.Format = Format{}
+var (
+	_ core.Format = Format{}
+	_ core.Reader = Format{}
+)
 
 func (Format) Name() string {
 	return "npm"
@@ -43,14 +46,16 @@ func (Format) Mutable(
 	return !strings.Contains(p, "/-/")
 }
 
-// request is a path of the protocol: a packument or one of the package's tarballs.
+// request is a path of the protocol: a packument or one of the package's tarballs, followed by -rev/<rev> when
+// npm unpublish changes or deletes it.
 type request struct {
 	Package string
 	// Tarball is the file name under <package>/-/, empty for the packument.
 	Tarball string
+	Rev     bool
 }
 
-// parseRequest splits a path into the package name, scoped or not, and the tarball file.
+// parseRequest splits a path into the package name, scoped or not, the tarball file and a trailing revision.
 func parseRequest(
 	p string,
 ) (request, bool) {
@@ -63,7 +68,12 @@ func parseRequest(
 		return request{}, false
 	}
 	req := request{Package: strings.Join(segs[:n], "/")}
-	switch rest := segs[n:]; {
+	rest := segs[n:]
+	// npm names the revision it read; the package's lock, not a revision, orders the changes.
+	if len(rest) >= 2 && rest[len(rest)-2] == "-rev" {
+		req.Rev, rest = true, rest[:len(rest)-2]
+	}
+	switch {
 	case len(rest) == 0:
 		return req, true
 	case len(rest) == 2 && rest[0] == "-" && strings.HasSuffix(rest[1], ".tgz"):
@@ -72,6 +82,29 @@ func parseRequest(
 	default:
 		return request{}, false
 	}
+}
+
+// parseDistTags splits package/<package>/dist-tags[/<tag>] into the package and the tag.
+func parseDistTags(
+	p string,
+) (string, string, bool) {
+	segs := strings.Split(strings.TrimPrefix(p, "package/"), "/")
+	n := 1
+	if strings.HasPrefix(segs[0], "@") {
+		n = 2
+	}
+	if !strings.HasPrefix(p, "package/") || len(segs) < n+1 || len(segs) > n+2 || segs[n] != "dist-tags" {
+		return "", "", false
+	}
+	pkg := strings.Join(segs[:n], "/")
+	tag := ""
+	if len(segs) == n+2 {
+		tag = segs[n+1]
+		if tag == "" {
+			return "", "", false
+		}
+	}
+	return pkg, tag, validName(pkg)
 }
 
 // validName accepts the package names npm accepts: lowercase, optionally scoped, URL-safe.
@@ -102,30 +135,51 @@ func validPart(
 	return true
 }
 
+// Reads is true for npm audit, which posts the dependencies to check.
+func (Format) Reads(
+	r *http.Request,
+) bool {
+	return r.Method == http.MethodPost && r.URL.Path == "/"+auditPath
+}
+
 func (Format) Handler(
 	repo meta.Repository,
 	svc *core.Service,
 ) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		req, ok := parseRequest(strings.TrimPrefix(r.URL.Path, "/"))
+		p := strings.TrimPrefix(r.URL.Path, "/")
+		if p == auditPath && r.Method == http.MethodPost {
+			audit(w, r, repo, svc)
+			return
+		}
+		if pkg, tag, ok := parseDistTags(strings.TrimPrefix(p, "-/")); ok && strings.HasPrefix(p, "-/") {
+			serveDistTags(w, r, repo, svc, pkg, tag)
+			return
+		}
+		req, ok := parseRequest(p)
 		if !ok {
 			http.NotFound(w, r)
 			return
 		}
+		read := r.Method == http.MethodGet || r.Method == http.MethodHead
 		switch {
-		case (r.Method == http.MethodGet || r.Method == http.MethodHead) && req.Tarball != "":
+		case read && !req.Rev && req.Tarball != "":
 			c, err := svc.Get(r.Context(), repo, req.Package+"/-/"+req.Tarball)
 			if err != nil {
 				svc.WriteError(w, r, err)
 				return
 			}
 			svc.ServeContent(w, r, c)
-		case r.Method == http.MethodGet || r.Method == http.MethodHead:
+		case read && !req.Rev:
 			servePackument(w, r, repo, svc, req.Package)
 		case r.Method == http.MethodPut && req.Tarball == "":
 			publish(w, r, repo, svc, req.Package)
+		case r.Method == http.MethodDelete && req.Rev && req.Tarball == "":
+			change(w, r, repo, svc, req.Package, nil)
+		case r.Method == http.MethodDelete && req.Rev:
+			deleteTarball(w, r, repo, svc, req)
 		default:
-			w.Header().Set("Allow", "GET, HEAD, PUT")
+			w.Header().Set("Allow", "GET, HEAD, PUT, DELETE")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		}
 	})
