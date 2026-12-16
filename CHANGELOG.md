@@ -4,6 +4,10 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 
 ## [Unreleased]
 
+### Added
+
+- PyPI: the Simple API in JSON (PEP 691) beside HTML, as the client's `Accept` asks; the list of projects at `/simple/`, a group merging its repositories'; the core metadata of an uploaded wheel served at `<file>.metadata` and announced on its project's page (PEP 658, 714), so pip resolves without downloading wheels; the Python versions a file installs on, from twine's `requires_python`; the deletion of a file by `DELETE`. A wheel holding no core metadata is refused, as on PyPI.
+
 ### Changed
 
 - A Docker upload in progress is kept in the database, its chunks stored as blobs of the repository's blob store as they arrive, rather than in the memory and on the disk of the instance that started it: any instance continues it, so several instances need no sticky sessions on `/v2/`. `worker` ends the uploads that received nothing for a week, and the orphan purge then reclaims their chunks. A layer whose content does not match its digest is refused before it is stored.

@@ -3,12 +3,15 @@
 package pypi
 
 import (
+	"archive/zip"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -30,13 +33,69 @@ func TestOnlyProjectPagesAreMutable(t *testing.T) {
 	}
 }
 
-func TestLocalLinks(t *testing.T) {
-	page := `<a href="https://files.pythonhosted.org/packages/ab/cd/six-1.16.0.tar.gz#sha256=abc" data-requires-python="&gt;=3.8">six</a>` +
-		`<a href="../../packages/six/1.0/six-1.0.tar.gz#sha256=def">local</a>`
-	want := `<a href="../../packages/files.pythonhosted.org/packages/ab/cd/six-1.16.0.tar.gz#sha256=abc" data-requires-python="&gt;=3.8">six</a>` +
-		`<a href="../../packages/six/1.0/six-1.0.tar.gz#sha256=def">local</a>`
-	if got := string(localLinks([]byte(page))); got != want {
-		t.Errorf("localLinks =\n%s\nwant\n%s", got, want)
+func TestARemotePageKeepsWhatItSaysOfEachFileItsLinksMadeLocal(t *testing.T) {
+	page := `<!DOCTYPE html><html><body>` +
+		`<a href="https://files.pythonhosted.org/packages/ab/six-1.16.0-py3-none-any.whl#sha256=abc" data-requires-python="&gt;=3.8"` +
+		` data-dist-info-metadata="sha256=def">six-1.16.0-py3-none-any.whl</a><br>` +
+		`<a href="../../packages/six/1.0/six-1.0.tar.gz#sha256=123" data-yanked="broken">six-1.0.tar.gz</a></body></html>`
+	files, err := parsePage(strings.NewReader(page))
+	if err != nil || len(files) != 2 {
+		t.Fatalf("parsePage = %+v, %v", files, err)
+	}
+	for i := range files {
+		files[i].URL = localURL(files[i].URL)
+	}
+	got := string(projectHTML("six", files))
+	for _, want := range []string{
+		`<a href="../../packages/files.pythonhosted.org/packages/ab/six-1.16.0-py3-none-any.whl#sha256=abc" data-requires-python="&gt;=3.8"` +
+			` data-dist-info-metadata="sha256=def" data-core-metadata="sha256=def">six-1.16.0-py3-none-any.whl</a>`,
+		`<a href="../../packages/six/1.0/six-1.0.tar.gz#sha256=123" data-yanked="broken">six-1.0.tar.gz</a>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("page served =\n%s\nwant it to hold\n%s", got, want)
+		}
+	}
+	body, err := projectJSON("six", files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Files []struct {
+			URL            string            `json:"url"`
+			Hashes         map[string]string `json:"hashes"`
+			RequiresPython string            `json:"requires-python"`
+			CoreMetadata   map[string]string `json:"core-metadata"`
+			Yanked         any               `json:"yanked"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil || len(doc.Files) != 2 {
+		t.Fatalf("projectJSON = %s, %v", body, err)
+	}
+	if f := doc.Files[0]; f.Hashes["sha256"] != "abc" || f.RequiresPython != ">=3.8" || f.CoreMetadata["sha256"] != "def" || f.Yanked != nil {
+		t.Errorf("first file in JSON = %+v", f)
+	}
+	if f := doc.Files[1]; f.Yanked != "broken" || f.CoreMetadata != nil {
+		t.Errorf("yanked file in JSON = %+v", f)
+	}
+}
+
+func TestTheFormatIsNegotiatedAsPEP691Says(t *testing.T) {
+	for _, c := range []struct{ accept, want string }{
+		{"", "text/html"},
+		{"application/vnd.pypi.simple.v1+json, application/vnd.pypi.simple.v1+html;q=0.2, text/html;q=0.01", jsonType},
+		{"application/vnd.pypi.simple.v1+json;q=0.1, text/html", "text/html"},
+		{"application/vnd.pypi.simple.latest+json", jsonType},
+		{"application/vnd.pypi.simple.v1+html", htmlType},
+		{"application/xml", "text/html"},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/simple/six/", nil)
+		r.Header.Set("Accept", c.accept)
+		if got := format(r); got != c.want {
+			t.Errorf("Accept %q = %s, want %s", c.accept, got, c.want)
+		}
+	}
+	if got := format(httptest.NewRequest(http.MethodGet, "/simple/six/?format="+url.QueryEscape(jsonType), nil)); got != jsonType {
+		t.Errorf("?format= = %s, want JSON", got)
 	}
 }
 
@@ -64,6 +123,29 @@ func form(
 		t.Fatal(err)
 	}
 	return &b, http.Header{"Content-Type": {mw.FormDataContentType()}}
+}
+
+// wheel builds a wheel holding metadata as its core metadata.
+func wheel(
+	t *testing.T,
+	metadata string,
+) string {
+	t.Helper()
+	var b bytes.Buffer
+	zw := zip.NewWriter(&b)
+	for name, content := range map[string]string{"acme_tool/__init__.py": "", "acme_tool-1.0.0.dist-info/METADATA": metadata} {
+		fw, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fw.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
 }
 
 func sha(
@@ -130,11 +212,12 @@ func TestUploadingToAHostedRepository(t *testing.T) {
 		body, header := form(t, fields, filename, content)
 		return env.Do(t, http.MethodPost, "/repository/default/py/", body, header)
 	}
-	fields := map[string]string{":action": "file_upload", "name": "Acme_Tool", "version": "1.0.0", "sha256_digest": sha("wheel")}
-	if r := upload(fields, "acme_tool-1.0.0-py3-none-any.whl", "wheel"); r.Status != http.StatusOK {
+	whl := wheel(t, "Metadata-Version: 2.1\nName: Acme_Tool\nVersion: 1.0.0\n")
+	fields := map[string]string{":action": "file_upload", "name": "Acme_Tool", "version": "1.0.0", "sha256_digest": sha(whl)}
+	if r := upload(fields, "acme_tool-1.0.0-py3-none-any.whl", whl); r.Status != http.StatusOK {
 		t.Fatalf("upload = %d %s", r.Status, r.Body)
 	}
-	if r := upload(fields, "acme_tool-1.0.0-py3-none-any.whl", "wheel"); r.Status != http.StatusBadRequest || !strings.Contains(r.Body, "already exists") {
+	if r := upload(fields, "acme_tool-1.0.0-py3-none-any.whl", whl); r.Status != http.StatusBadRequest || !strings.Contains(r.Body, "already exists") {
 		t.Errorf("uploading the same file again = %d %s", r.Status, r.Body)
 	}
 	if r := upload(map[string]string{":action": "file_upload", "name": "acme-tool", "version": "1.0.1", "sha256_digest": sha("other")}, "acme_tool-1.0.1.tar.gz", "sdist"); r.Status != http.StatusBadRequest {
@@ -145,11 +228,11 @@ func TestUploadingToAHostedRepository(t *testing.T) {
 	}
 
 	page := env.Do(t, http.MethodGet, "/repository/default/py/simple/acme-tool/", nil, nil)
-	link := `href="../../packages/acme-tool/1.0.0/acme_tool-1.0.0-py3-none-any.whl#sha256=` + sha("wheel") + `"`
+	link := `href="../../packages/acme-tool/1.0.0/acme_tool-1.0.0-py3-none-any.whl#sha256=` + sha(whl) + `"`
 	if page.Status != http.StatusOK || !strings.Contains(page.Body, link) || strings.Contains(page.Body, "1.0.1") {
 		t.Errorf("project page = %d %s", page.Status, page.Body)
 	}
-	if r := env.Do(t, http.MethodGet, "/repository/default/py/packages/acme-tool/1.0.0/acme_tool-1.0.0-py3-none-any.whl", nil, nil); r.Body != "wheel" {
+	if r := env.Do(t, http.MethodGet, "/repository/default/py/packages/acme-tool/1.0.0/acme_tool-1.0.0-py3-none-any.whl", nil, nil); r.Body != whl {
 		t.Errorf("file = %q", r.Body)
 	}
 	for from, to := range map[string]string{
@@ -197,5 +280,121 @@ func TestAProxyServesTheRemoteFilesThroughItself(t *testing.T) {
 	}
 	if foreign != 1 {
 		t.Errorf("remote got %d unexpected requests, want only the unknown project", foreign)
+	}
+}
+
+func TestAWheelServesItsCoreMetadataAndThePagesSpeakJSONWhenAsked(t *testing.T) {
+	env := coretest.New(t, Format{})
+	env.Repository(t, meta.Repository{Name: "py", Format: "pypi", Type: meta.Hosted})
+	metadata := "Metadata-Version: 2.1\nName: acme-tool\nVersion: 1.0.0\nRequires-Python: >=3.9\n"
+	whl := wheel(t, metadata)
+	body, header := form(t, map[string]string{":action": "file_upload", "name": "acme-tool", "version": "1.0.0", "requires_python": ">=3.9"},
+		"acme_tool-1.0.0-py3-none-any.whl", whl)
+	if r := env.Do(t, http.MethodPost, "/repository/default/py/", body, header); r.Status != http.StatusOK {
+		t.Fatalf("upload = %d %s", r.Status, r.Body)
+	}
+	if r := twine(t, env, "acme-tool", "1.0.1", "acme_tool-1.0.1-py3-none-any.whl", "not a zip"); r.Status != http.StatusBadRequest {
+		t.Errorf("a wheel that is no zip = %d, want 400", r.Status)
+	}
+	file := "/repository/default/py/packages/acme-tool/1.0.0/acme_tool-1.0.0-py3-none-any.whl"
+	if r := env.Do(t, http.MethodGet, file+".metadata", nil, nil); r.Status != http.StatusOK || r.Body != metadata {
+		t.Errorf("core metadata = %d %q", r.Status, r.Body)
+	}
+	page := env.Do(t, http.MethodGet, "/repository/default/py/simple/acme-tool/", nil, nil)
+	if !strings.Contains(page.Body, `data-requires-python="&gt;=3.9"`) || !strings.Contains(page.Body, `data-core-metadata="sha256=`+sha(metadata)+`"`) {
+		t.Errorf("HTML page = %s", page.Body)
+	}
+	asJSON := http.Header{"Accept": {jsonType + ", text/html;q=0.1"}}
+	page = env.Do(t, http.MethodGet, "/repository/default/py/simple/acme-tool/", nil, asJSON)
+	var doc struct {
+		Name  string `json:"name"`
+		Files []struct {
+			Filename     string            `json:"filename"`
+			CoreMetadata map[string]string `json:"core-metadata"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal([]byte(page.Body), &doc); err != nil || page.Header.Get("Content-Type") != jsonType || doc.Name != "acme-tool" ||
+		len(doc.Files) != 1 || doc.Files[0].CoreMetadata["sha256"] != sha(metadata) {
+		t.Errorf("JSON page = %s %s, %v", page.Header.Get("Content-Type"), page.Body, err)
+	}
+	root := env.Do(t, http.MethodGet, "/repository/default/py/simple/", nil, asJSON)
+	if !strings.Contains(root.Body, `"projects":[{"name":"acme-tool"}]`) {
+		t.Errorf("JSON root = %s", root.Body)
+	}
+}
+
+// twine sends one file as twine does.
+func twine(
+	t *testing.T,
+	env *coretest.Env,
+	name string,
+	version string,
+	filename string,
+	content string,
+) coretest.Response {
+	t.Helper()
+	body, header := form(t, map[string]string{":action": "file_upload", "name": name, "version": version}, filename, content)
+	return env.Do(t, http.MethodPost, "/repository/default/py/", body, header)
+}
+
+func TestDeletingAFileRewritesItsProjectAndTheLastOneTakesTheProjectAway(t *testing.T) {
+	env := coretest.New(t, Format{})
+	env.Repository(t, meta.Repository{Name: "py", Format: "pypi", Type: meta.Hosted})
+	for _, v := range []string{"1.0", "1.1"} {
+		if r := twine(t, env, "acme", v, "acme-"+v+".tar.gz", "sdist "+v); r.Status != http.StatusOK {
+			t.Fatalf("upload %s = %d %s", v, r.Status, r.Body)
+		}
+	}
+	files := "/repository/default/py/packages/acme/"
+	if r := env.Do(t, http.MethodDelete, files+"1.0/acme-1.0.tar.gz", nil, nil); r.Status != http.StatusNoContent {
+		t.Fatalf("DELETE 1.0 = %d %s", r.Status, r.Body)
+	}
+	if page := env.Do(t, http.MethodGet, "/repository/default/py/simple/acme/", nil, nil).Body; strings.Contains(page, "acme-1.0.tar.gz") || !strings.Contains(page, "acme-1.1.tar.gz") {
+		t.Errorf("page after deleting 1.0 = %s", page)
+	}
+	if r := env.Do(t, http.MethodGet, files+"1.0/acme-1.0.tar.gz", nil, nil); r.Status != http.StatusNotFound {
+		t.Errorf("a deleted file = %d, want 404", r.Status)
+	}
+	if r := env.Do(t, http.MethodDelete, files+"1.1/acme-1.1.tar.gz", nil, nil); r.Status != http.StatusNoContent {
+		t.Fatalf("DELETE 1.1 = %d", r.Status)
+	}
+	if r := env.Do(t, http.MethodGet, "/repository/default/py/simple/acme/", nil, nil); r.Status != http.StatusNotFound {
+		t.Errorf("a project with no file left = %d, want 404", r.Status)
+	}
+	if root := env.Do(t, http.MethodGet, "/repository/default/py/simple/", nil, nil).Body; strings.Contains(root, "acme") {
+		t.Errorf("root still lists the project: %s", root)
+	}
+	if r := env.Do(t, http.MethodDelete, files+"1.1/acme-1.1.tar.gz", nil, nil); r.Status != http.StatusNotFound {
+		t.Errorf("deleting again = %d, want 404", r.Status)
+	}
+}
+
+func TestTheRootListsTheProjectsOfEveryRepositoryAGroupStandsFor(t *testing.T) {
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/simple/" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`<html><body><a href="/simple/six/">six</a><a href="/simple/django-stuff/">Django_Stuff</a></body></html>`))
+	}))
+	t.Cleanup(remote.Close)
+	env := coretest.New(t, Format{})
+	hosted := env.Repository(t, meta.Repository{Name: "py", Format: "pypi", Type: meta.Hosted})
+	proxy := env.Repository(t, meta.Repository{Name: "upstream", Format: "pypi", Type: meta.Proxy, RemoteURL: remote.URL + "/simple/"})
+	env.Group(t, "py-all", "pypi", hosted, proxy)
+	if r := twine(t, env, "acme", "1.0", "acme-1.0.tar.gz", "sdist"); r.Status != http.StatusOK {
+		t.Fatalf("upload = %d", r.Status)
+	}
+	root := env.Do(t, http.MethodGet, "/repository/default/py-all/simple/", nil, nil).Body
+	for _, want := range []string{`<a href="acme/">acme</a>`, `<a href="django-stuff/">django-stuff</a>`, `<a href="six/">six</a>`} {
+		if !strings.Contains(root, want) {
+			t.Errorf("group root = %s, want %s", root, want)
+		}
+	}
+	if r := env.Do(t, http.MethodGet, "/repository/default/py-all/simple", nil, nil); r.Status != http.StatusMovedPermanently {
+		t.Errorf("/simple without slash = %d, want a redirect", r.Status)
+	}
+	if r := env.Do(t, http.MethodDelete, "/repository/default/upstream/packages/six/1.0/six-1.0.tar.gz", nil, nil); r.Status == http.StatusNoContent {
+		t.Error("a proxy deleted a file")
 	}
 }

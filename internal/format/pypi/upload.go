@@ -3,6 +3,8 @@
 package pypi
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/alvenia-am/alvenia/internal/blob"
 	"github.com/alvenia-am/alvenia/internal/core"
+	"github.com/alvenia-am/alvenia/internal/format/archive"
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
 
@@ -97,14 +100,41 @@ func store(
 		http.Error(w, "invalid distribution file name", http.StatusBadRequest)
 		return
 	}
+	var content io.Reader = file
+	var metadata []byte
+	// A wheel is read twice, for the core metadata it holds, then to be stored: it is spooled first.
+	if strings.HasSuffix(filename, ".whl") {
+		spooled, err := core.Spool(file)
+		if err != nil {
+			svc.BadBody(w, r, "upload form", err)
+			return
+		}
+		defer func() {
+			_ = spooled.Close()
+		}()
+		if metadata, err = wheelMetadata(spooled, spooled.Size); err != nil {
+			http.Error(w, "invalid wheel: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		content = spooled
+	}
+	var attributes json.RawMessage
+	if requires := fields["requires_python"]; requires != "" {
+		if attributes, err = json.Marshal(map[string]string{"requires_python": requires}); err != nil {
+			svc.WriteError(w, r, err)
+			return
+		}
+	}
+	component := &meta.ComponentKey{Name: project, Version: version}
 	// New refuses an existing file before it is read, and once more as it is recorded.
 	_, err = svc.Store(r.Context(), repo, core.Upload{
 		Path:        p,
 		ContentType: "application/octet-stream",
-		Component:   &meta.ComponentKey{Name: project, Version: version},
+		Component:   component,
+		Attributes:  attributes,
 		New:         true,
 		Digest:      blob.Digest(strings.ToLower(fields["sha256_digest"])),
-	}, file)
+	}, content)
 	if errors.Is(err, core.ErrExists) {
 		http.Error(w, "file already exists: "+filename, http.StatusBadRequest)
 		return
@@ -122,6 +152,13 @@ func store(
 		svc.WriteError(w, r, err)
 		return
 	}
+	if metadata != nil {
+		meta := core.Upload{Path: p + metadataSuffix, ContentType: "text/plain; charset=utf-8", Component: component}
+		if _, err := svc.Store(r.Context(), repo, meta, bytes.NewReader(metadata)); err != nil {
+			svc.WriteError(w, r, err)
+			return
+		}
+	}
 	if err := writePage(r.Context(), repo, svc, project); err != nil {
 		svc.WriteError(w, r, err)
 		return
@@ -138,4 +175,15 @@ func hasDistributionSuffix(
 		}
 	}
 	return false
+}
+
+// wheelMetadata reads the core metadata of a wheel, the METADATA of its one <name>-<version>.dist-info folder.
+func wheelMetadata(
+	wheel io.ReaderAt,
+	size int64,
+) ([]byte, error) {
+	return archive.ZipFile(wheel, size, "METADATA", func(entry string) bool {
+		folder, name, ok := strings.Cut(entry, "/")
+		return ok && name == "METADATA" && strings.HasSuffix(folder, ".dist-info")
+	})
 }
