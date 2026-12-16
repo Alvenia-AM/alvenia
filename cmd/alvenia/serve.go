@@ -9,8 +9,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/alvenia-am/alvenia/internal/admin"
@@ -82,11 +80,6 @@ func serveListener(
 		ResponseHeaderTimeout: 60 * time.Second,
 		IdleConnTimeout:       90 * time.Second,
 	}}
-	docker, err := oci.New(filepath.Join(os.TempDir(), "alvenia-uploads"))
-	if err != nil {
-		_ = ln.Close()
-		return fmt.Errorf("upload directory: %w", err)
-	}
 	// The live updates end with this context, which a failed HTTP server cancels too, not only a signal.
 	live, stopLive := context.WithCancel(ctx)
 	storage := admin.Storage{Root: cfg.BlobRoot, FileStores: cfg.FileBlobStores, MaxUpload: cfg.MaxUpload}
@@ -94,7 +87,7 @@ func serveListener(
 		raw.Format{},
 		maven.Format{},
 		npm.Format{},
-		docker,
+		&oci.Format{},
 		pypi.Format{},
 		helm.Format{},
 		gomod.Format{},

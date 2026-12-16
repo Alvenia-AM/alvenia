@@ -829,11 +829,12 @@ func blobLock(
 // lockBlob takes, until the end of the transaction, the lock on the blob of store $1 and digest $2.
 var lockBlob = `SELECT pg_advisory_xact_lock(` + blobLock("$1::bigint", "$2::text") + `)`
 
-// orphanBlob is, in SQL, a blob b of store $1 that no asset references and that was not written within
-// grace, $2 seconds.
+// orphanBlob is, in SQL, a blob b of store $1 that no asset nor upload chunk references and that was not
+// written within grace, $2 seconds.
 const orphanBlob = `b.blob_store_id = $1 AND b.written_at < now() - make_interval(secs => $2)
 	AND NOT EXISTS (SELECT 1 FROM assets a JOIN repositories r ON r.id = a.repository_id
-		WHERE r.blob_store_id = b.blob_store_id AND a.blob_digest = b.digest)`
+		WHERE r.blob_store_id = b.blob_store_id AND a.blob_digest = b.digest)
+	AND NOT EXISTS (SELECT 1 FROM upload_chunks c WHERE c.blob_store_id = b.blob_store_id AND c.digest = b.digest)`
 
 // ReserveBlob records a blob before its content is stored, so the orphan purge, which spares a blob written
 // within its grace, leaves it alone until SaveAsset records its asset.
@@ -854,6 +855,31 @@ func (db *DB) ReserveBlob(
 	})
 }
 
+// holdBlob takes, in tx, the lock on a blob ReserveBlob recorded and renews it, for a record referencing it.
+// It reports a blob the purge removed since, its content maybe deleted after it was stored: recorded again for
+// the purge to reclaim, it must be referenced by nothing.
+func holdBlob(
+	ctx context.Context,
+	tx pgx.Tx,
+	storeID int64,
+	info blob.Info,
+) (bool, error) {
+	if _, err := tx.Exec(ctx, lockBlob, storeID, info.Digest); err != nil {
+		return false, fmt.Errorf("lock blob: %w", err)
+	}
+	tag, err := tx.Exec(ctx, `UPDATE blobs SET written_at = now() WHERE blob_store_id = $1 AND digest = $2`, storeID, info.Digest)
+	if err != nil {
+		return false, fmt.Errorf("record blob: %w", err)
+	}
+	if tag.RowsAffected() != 0 {
+		return false, nil
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO blobs (blob_store_id, digest, size) VALUES ($1, $2, $3)`, storeID, info.Digest, info.Size); err != nil {
+		return true, fmt.Errorf("record blob: %w", err)
+	}
+	return true, nil
+}
+
 // SaveAsset records the asset of a blob ReserveBlob recorded before its content was stored, creating or
 // replacing the asset at its path; a replaced asset's former blob stays in the store until the orphan purge.
 // A blob the purge removed meanwhile, its content maybe deleted after it was stored, is recorded again for
@@ -865,21 +891,9 @@ func (db *DB) SaveAsset(
 	var a Asset
 	purged := false
 	err := pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, lockBlob, in.Repository.BlobStoreID, in.Blob.Digest); err != nil {
-			return fmt.Errorf("lock blob: %w", err)
-		}
-		tag, err := tx.Exec(ctx, `UPDATE blobs SET written_at = now() WHERE blob_store_id = $1 AND digest = $2`,
-			in.Repository.BlobStoreID, in.Blob.Digest)
-		if err != nil {
-			return fmt.Errorf("record blob: %w", err)
-		}
-		if tag.RowsAffected() == 0 {
-			purged = true
-			if _, err := tx.Exec(ctx, `INSERT INTO blobs (blob_store_id, digest, size) VALUES ($1, $2, $3)`,
-				in.Repository.BlobStoreID, in.Blob.Digest, in.Blob.Size); err != nil {
-				return fmt.Errorf("record blob: %w", err)
-			}
-			return nil
+		var err error
+		if purged, err = holdBlob(ctx, tx, in.Repository.BlobStoreID, in.Blob); err != nil || purged {
+			return err
 		}
 		var componentID *int64
 		if c := in.Component; c != nil {

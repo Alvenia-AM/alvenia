@@ -94,7 +94,7 @@ Keys are renewed on three levels:
 
 `alvenia key-status` then lists the older key files nothing uses anymore. Remove them from the instances, but **archive them as long as the database backups that need them are kept**: restoring an older backup needs the keys it was sealed with.
 
-Several `serve` instances can share the database and an S3 blob store. Docker uploads in progress are held by the instance that started them, so `/v2/` needs sticky sessions behind a load balancer. The home and folder pages refresh themselves through a WebSocket on `/ws`, fed by every instance through PostgreSQL notifications: a reverse proxy must pass the `Upgrade` and `Connection` headers there, as `docker/dev-stack/nginx/default.conf.template` does.
+Several `serve` instances can share the database and an S3 blob store, behind a load balancer with no sticky sessions: a Docker upload in progress is kept in the database and the blob store, so any instance continues it, and `worker` ends the uploads idle for a week. The home and folder pages refresh themselves through a WebSocket on `/ws`, fed by every instance through PostgreSQL notifications: a reverse proxy must pass the `Upgrade` and `Connection` headers there, as `docker/dev-stack/nginx/default.conf.template` does.
 
 ### Upgrading
 

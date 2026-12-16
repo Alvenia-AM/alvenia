@@ -253,6 +253,32 @@ func TestAPassWhoseStoreCannotDeleteAnOrphanFailsAndKeepsItForTheNextPass(t *tes
 	}
 }
 
+func TestAPassEndsAnIdleUploadAndReclaimsItsChunks(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	repo := f.repos["kept"]
+	token, err := f.svc.StartUpload(ctx, repo, "img")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.AppendUpload(ctx, repo, "img", token, strings.NewReader("abandoned chunk")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE upload_sessions SET updated_at = now() - interval '8 days'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE blobs SET written_at = now() - interval '8 days'`); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := f.worker.RunOnce(ctx)
+	if err != nil || rep.Uploads != 1 || rep.Blobs != 1 {
+		t.Fatalf("pass = %+v, %v, want the idle upload ended and its chunk purged", rep, err)
+	}
+	if _, err := f.svc.UploadSize(ctx, repo, "img", token); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("the idle upload = %v, want it ended", err)
+	}
+}
+
 func TestExpiredTokensArePurged(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
