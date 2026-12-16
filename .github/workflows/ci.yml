@@ -48,6 +48,9 @@ jobs:
     services:
       postgres:
         image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+        credentials:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
         env:
           POSTGRES_USER: alvenia
           POSTGRES_DB: alvenia
@@ -110,6 +113,12 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version-file: go.mod
+      # Docker Hub limits the anonymous pulls of the runners' shared addresses; a fork, without secrets, pulls anonymously.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        continue-on-error: true
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       # The server and the client are generated from api/openapi.yaml: generating again changes nothing.
       - name: Generated code is up to date
         run: go generate ./... && git status --porcelain && test -z "$(git status --porcelain)"
@@ -166,12 +175,21 @@ jobs:
   licences:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      REUSE: fsfe/reuse:6@sha256:2748d04c2adeb747c9a44831bc99a9cbfd7bf7ff6fc371a4b63204944e3e47b6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      # Docker Hub limits the anonymous pulls of the runners' shared addresses; a fork, without secrets, pulls anonymously.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        continue-on-error: true
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       # Every file declares its copyright and licence (REUSE.toml, SPDX headers, LICENSES/).
-      - uses: fsfe/reuse-action@676e2d560c9a403aa252096d99fcab3e1132b0f5  # v6.0.0
+      - name: REUSE
+        run: docker run --rm -v "$PWD:/data:ro" "$REUSE" lint
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version-file: go.mod
@@ -201,6 +219,9 @@ jobs:
     services:
       postgres:
         image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+        credentials:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
         env:
           POSTGRES_USER: alvenia
           POSTGRES_DB: alvenia
@@ -221,6 +242,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      # Docker Hub limits the anonymous pulls of the runners' shared addresses; a fork, without secrets, pulls anonymously.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        continue-on-error: true
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Build the image
         run: docker build -t alvenia:ci .
       # Fixable HIGH and CRITICAL vulnerabilities of the image, and misconfigurations of the Dockerfile.
