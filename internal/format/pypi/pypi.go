@@ -130,7 +130,7 @@ func serveFile(
 		svc.WriteError(w, r, err)
 		return
 	}
-	c, err := svc.Get(r.Context(), repo, clean)
+	c, err := svc.Stream(r.Context(), repo, clean)
 	if err != nil {
 		svc.WriteError(w, r, err)
 		return

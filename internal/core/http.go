@@ -148,7 +148,7 @@ func (s *Service) FileHandler(
 		}
 		switch r.Method {
 		case http.MethodGet, http.MethodHead:
-			c, err := s.Get(r.Context(), repo, p)
+			c, err := s.Stream(r.Context(), repo, p)
 			if err != nil {
 				s.WriteError(w, r, err)
 				return
@@ -284,6 +284,10 @@ func (s *Service) ServeContent(
 	defer func() {
 		_ = c.Body.Close()
 	}()
+	if c.Streamed {
+		s.serveStream(w, r, c)
+		return
+	}
 	w.Header().Set("Content-Type", c.Asset.ContentType)
 	w.Header().Set("ETag", `"`+string(c.Asset.Digest)+`"`)
 	if rs, ok := c.Body.(io.ReadSeeker); ok {
@@ -296,5 +300,45 @@ func (s *Service) ServeContent(
 	}
 	if _, err := io.Copy(w, c.Body); err != nil {
 		s.logger.Warn("response interrupted", "path", r.URL.Path, "error", err)
+	}
+}
+
+// serveStream sends bytes a proxy receives as they come, with the type and size its remote announced and no
+// ETag, the digest being known only at the end. A download that fails aborts the response, so that the client
+// never takes what it received for the whole file, even without a size to check.
+func (s *Service) serveStream(
+	w http.ResponseWriter,
+	r *http.Request,
+	c Content,
+) {
+	contentType := c.Asset.ContentType
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", contentType)
+	if c.Asset.Size >= 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(c.Asset.Size, 10))
+	}
+	if r.Method == http.MethodHead {
+		return
+	}
+	// Each part is flushed as it comes, else the response buffer would hold it until the end of a slow remote.
+	flusher := http.NewResponseController(w)
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := c.Body.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return
+			}
+			_ = flusher.Flush()
+		}
+		if errors.Is(err, io.EOF) {
+			return
+		}
+		if err != nil {
+			s.logger.Warn("streamed download aborted", "path", r.URL.Path, "error", err)
+			panic(http.ErrAbortHandler)
+		}
 	}
 }
