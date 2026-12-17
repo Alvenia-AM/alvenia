@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/alvenia-am/alvenia/internal/blob"
 	"github.com/alvenia-am/alvenia/internal/meta"
 	"github.com/alvenia-am/alvenia/internal/meta/metatest"
@@ -118,6 +120,8 @@ func (rm *remote) set(
 type fixture struct {
 	authz stubAuthorizer
 	db    *meta.DB
+	// pool reaches the database directly, to set up what no rule would.
+	pool  *pgxpool.Pool
 	svc   *Service
 	store int64
 	// org is the default organization, where repo creates the repositories.
@@ -143,7 +147,7 @@ func newFixture(
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{db: db, store: bs.ID, org: org.ID, now: time.Now()}
+	f := &fixture{db: db, pool: pool, store: bs.ID, org: org.ID, now: time.Now()}
 	f.svc = NewService(db, &f.authz, http.DefaultClient, slog.New(slog.NewTextHandler(io.Discard, nil)), testFormat{})
 	f.svc.now = func() time.Time {
 		return f.now

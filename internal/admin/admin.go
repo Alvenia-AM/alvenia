@@ -61,7 +61,10 @@ func checkPassword(
 // DefaultMetadataMaxAge is how long a proxy trusts a cached index when the request sets none.
 const DefaultMetadataMaxAge = 24 * time.Hour
 
-// MaxMetadataMaxAge bounds how long a proxy trusts a cached index.
+// DefaultNotFoundCache is how long a proxy remembers a path its remote lacks when the request sets nothing.
+const DefaultNotFoundCache = time.Hour
+
+// MaxMetadataMaxAge bounds how long a proxy trusts a cached index, and remembers a missing path.
 const MaxMetadataMaxAge = 365 * 24 * time.Hour
 
 // MaxCleanupUnusedDays bounds cleanup_unused_days, an SQL integer, to a century.
@@ -87,6 +90,21 @@ func checkMetadataMaxAge(
 		return errMetadataMaxAge()
 	}
 	return nil
+}
+
+// NotFoundCache converts n units to how long a proxy remembers a missing path, refused beyond a year.
+func NotFoundCache(
+	n int,
+	unit time.Duration,
+) (time.Duration, error) {
+	if n < 0 || n > int(MaxMetadataMaxAge/unit) {
+		return 0, errNotFoundCache()
+	}
+	return time.Duration(n) * unit, nil
+}
+
+func errNotFoundCache() error {
+	return Invalid("the not-found cache must be from 0 to a year (%d hours, %d seconds)", int(MaxMetadataMaxAge/time.Hour), int(MaxMetadataMaxAge/time.Second))
 }
 
 func errMetadataMaxAge() error {
@@ -134,8 +152,11 @@ type RepositorySpec struct {
 	// BlobStore names a blob store granted to the organization or to one above it.
 	BlobStore string
 	RemoteURL string
-	// MetadataMaxAge is nil for the default.
-	MetadataMaxAge    *time.Duration
+	// MetadataMaxAge and NotFoundCache are nil for the default.
+	MetadataMaxAge *time.Duration
+	NotFoundCache  *time.Duration
+	// RemoteAuth is what a proxy sends its remote, nil for nothing; it is sealed and never read back.
+	RemoteAuth        *meta.RemoteCredentials
 	AnonymousRead     bool
 	CleanupUnusedDays int
 	// MaxUploadBytes bounds an upload to a hosted repository; zero leaves the format's default.
@@ -152,12 +173,17 @@ type RepositorySpec struct {
 	keptUploadLimit int64
 }
 
-// RepositorySettings is what may change on a repository; MetadataMaxAge is nil for the default.
+// RepositorySettings is what may change on a repository; MetadataMaxAge and NotFoundCache are nil for the
+// default.
 type RepositorySettings struct {
 	Type           string
 	RemoteURL      string
 	MetadataMaxAge *time.Duration
-	AnonymousRead  bool
+	NotFoundCache  *time.Duration
+	// RemoteAuth is nil to keep a proxy's credentials, which are never read back, and of type RemoteNone to
+	// remove them.
+	RemoteAuth    *meta.RemoteCredentials
+	AnonymousRead bool
 	// CleanupUnusedDays is nil to keep the stored cleanup.
 	CleanupUnusedDays *int
 	// MaxUploadBytes is nil to keep the stored upload limit, and zero for the format's default.
@@ -186,6 +212,8 @@ func (a *Admin) UpdateRepository(
 		Type:              string(current.Type),
 		RemoteURL:         settings.RemoteURL,
 		MetadataMaxAge:    settings.MetadataMaxAge,
+		NotFoundCache:     settings.NotFoundCache,
+		RemoteAuth:        settings.RemoteAuth,
 		AnonymousRead:     settings.AnonymousRead,
 		CleanupUnusedDays: current.CleanupUnusedDays,
 		MaxUploadBytes:    current.MaxUploadBytes,
@@ -206,7 +234,60 @@ func (a *Admin) UpdateRepository(
 	if err := a.db.UpdateRepository(ctx, repo); err != nil {
 		return meta.Repository{}, err
 	}
+	repo.RemoteAuth = current.RemoteAuth
+	if settings.RemoteAuth != nil {
+		if repo.RemoteAuth, err = a.setRemoteAuth(ctx, repo, settings.RemoteAuth); err != nil {
+			return meta.Repository{}, err
+		}
+	}
 	return repo, nil
+}
+
+// setRemoteAuth stores the credentials repo sends its remote, or removes them for RemoteNone, and returns the
+// type it then has.
+func (a *Admin) setRemoteAuth(
+	ctx context.Context,
+	repo meta.Repository,
+	creds *meta.RemoteCredentials,
+) (string, error) {
+	if creds.Type == RemoteNone {
+		return "", a.db.SetRemoteCredentials(ctx, repo, nil)
+	}
+	return creds.Type, a.db.SetRemoteCredentials(ctx, repo, creds)
+}
+
+// RemoteNone is the type of credentials that removes a proxy's.
+const RemoteNone = "none"
+
+// checkRemoteAuth refuses credentials of an unknown type, missing a part, or holding what an HTTP header cannot.
+func checkRemoteAuth(
+	creds *meta.RemoteCredentials,
+) error {
+	if creds == nil {
+		return nil
+	}
+	for _, v := range []string{creds.Username, creds.Password, creds.Token} {
+		if strings.ContainsFunc(v, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+			return Invalid("remote credentials must not hold control characters")
+		}
+	}
+	switch creds.Type {
+	case meta.RemoteBasic:
+		if creds.Username == "" || creds.Password == "" || creds.Token != "" || strings.Contains(creds.Username, ":") {
+			return Invalid("basic remote credentials take a username, without a colon, and a password")
+		}
+	case meta.RemoteBearer:
+		if creds.Token == "" || creds.Username != "" || creds.Password != "" {
+			return Invalid("bearer remote credentials take a token alone")
+		}
+	case RemoteNone:
+		if *creds != (meta.RemoteCredentials{Type: RemoteNone}) {
+			return Invalid("remote credentials of type none take nothing else")
+		}
+	default:
+		return Invalid("remote credentials are of type basic, bearer or none")
+	}
+	return nil
 }
 
 // CreateRepository checks spec, then creates the repository and, for a group, its members.
@@ -237,6 +318,15 @@ func (a *Admin) CreateRepository(
 	created, err := a.db.CreateRepository(ctx, repo)
 	if err != nil {
 		return meta.Repository{}, err
+	}
+	if spec.RemoteAuth != nil {
+		if created.RemoteAuth, err = a.setRemoteAuth(ctx, created, spec.RemoteAuth); err != nil {
+			// Undone as a failed signing key is, below.
+			if undo := a.db.DeleteRepository(context.WithoutCancel(ctx), created.ID); undo != nil {
+				return meta.Repository{}, errors.Join(err, undo)
+			}
+			return meta.Repository{}, err
+		}
 	}
 	if created.Type == meta.Group {
 		if err := a.db.SetGroupMembers(ctx, created.ID, memberIDs); err != nil {
@@ -269,6 +359,7 @@ func (a *Admin) repository(
 		RemoteURL:         spec.RemoteURL,
 		MetadataMaxAge:    DefaultMetadataMaxAge,
 		AnonymousRead:     spec.AnonymousRead,
+		NotFoundCache:     DefaultNotFoundCache,
 		CleanupUnusedDays: spec.CleanupUnusedDays,
 		MaxUploadBytes:    spec.MaxUploadBytes,
 	}
@@ -292,6 +383,12 @@ func (a *Admin) repository(
 			return repo, err
 		}
 		repo.MetadataMaxAge = *spec.MetadataMaxAge
+	}
+	if spec.NotFoundCache != nil {
+		if *spec.NotFoundCache < 0 || *spec.NotFoundCache > MaxMetadataMaxAge {
+			return repo, errNotFoundCache()
+		}
+		repo.NotFoundCache = *spec.NotFoundCache
 	}
 	if err := checkShape(spec); err != nil {
 		return repo, err
@@ -345,6 +442,12 @@ func checkShape(
 ) error {
 	if spec.MaxUploadBytes > 0 && meta.RepositoryType(spec.Type) != meta.Hosted {
 		return Invalid("max_upload_bytes is only allowed on a hosted repository, the only one taking uploads")
+	}
+	if (spec.NotFoundCache != nil || spec.RemoteAuth != nil) && meta.RepositoryType(spec.Type) != meta.Proxy {
+		return Invalid("only a proxy remembers its remote's missing paths and sends it credentials")
+	}
+	if err := checkRemoteAuth(spec.RemoteAuth); err != nil {
+		return err
 	}
 	switch meta.RepositoryType(spec.Type) {
 	case meta.Hosted, meta.Proxy:

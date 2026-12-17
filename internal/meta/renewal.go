@@ -224,6 +224,16 @@ var ownedRows = []owned{
 			dek_rotated_at = CASE WHEN v.due THEN now() ELSE k.dek_rotated_at END
 			FROM unnest($1::bigint[], $2::bytea[], $3::bytea[], $4::boolean[]) AS v(id, dek, value, due) WHERE k.id = v.id`,
 	},
+	{
+		table: remoteTable, column: remoteColumn,
+		ages: `SELECT r.organization_id, c.dek_rotated_at FROM remote_credentials c JOIN repositories r ON r.id = c.repository_id`,
+		rows: `SELECT c.repository_id, c.dek, c.credentials_sealed, c.dek_rotated_at <= $2 FROM remote_credentials c
+			JOIN repositories r ON r.id = c.repository_id
+			WHERE r.organization_id = $1 AND (c.dek_rotated_at <= $2 OR $3) FOR UPDATE OF c`,
+		update: `UPDATE remote_credentials c SET dek = v.dek, credentials_sealed = v.value,
+			dek_rotated_at = CASE WHEN v.due THEN now() ELSE c.dek_rotated_at END
+			FROM unnest($1::bigint[], $2::bytea[], $3::bytea[], $4::boolean[]) AS v(id, dek, value, due) WHERE c.repository_id = v.id`,
+	},
 }
 
 // ownedAges selects organization_id and dek_rotated_at of the rows of every table of ownedRows.

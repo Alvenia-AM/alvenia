@@ -57,6 +57,8 @@ const (
 	storesTable    = "blob_stores"
 	signingTable   = "signing_keys"
 	signingColumn  = "key"
+	remoteTable    = "remote_credentials"
+	remoteColumn   = "credentials"
 	orgNameColumn  = "name"
 	usernameColumn = "username"
 	configColumn   = "config"

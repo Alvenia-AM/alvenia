@@ -145,6 +145,7 @@ type Service struct {
 	mu      sync.Mutex
 	stores  map[int64]blob.Store
 	fetches singleflight.Group
+	remotes *remoteState
 	// snapshots keeps the indexes formats compute from the database, for every format of this service.
 	snapshots *snapshot.Cache
 }
@@ -169,6 +170,7 @@ func NewService(
 		formats:   byName,
 		now:       time.Now,
 		stores:    map[int64]blob.Store{},
+		remotes:   newRemoteState(),
 		snapshots: snapshot.New(),
 	}
 }

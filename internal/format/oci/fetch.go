@@ -50,7 +50,7 @@ func (*Format) Fetch(
 	}
 	challenge := resp.Header.Get("WWW-Authenticate")
 	_ = resp.Body.Close()
-	token, err := anonymousToken(ctx, client, challenge)
+	token, err := challengeToken(ctx, client, challenge)
 	if err != nil {
 		return nil, err
 	}
@@ -81,8 +81,8 @@ func get(
 	return client.Do(req)
 }
 
-// anonymousToken follows a Bearer challenge to the token service it names.
-func anonymousToken(
+// challengeToken follows a Bearer challenge to the token service it names, with the proxy's credentials if any.
+func challengeToken(
 	ctx context.Context,
 	client *http.Client,
 	challenge string,
@@ -108,6 +108,8 @@ func anonymousToken(
 		return "", fmt.Errorf("%w: token request: %v", core.ErrRemote, err)
 	}
 	req.Header.Set("User-Agent", core.UserAgent)
+	// A registry such as Docker Hub issues a proxy's token for its account, as docker login does.
+	core.AuthorizeTokenRequest(client, req)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("%w: token request: %v", core.ErrRemote, err)

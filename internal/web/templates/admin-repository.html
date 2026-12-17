@@ -36,6 +36,15 @@ SPDX-License-Identifier: EUPL-1.2
 							<select class="form-select" name="metadata_max_age_unit" aria-label="Unit">{{template "age-units" .Age.Unit}}</select>
 						</div>
 					</div>
+					<div class="col-md-6">
+						<label class="form-label" for="not_found_cache">Not-found cache</label>
+						<div class="input-group">
+							<input class="form-control" id="not_found_cache" name="not_found_cache" type="number" min="0" value="{{.NotFound.Value}}">
+							<select class="form-select" name="not_found_cache_unit" aria-label="Unit">{{template "age-units" .NotFound.Unit}}</select>
+						</div>
+						<div class="form-hint">How long a path the remote lacks is remembered before it is asked again; 0 asks every time.</div>
+					</div>
+					{{template "remote-credentials" .RemoteAuth}}
 					{{end}}
 					{{if eq .Type "hosted"}}
 					<div class="col-md-6"><label class="form-label">Maximum upload size <input class="form-control" name="max_upload" value="{{with .MaxUploadBytes}}{{byteSize .}}{{end}}" autocomplete="off" placeholder="{{size .UploadLimit}}"></label><div class="form-hint">Such as 500MiB or 2GiB; empty keeps the default. Uploads past {{size .UploadLimit}} are refused.</div></div>
@@ -48,6 +57,34 @@ SPDX-License-Identifier: EUPL-1.2
 				<button type="submit" class="btn btn-primary">Save</button>
 			</div>
 		</form>
+
+		{{if eq .Type "proxy"}}
+		<div class="card mb-4">
+			<div class="card-header"><h3 class="card-title">Remote outages</h3></div>
+			<div class="card-body">
+				<p class="text-secondary mb-0">After 3 failures in a row (unreachable, 5xx or 429), the remote is no longer asked: cached files are still served, and the remote is tried again after a wait that doubles up to 15 minutes.</p>
+			</div>
+			{{if .Outages}}
+			<div class="table-responsive">
+				<table class="table card-table table-vcenter">
+					<thead><tr><th>Started</th><th>State</th><th>Failures</th><th>Last error</th></tr></thead>
+					<tbody>
+						{{range .Outages}}
+						<tr>
+							<td>{{template "when" .StartedAt}}</td>
+							<td>{{with .EndedAt}}<span class="badge bg-green-lt">Ended {{template "when" .}}</span>{{else}}<span class="badge bg-red-lt">Blocked, tried again at <time datetime="{{.RetryAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.RetryAt.Format "15:04:05 MST"}}</time></span>{{end}}</td>
+							<td>{{.Failures}}</td>
+							<td class="text-break"><code>{{.LastError}}</code></td>
+						</tr>
+						{{end}}
+					</tbody>
+				</table>
+			</div>
+			{{else}}
+			<div class="card-body pt-0"><p class="text-secondary mb-0">The remote has never been blocked.</p></div>
+			{{end}}
+		</div>
+		{{end}}
 
 		{{if eq .Type "group"}}
 		<form class="card mb-4" method="post" action="/admin/{{$.Org.Slug}}/repositories/{{.Name}}/members">
