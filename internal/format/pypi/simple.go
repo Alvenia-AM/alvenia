@@ -192,7 +192,8 @@ func writeIndex(
 	_, _ = w.Write(body)
 }
 
-// serveProject serves the page of a project, stored at simple/<project>, its remote links made local.
+// serveProject serves the page of a project, stored at simple/<project>, its remote links made local: the files
+// of every repository repo stands for, the first listing a file name winning.
 func serveProject(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -204,21 +205,29 @@ func serveProject(
 		http.Redirect(w, r, core.Address(repo.Organization, repo.Name)+simplePrefix+project+"/", http.StatusMovedPermanently)
 		return
 	}
-	c, err := svc.Get(r.Context(), repo, pagePath(project))
+	var files []distribution
+	seen := map[string]bool{}
+	found := false
+	err := svc.EachLeaf(r.Context(), repo, func(leaf meta.Repository) error {
+		listed, err := projectFiles(r.Context(), leaf, svc, project)
+		if err != nil {
+			return err
+		}
+		found = true
+		for _, f := range listed {
+			if !seen[f.Filename] {
+				seen[f.Filename] = true
+				files = append(files, f)
+			}
+		}
+		return nil
+	})
+	if err == nil && !found {
+		err = fmt.Errorf("%s in %s: %w", project, repo.Name, core.ErrNotFound)
+	}
 	if err != nil {
 		svc.WriteError(w, r, err)
 		return
-	}
-	defer func() {
-		_ = c.Body.Close()
-	}()
-	files, err := parsePage(c.Body)
-	if err != nil {
-		svc.WriteError(w, r, err)
-		return
-	}
-	for i := range files {
-		files[i].URL = localURL(files[i].URL)
 	}
 	writeIndex(w, r, func(asJSON bool) ([]byte, error) {
 		if asJSON {
@@ -226,6 +235,30 @@ func serveProject(
 		}
 		return projectHTML(project, files), nil
 	}, svc)
+}
+
+// projectFiles reads the files the page of project in a hosted or proxy repository lists, their links made local.
+func projectFiles(
+	ctx context.Context,
+	leaf meta.Repository,
+	svc *core.Service,
+	project string,
+) ([]distribution, error) {
+	c, err := svc.Get(ctx, leaf, pagePath(project))
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = c.Body.Close()
+	}()
+	files, err := parsePage(c.Body)
+	if err != nil {
+		return nil, err
+	}
+	for i := range files {
+		files[i].URL = localURL(files[i].URL)
+	}
+	return files, nil
 }
 
 // projectHTML is a project page of PEP 503, with the attributes of PEP 592, 658 and 714.

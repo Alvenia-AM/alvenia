@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -169,5 +170,66 @@ func TestInstallingThroughAProxyAndAGroup(t *testing.T) {
 	}
 	if r := env.Do(t, http.MethodGet, "/repository/default/npm-all/missing", nil, nil); r.Status != http.StatusNotFound {
 		t.Errorf("unknown package = %d, want 404", r.Status)
+	}
+}
+
+func TestAGroupMergesThePackumentsOfItsMembersTheFirstWinning(t *testing.T) {
+	var registry *httptest.Server
+	registry = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/is-number":
+			tarball := registry.URL + "/is-number/-/is-number-"
+			_, _ = w.Write([]byte(`{"name":"is-number","dist-tags":{"latest":"7.0.0","legacy":"6.0.0"},` +
+				`"time":{"6.0.0":"2018-01-01T00:00:00.000Z","7.0.0":"2019-01-01T00:00:00.000Z"},"versions":{` +
+				`"6.0.0":{"name":"is-number","version":"6.0.0","dist":{"tarball":"` + tarball + `6.0.0.tgz"}},` +
+				`"7.0.0":{"name":"is-number","version":"7.0.0","dist":{"tarball":"` + tarball + `7.0.0.tgz"}}}}`))
+		case "/is-number/-/is-number-7.0.0.tgz":
+			_, _ = w.Write([]byte("upstream 7"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(registry.Close)
+	env := coretest.New(t, Format{})
+	hosted := env.Repository(t, meta.Repository{Name: "npm-private", Format: "npm", Type: meta.Hosted})
+	proxy := env.Repository(t, meta.Repository{Name: "npmjs", Format: "npm", Type: meta.Proxy, RemoteURL: registry.URL})
+	env.Group(t, "npm-all", "npm", hosted, proxy)
+	if r := env.Do(t, http.MethodPut, "/repository/default/npm-private/is-number", strings.NewReader(publishBody("is-number", "8.0.0", "ours 8")), nil); r.Status != http.StatusCreated {
+		t.Fatalf("publish = %d %s", r.Status, r.Body)
+	}
+	group := "/repository/default/npm-all/"
+	read := func() (versions []string, tags map[string]string, times map[string]string) {
+		var doc struct {
+			Versions map[string]json.RawMessage `json:"versions"`
+			DistTags map[string]string          `json:"dist-tags"`
+			Time     map[string]string          `json:"time"`
+		}
+		r := env.Do(t, http.MethodGet, group+"is-number", nil, nil)
+		if err := json.Unmarshal([]byte(r.Body), &doc); err != nil {
+			t.Fatalf("group packument = %d %s", r.Status, r.Body)
+		}
+		for v := range doc.Versions {
+			versions = append(versions, v)
+		}
+		slices.Sort(versions)
+		return versions, doc.DistTags, doc.Time
+	}
+	versions, tags, times := read()
+	if !slices.Equal(versions, []string{"6.0.0", "7.0.0", "8.0.0"}) || tags["latest"] != "8.0.0" || tags["legacy"] != "6.0.0" || times["7.0.0"] == "" || times["8.0.0"] == "" {
+		t.Errorf("group packument: versions %v, dist-tags %v, time %v; want both members, the hosted latest first", versions, tags, times)
+	}
+	for file, want := range map[string]string{"is-number-8.0.0.tgz": "ours 8", "is-number-7.0.0.tgz": "upstream 7"} {
+		if r := env.Do(t, http.MethodGet, group+"is-number/-/"+file, nil, nil); r.Status != http.StatusOK || r.Body != want {
+			t.Errorf("%s through the group = %d %q, want %q", file, r.Status, r.Body, want)
+		}
+	}
+	if r := env.Do(t, http.MethodGet, group+"-/package/is-number/dist-tags", nil, nil); strings.TrimSpace(r.Body) != `{"latest":"8.0.0","legacy":"6.0.0"}` {
+		t.Errorf("group dist-tags = %d %s", r.Status, r.Body)
+	}
+	if r := env.Do(t, http.MethodDelete, "/repository/default/npm-private/is-number/-rev/1", nil, nil); r.Status != http.StatusOK {
+		t.Fatalf("unpublish = %d %s", r.Status, r.Body)
+	}
+	if versions, tags, _ = read(); !slices.Equal(versions, []string{"6.0.0", "7.0.0"}) || tags["latest"] != "7.0.0" {
+		t.Errorf("after the hosted package is unpublished: versions %v, dist-tags %v; want the proxy's alone", versions, tags)
 	}
 }

@@ -121,6 +121,58 @@ func readDocument(
 	return doc, nil
 }
 
+// readPackument reads the packument of pkg in each repository repo stands for and merges them: the first holding
+// pkg gives the other fields, and each version, date or dist-tag comes from the first that has it.
+func readPackument(
+	ctx context.Context,
+	repo meta.Repository,
+	svc *core.Service,
+	pkg string,
+) (document, error) {
+	var merged document
+	err := svc.EachLeaf(ctx, repo, func(leaf meta.Repository) error {
+		c, err := svc.Get(ctx, leaf, pkg)
+		if err != nil {
+			return err
+		}
+		doc, err := readDocument(c)
+		if err != nil {
+			return err
+		}
+		// An unpublished package keeps its packument, for its versions never to be reused, but no client finds it.
+		if string(doc["versions"]) == "{}" {
+			return nil
+		}
+		if merged == nil {
+			merged = doc
+			return nil
+		}
+		for _, key := range []string{"versions", "time", "dist-tags"} {
+			into, err := merged.object(key)
+			if err != nil {
+				return err
+			}
+			from, err := doc.object(key)
+			if err != nil {
+				return err
+			}
+			for k, v := range from {
+				if _, ok := into[k]; !ok {
+					into[k] = v
+				}
+			}
+			if err := merged.set(key, into); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil && merged == nil {
+		err = fmt.Errorf("%s in %s: %w", pkg, repo.Name, core.ErrNotFound)
+	}
+	return merged, err
+}
+
 func servePackument(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -128,18 +180,9 @@ func servePackument(
 	svc *core.Service,
 	pkg string,
 ) {
-	c, err := svc.Get(r.Context(), repo, pkg)
-	if err != nil {
-		svc.WriteError(w, r, err)
-		return
-	}
-	doc, err := readDocument(c)
+	doc, err := readPackument(r.Context(), repo, svc, pkg)
 	if err == nil {
 		err = rewriteTarballs(doc, repositoryURL(r, repo), pkg)
-	}
-	// An unpublished package keeps its packument, for its versions never to be reused, but no client finds it.
-	if string(doc["versions"]) == "{}" {
-		err = fmt.Errorf("%s in %s: %w", pkg, repo.Name, core.ErrNotFound)
 	}
 	if err != nil {
 		svc.WriteError(w, r, err)

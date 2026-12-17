@@ -13,6 +13,7 @@ package maven
 import (
 	"net/http"
 	"path"
+	"strings"
 
 	"github.com/alvenia-am/alvenia/internal/core"
 	"github.com/alvenia-am/alvenia/internal/meta"
@@ -34,12 +35,25 @@ func (Format) Mutable(
 	return err != nil || c.Metadata || c.Snapshot
 }
 
+// Handler serves the files of repo; a group merges the maven-metadata.xml of its members instead of serving the
+// first one's.
 func (f Format) Handler(
 	repo meta.Repository,
 	svc *core.Service,
 ) http.Handler {
-	return svc.FileHandler(repo, func(w http.ResponseWriter, r *http.Request, p string) {
+	files := svc.FileHandler(repo, func(w http.ResponseWriter, r *http.Request, p string) {
 		f.deploy(w, r, repo, svc, p)
+	})
+	if repo.Type != meta.Group {
+		return files
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, err := core.CleanPath(strings.TrimPrefix(r.URL.Path, "/"))
+		if err == nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) && path.Base(stripChecksum(p)) == metadataFile {
+			serveMetadata(w, r, repo, svc, p)
+			return
+		}
+		files.ServeHTTP(w, r)
 	})
 }
 
