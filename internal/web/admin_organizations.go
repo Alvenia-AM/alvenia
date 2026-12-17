@@ -30,7 +30,7 @@ func (a *Admin) loadMembers(
 	page := meta.Slice(kept, windowOf(r))
 	// A refused form was read by its handler; a GET has none to show again.
 	return membersData{
-		listData: newListData(r, page, page.Rows, "members", membersOf(r)),
+		listData: newListData(r, page, page.Rows, "count.members", membersOf(r)),
 		Form:     maps.Clone(r.PostForm),
 	}, nil
 }
@@ -101,7 +101,7 @@ func (a *Admin) loadOrganizations(
 		rows = append(rows, organizationRow{Organization: o, Admins: admins[o.ID]})
 	}
 	return organizationsData{
-		listData: newListData(r, page, rows, "organizations", organizationsPage),
+		listData: newListData(r, page, rows, "count.organizations", organizationsPage),
 		Parents:  orgs,
 		Form:     maps.Clone(r.PostForm),
 	}, nil

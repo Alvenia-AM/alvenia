@@ -1,87 +1,87 @@
 {{/*
 SPDX-License-Identifier: EUPL-1.2
 */ -}}
-{{define "title"}}{{.Data.Name}} - Blob stores - Administration - Alvenia{{end}}
-{{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="Breadcrumb"><li class="breadcrumb-item">{{template "admin-area" .}}</li><li class="breadcrumb-item"><a href="/admin/{{$.Org.Slug}}/blob-stores">Blob stores</a></li></ol>{{end}}
+{{define "title"}}{{.Data.Name}} - {{t "menu.blob-stores"}} - {{t "nav.administration"}} - Alvenia{{end}}
+{{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="{{t "common.breadcrumb"}}"><li class="breadcrumb-item">{{template "admin-area" .}}</li><li class="breadcrumb-item"><a href="/admin/{{$.Org.Slug}}/blob-stores">{{t "menu.blob-stores"}}</a></li></ol>{{end}}
 {{define "admin-title"}}{{.Data.Name}} {{template "store-type" .Data.Type}}{{end}}
 {{define "admin-body"}}
 {{with .Data}}
 <div class="row row-cards">
 	<div class="col-lg-8">
 		<div class="card mb-4">
-			<div class="card-header"><h3 class="card-title">Overview</h3></div>
+			<div class="card-header"><h3 class="card-title">{{t "common.overview"}}</h3></div>
 			<div class="card-body">
 				<dl class="row mb-0">
 					{{with .S3}}
-					<dt class="col-sm-4">Endpoint</dt><dd class="col-sm-8"><code>{{.Endpoint}}</code></dd>
-					<dt class="col-sm-4">Bucket</dt><dd class="col-sm-8"><code>{{.Bucket}}</code></dd>
-					{{if .Prefix}}<dt class="col-sm-4">Prefix</dt><dd class="col-sm-8"><code>{{.Prefix}}</code></dd>{{end}}
+					<dt class="col-sm-4">{{t "store.endpoint"}}</dt><dd class="col-sm-8"><code>{{.Endpoint}}</code></dd>
+					<dt class="col-sm-4">{{t "store.bucket"}}</dt><dd class="col-sm-8"><code>{{.Bucket}}</code></dd>
+					{{if .Prefix}}<dt class="col-sm-4">{{t "store.prefix"}}</dt><dd class="col-sm-8"><code>{{.Prefix}}</code></dd>{{end}}
 					{{else}}
-					<dt class="col-sm-4">Path</dt><dd class="col-sm-8"><code>{{.Path}}</code></dd>
+					<dt class="col-sm-4">{{t "store.path"}}</dt><dd class="col-sm-8"><code>{{.Path}}</code></dd>
 					{{end}}
-					<dt class="col-sm-4">Holds</dt><dd class="col-sm-8">{{count .Usage.Count "blob"}}, {{size .Usage.Bytes}}</dd>
-					<dt class="col-sm-4">Used by</dt><dd class="col-sm-8">{{range $i, $u := .Users}}{{if $i}}, {{end}}<a href="/admin/{{$u.Organization}}/repositories/{{$u.Name}}">{{$u.QualifiedName}}</a>{{else}}<span class="text-secondary">no repository</span>{{end}}</dd>
+					<dt class="col-sm-4">{{t "common.holds"}}</dt><dd class="col-sm-8">{{n "count.blobs" .Usage.Count}}, {{size .Usage.Bytes}}</dd>
+					<dt class="col-sm-4">{{t "admin-blob-store.used-by"}}</dt><dd class="col-sm-8">{{range $i, $u := .Users}}{{if $i}}, {{end}}<a href="/admin/{{$u.Organization}}/repositories/{{$u.Name}}">{{$u.QualifiedName}}</a>{{else}}<span class="text-secondary">{{t "admin-blob-store.unused"}}</span>{{end}}</dd>
 				</dl>
 			</div>
 		</div>
 
 		{{with .S3}}
 		<form class="card mb-4" method="post" action="/admin/{{$.Org.Slug}}/blob-stores/{{$.Data.Name}}">
-			<div class="card-header"><h3 class="card-title">Settings</h3></div>
+			<div class="card-header"><h3 class="card-title">{{t "common.settings"}}</h3></div>
 			<div class="card-body">
 				<div class="row g-3">
-					<div class="col-md-6"><label class="form-label">Region <input class="form-control" name="region" value="{{.Region}}"></label></div>
-					<div class="col-md-6"><label class="form-label">Access key <input class="form-control" name="access_key" value="{{.AccessKey}}" autocomplete="off"></label></div>
-					<div class="col-md-6"><label class="form-label">Secret key <input class="form-control" name="secret_key" type="password" autocomplete="new-password" placeholder="Unchanged"></label><div class="form-hint">Left empty, the stored one is kept.</div></div>
-					<div class="col-md-6"><label class="form-label">Spool directory <input class="form-control" name="spool_dir" value="{{.SpoolDir}}" placeholder="System temporary directory"></label></div>
-					<div class="col-12"><label class="form-check"><input class="form-check-input" name="insecure" type="checkbox"{{if .Insecure}} checked{{end}}> <span class="form-check-label">Plain HTTP instead of HTTPS</span></label></div>
+					<div class="col-md-6"><label class="form-label">{{t "store.region"}} <input class="form-control" name="region" value="{{.Region}}"></label></div>
+					<div class="col-md-6"><label class="form-label">{{t "store.access-key"}} <input class="form-control" name="access_key" value="{{.AccessKey}}" autocomplete="off"></label></div>
+					<div class="col-md-6"><label class="form-label">{{t "store.secret-key"}} <input class="form-control" name="secret_key" type="password" autocomplete="new-password" placeholder="{{t "common.unchanged"}}"></label><div class="form-hint">{{t "admin-blob-store.secret-key-kept"}}</div></div>
+					<div class="col-md-6"><label class="form-label">{{t "store.spool-dir"}} <input class="form-control" name="spool_dir" value="{{.SpoolDir}}" placeholder="{{t "store.spool-dir-default"}}"></label></div>
+					<div class="col-12"><label class="form-check"><input class="form-check-input" name="insecure" type="checkbox"{{if .Insecure}} checked{{end}}> <span class="form-check-label">{{t "store.insecure"}}</span></label></div>
 				</div>
-				<p class="text-secondary small mt-3 mb-0">Where the data lives (endpoint, bucket, prefix) never changes.</p>
+				<p class="text-secondary small mt-3 mb-0">{{t "admin-blob-store.s3-fixed"}}</p>
 			</div>
 			<div class="card-footer text-end">
-				<button type="submit" class="btn btn-primary">Save</button>
+				<button type="submit" class="btn btn-primary">{{t "common.save"}}</button>
 			</div>
 		</form>
 		{{else}}
-		<div class="card mb-4"><div class="card-body text-secondary">{{template "icon" "info-circle"}} A file store has no setting that may change: its path says where its data lives.</div></div>
+		<div class="card mb-4"><div class="card-body text-secondary">{{template "icon" "info-circle"}} {{t "admin-blob-store.file-fixed"}}</div></div>
 		{{end}}
 
 		<form class="card mb-4" method="post" action="/admin/{{$.Org.Slug}}/blob-stores/{{.Name}}/sharing">
-			<div class="card-header"><h3 class="card-title">{{template "icon" "sitemap"}} Sharing</h3></div>
+			<div class="card-header"><h3 class="card-title">{{template "icon" "sitemap"}} {{t "admin-blob-store.sharing"}}</h3></div>
 			<div class="card-body">
 				{{with .Sharing.Stranded}}
-				<div class="alert alert-warning" role="alert">These repositories still store their files here, though their organization may no longer use this blob store: {{range $i, $u := .}}{{if $i}}, {{end}}<a href="/admin/{{$u.Organization}}/repositories/{{$u.Name}}"><code>{{$u.QualifiedName}}</code></a>{{end}}. They keep working; new repositories there cannot choose it.</div>
+				<div class="alert alert-warning" role="alert">{{t "admin-blob-store.stranded"}} {{range $i, $u := .}}{{if $i}}, {{end}}<a href="/admin/{{$u.Organization}}/repositories/{{$u.Name}}"><code>{{$u.QualifiedName}}</code></a>{{end}}. {{t "admin-blob-store.stranded-after"}}</div>
 				{{end}}
 				{{$sharing := .Sharing.Sharing}}
 				<div class="mb-3">
-					<label class="form-check"><input class="form-check-input" type="radio" name="sharing" value="none"{{if eq $sharing "none"}} checked{{end}}> <span class="form-check-label">Not shared: {{$.Org.Name}} only</span></label>
-					<label class="form-check"><input class="form-check-input" type="radio" name="sharing" value="all"{{if eq $sharing "all"}} checked{{end}}> <span class="form-check-label">Shared with every organization below {{$.Org.Name}}</span></label>
-					<label class="form-check"><input class="form-check-input" type="radio" name="sharing" value="selected"{{if eq $sharing "selected"}} checked{{end}}> <span class="form-check-label">Shared with the organizations chosen below, and those under them</span></label>
+					<label class="form-check"><input class="form-check-input" type="radio" name="sharing" value="none"{{if eq $sharing "none"}} checked{{end}}> <span class="form-check-label">{{t "admin-blob-store.sharing-none" "Organization" $.Org.Name}}</span></label>
+					<label class="form-check"><input class="form-check-input" type="radio" name="sharing" value="all"{{if eq $sharing "all"}} checked{{end}}> <span class="form-check-label">{{t "admin-blob-store.sharing-all" "Organization" $.Org.Name}}</span></label>
+					<label class="form-check"><input class="form-check-input" type="radio" name="sharing" value="selected"{{if eq $sharing "selected"}} checked{{end}}> <span class="form-check-label">{{t "admin-blob-store.sharing-selected"}}</span></label>
 				</div>
 				{{if .Below}}
 				<fieldset class="ms-4">
-					<legend class="visually-hidden">Organizations it is shared with</legend>
+					<legend class="visually-hidden">{{t "admin-blob-store.shared-with"}}</legend>
 					{{range .Below}}
 					<label class="form-check"><input class="form-check-input" type="checkbox" name="organizations" value="{{.Slug}}"{{if $.Data.SharedWith .Slug}} checked{{end}}> <span class="form-check-label">{{.Name}} <code>{{.Slug}}</code></span></label>
 					{{end}}
 				</fieldset>
 				{{else}}
-				<p class="text-secondary small mb-0">{{$.Org.Name}} has no organization below it yet.</p>
+				<p class="text-secondary small mb-0">{{t "admin-blob-store.nothing-below" "Organization" $.Org.Name}}</p>
 				{{end}}
 			</div>
 			<div class="card-footer text-end">
-				<button type="submit" class="btn btn-primary">Save</button>
+				<button type="submit" class="btn btn-primary">{{t "common.save"}}</button>
 			</div>
 		</form>
 	</div>
 
 	<div class="col-lg-4">
 		<div class="card border-danger">
-			<div class="card-header"><h3 class="card-title text-danger">Delete the blob store</h3></div>
+			<div class="card-header"><h3 class="card-title text-danger">{{t "admin-blob-store.delete-title"}}</h3></div>
 			<div class="card-body">
-				<p class="text-secondary">A blob store that repositories use, or that still holds blobs, is kept: the refusal says why. This cannot be undone.</p>
-				<form method="post" action="/admin/{{$.Org.Slug}}/blob-stores/{{.Name}}/delete" data-confirm="Delete the blob store {{.Name}}? This cannot be undone.">
-					<button type="submit" class="btn btn-danger">{{template "icon" "trash"}} Delete {{.Name}}</button>
+				<p class="text-secondary">{{t "admin-blob-store.delete-text"}}</p>
+				<form method="post" action="/admin/{{$.Org.Slug}}/blob-stores/{{.Name}}/delete" data-confirm="{{t "admin-blob-store.delete-confirm" "Name" .Name}}">
+					<button type="submit" class="btn btn-danger">{{template "icon" "trash"}} {{t "common.delete-named" "Name" .Name}}</button>
 				</form>
 			</div>
 		</div>

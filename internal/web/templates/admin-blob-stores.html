@@ -1,10 +1,10 @@
 {{/*
 SPDX-License-Identifier: EUPL-1.2
 */ -}}
-{{define "title"}}Blob stores - Administration - Alvenia{{end}}
-{{define "admin-title"}}Blob stores{{end}}
-{{define "admin-subtitle"}}Where the repositories store their files: this organization's blob stores, which also serve those below it, and those an organization above provides.{{end}}
-{{define "admin-actions"}}<a class="btn btn-primary" href="/admin/{{$.Org.Slug}}/create/blob-store">{{template "icon" "plus"}} Create blob store</a>{{end}}
+{{define "title"}}{{t "menu.blob-stores"}} - {{t "nav.administration"}} - Alvenia{{end}}
+{{define "admin-title"}}{{t "menu.blob-stores"}}{{end}}
+{{define "admin-subtitle"}}{{t "admin-blob-stores.subtitle"}}{{end}}
+{{define "admin-actions"}}<a class="btn btn-primary" href="/admin/{{$.Org.Slug}}/create/blob-store">{{template "icon" "plus"}} {{t "admin-blob-stores.create"}}</a>{{end}}
 {{define "admin-body"}}
 <div class="card">
 	{{template "name-filter" .Data.Filter}}
@@ -12,7 +12,7 @@ SPDX-License-Identifier: EUPL-1.2
 	<div class="table-responsive">
 		<table class="table card-table table-vcenter">
 			<thead>
-				<tr><th>Name</th><th>Type</th><th>Location</th><th class="text-end">Blobs</th><th class="text-end">Size</th><th class="w-1"><span class="visually-hidden">Open</span></th></tr>
+				<tr><th>{{t "common.name"}}</th><th>{{t "common.type"}}</th><th>{{t "admin-blob-stores.location"}}</th><th class="text-end">{{t "admin-blob-stores.blobs"}}</th><th class="text-end">{{t "common.size"}}</th><th class="w-1"><span class="visually-hidden">{{t "common.open"}}</span></th></tr>
 			</thead>
 			<tbody>
 				{{range .Data.Rows}}
@@ -20,7 +20,7 @@ SPDX-License-Identifier: EUPL-1.2
 					{{if .Owner}}
 					<td><span class="fw-bold">{{.Name}}</span></td>
 					<td>{{template "store-type" .Type}}</td>
-					<td colspan="3" class="text-secondary">Provided by <code>{{.Owner}}</code></td>
+					<td colspan="3" class="text-secondary">{{t "admin-blob-stores.provided-by"}} <code>{{.Owner}}</code></td>
 					<td></td>
 					{{else}}
 					<td><a class="fw-bold" href="/admin/{{$.Org.Slug}}/blob-stores/{{.Name}}">{{.Name}}</a></td>
@@ -28,7 +28,7 @@ SPDX-License-Identifier: EUPL-1.2
 					<td><code>{{.Location}}</code></td>
 					<td class="text-end">{{.Usage.Count}}</td>
 					<td class="text-end">{{size .Usage.Bytes}}</td>
-					<td><a class="btn btn-ghost-secondary btn-icon btn-sm" href="/admin/{{$.Org.Slug}}/blob-stores/{{.Name}}" aria-label="Open {{.Name}}">{{template "icon" "chevron-right"}}</a></td>
+					<td><a class="btn btn-ghost-secondary btn-icon btn-sm" href="/admin/{{$.Org.Slug}}/blob-stores/{{.Name}}" aria-label="{{t "common.open-named" "Name" .Name}}">{{template "icon" "chevron-right"}}</a></td>
 					{{end}}
 				</tr>
 				{{end}}
@@ -40,19 +40,19 @@ SPDX-License-Identifier: EUPL-1.2
 	<div class="empty">
 		<div class="empty-icon">{{template "icon" "database"}}</div>
 		{{if .Data.Filter.Query}}
-		<p class="empty-title">No blob store matches</p>
-		<p class="empty-subtitle text-secondary"><a href="{{.Data.Filter.Action}}">Reset the filter</a> to see them all.</p>
+		<p class="empty-title">{{t "admin-blob-stores.no-match"}}</p>
+		<p class="empty-subtitle text-secondary"><a href="{{.Data.Filter.Action}}">{{t "filter.reset-all"}}</a> {{t "filter.see-all"}}</p>
 		{{else}}
-		<p class="empty-title">No blob store yet</p>
-		<p class="empty-subtitle text-secondary">A repository needs one to store its files.</p>
-		<div class="empty-action"><a class="btn btn-primary" href="/admin/{{$.Org.Slug}}/create/blob-store">{{template "icon" "plus"}} Create blob store</a></div>
+		<p class="empty-title">{{t "admin-blob-stores.empty-title"}}</p>
+		<p class="empty-subtitle text-secondary">{{t "admin-blob-stores.empty-subtitle"}}</p>
+		<div class="empty-action"><a class="btn btn-primary" href="/admin/{{$.Org.Slug}}/create/blob-store">{{template "icon" "plus"}} {{t "admin-blob-stores.create"}}</a></div>
 		{{end}}
 	</div>
 	{{end}}
 </div>
 <div class="card mt-4">
 	<div class="card-body text-secondary">
-		{{template "icon" "info-circle"}} Files are stored by content: the same file in several repositories of a blob store is stored once, and a blob no file uses any more is purged by the worker.
+		{{template "icon" "info-circle"}} {{t "admin-blob-stores.dedup"}}
 	</div>
 </div>
 {{end}}

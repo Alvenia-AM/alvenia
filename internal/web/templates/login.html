@@ -1,29 +1,29 @@
 {{/*
 SPDX-License-Identifier: EUPL-1.2
 */ -}}
-{{define "title"}}Sign in - Alvenia{{end}}
+{{define "title"}}{{t "nav.sign-in"}} - Alvenia{{end}}
 {{define "content"}}
 <div class="page-body">
 	<div class="container-tight py-4">
 		<form class="card card-md" method="post" action="/login">
 			<div class="card-body">
-				<h2 class="h2 text-center mb-4">Sign in to Alvenia</h2>
-				{{if .Data.Failed}}<div class="alert alert-danger" role="alert">Wrong username or password.</div>{{end}}
+				<h2 class="h2 text-center mb-4">{{t "login.title"}}</h2>
+				{{if .Data.Failed}}<div class="alert alert-danger" role="alert">{{t "login.failed"}}</div>{{end}}
 				<input type="hidden" name="next" value="{{.Data.Next}}">
 				<div class="mb-3">
-					<label class="form-label" for="login-username">Username</label>
+					<label class="form-label" for="login-username">{{t "login.username"}}</label>
 					<input id="login-username" name="username" value="{{.Data.Username}}" class="form-control" autocomplete="username" required>
 				</div>
 				<div class="mb-3">
-					<label class="form-label" for="login-password">Password</label>
+					<label class="form-label" for="login-password">{{t "login.password"}}</label>
 					<input id="login-password" name="password" type="password" class="form-control" autocomplete="current-password" required>
 				</div>
 				<div class="form-footer">
-					<button type="submit" class="btn btn-primary w-100">Sign in</button>
+					<button type="submit" class="btn btn-primary w-100">{{t "nav.sign-in"}}</button>
 				</div>
 			</div>
 		</form>
-		<p class="text-center text-secondary mt-3">Clients authenticate with a token instead: see <a href="/guide">How it works</a>.</p>
+		<p class="text-center text-secondary mt-3">{{t "login.clients"}} <a href="/guide">{{t "nav.guide"}}</a>.</p>
 	</div>
 </div>
 {{end}}

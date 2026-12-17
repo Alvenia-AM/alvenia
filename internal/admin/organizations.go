@@ -5,10 +5,10 @@ package admin
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/alvenia-am/alvenia/internal/i18n"
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
 
@@ -32,11 +32,11 @@ func (a *Admin) CreateOrganization(
 	parent string,
 ) (meta.Organization, error) {
 	if !ValidName(slug) {
-		return meta.Organization{}, Invalid("slug %q must match %s", slug, NamePattern)
+		return meta.Organization{}, Invalid("refusal.organization.slug-pattern", "Slug", slug, "Pattern", NamePattern)
 	}
 	name = strings.TrimSpace(name)
 	if name == "" || utf8.RuneCountInString(name) > MaxOrganizationName {
-		return meta.Organization{}, Invalid("name is required, at most %d characters", MaxOrganizationName)
+		return meta.Organization{}, Invalid("refusal.organization.name-length", "Max", MaxOrganizationName)
 	}
 	o := meta.Organization{Slug: slug, Name: name}
 	if parent != "" {
@@ -61,7 +61,7 @@ func (a *Admin) DeleteOrganization(
 	}
 	err = a.db.DeleteOrganization(ctx, o.ID)
 	if errors.Is(err, meta.ErrConflict) {
-		return fmt.Errorf("%w: organization %s still has sub-organizations, repositories or blob stores: delete them first", meta.ErrConflict, slug)
+		return i18n.NewError(meta.ErrConflict, "refusal.organization.not-empty", "Slug", slug)
 	}
 	return err
 }
@@ -74,7 +74,7 @@ func (a *Admin) SetMember(
 	role meta.Role,
 ) error {
 	if role != meta.OrgAdmin && role != meta.OrgMember {
-		return Invalid("role must be %s or %s", meta.OrgAdmin, meta.OrgMember)
+		return Invalid("refusal.organization.role", "Admin", meta.OrgAdmin, "Member", meta.OrgMember)
 	}
 	user, err := a.auth.UserByName(ctx, username)
 	if err != nil {

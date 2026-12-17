@@ -1,79 +1,79 @@
 {{/*
 SPDX-License-Identifier: EUPL-1.2
 */ -}}
-{{define "title"}}{{.Data.Name}} - Repositories - Administration - Alvenia{{end}}
-{{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="Breadcrumb"><li class="breadcrumb-item">{{template "admin-area" .}}</li><li class="breadcrumb-item"><a href="/admin/{{$.Org.Slug}}/repositories">Repositories</a></li></ol>{{end}}
+{{define "title"}}{{.Data.Name}} - {{t "menu.repositories"}} - {{t "nav.administration"}} - Alvenia{{end}}
+{{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="{{t "common.breadcrumb"}}"><li class="breadcrumb-item">{{template "admin-area" .}}</li><li class="breadcrumb-item"><a href="/admin/{{$.Org.Slug}}/repositories">{{t "menu.repositories"}}</a></li></ol>{{end}}
 {{define "admin-title"}}{{.Data.Name}} {{template "type-badge" .Data.Type}}{{end}}
-{{define "admin-actions"}}<a class="btn btn-outline-primary" href="/browse/{{$.Org.Slug}}/{{.Data.Name}}/">{{template "icon" "folder"}} Browse</a>{{end}}
+{{define "admin-actions"}}<a class="btn btn-outline-primary" href="/browse/{{$.Org.Slug}}/{{.Data.Name}}/">{{template "icon" "folder"}} {{t "admin-repository.browse"}}</a>{{end}}
 {{define "admin-body"}}
 {{with .Data}}
 <div class="row row-cards">
 	<div class="col-lg-8">
 		<div class="card mb-4">
-			<div class="card-header"><h3 class="card-title">Overview</h3></div>
+			<div class="card-header"><h3 class="card-title">{{t "common.overview"}}</h3></div>
 			<div class="card-body">
 				<dl class="row mb-0">
-					<dt class="col-sm-4">Format</dt><dd class="col-sm-8"><span class="text-secondary me-1">{{template "icon" (formatIcon .Format)}}</span>{{.Format}}</dd>
-					<dt class="col-sm-4">URL</dt><dd class="col-sm-8"><code>{{.URL}}</code> <button type="button" class="btn btn-ghost-secondary btn-sm" data-copy="{{.URL}}">{{template "icon" "copy"}} Copy<span class="visually-hidden"> the URL</span></button></dd>
-					{{if .BlobStore}}<dt class="col-sm-4">Blob store</dt><dd class="col-sm-8">{{.BlobStore}}</dd>{{end}}
-					{{with .Usage}}<dt class="col-sm-4">Holds</dt><dd class="col-sm-8">{{count .Count "file"}}, {{size .Bytes}}</dd>{{end}}
-					{{if .CleanupUnusedDays}}<dt class="col-sm-4">Cleanup</dt><dd class="col-sm-8">files unused for {{count .CleanupDays "day"}} are deleted (set through the API)</dd>{{end}}
-					{{with .Groups}}<dt class="col-sm-4">Member of</dt><dd class="col-sm-8">{{range $i, $g := .}}{{if $i}}, {{end}}<a href="/admin/{{$.Org.Slug}}/repositories/{{$g}}">{{$g}}</a>{{end}}</dd>{{end}}
+					<dt class="col-sm-4">{{t "common.format"}}</dt><dd class="col-sm-8"><span class="text-secondary me-1">{{template "icon" (formatIcon .Format)}}</span>{{.Format}}</dd>
+					<dt class="col-sm-4">{{t "admin-repository.url"}}</dt><dd class="col-sm-8"><code>{{.URL}}</code> <button type="button" class="btn btn-ghost-secondary btn-sm" data-copy="{{.URL}}">{{template "icon" "copy"}} {{t "common.copy"}}<span class="visually-hidden"> {{t "admin-repository.copy-url"}}</span></button></dd>
+					{{if .BlobStore}}<dt class="col-sm-4">{{t "common.blob-store"}}</dt><dd class="col-sm-8">{{.BlobStore}}</dd>{{end}}
+					{{with .Usage}}<dt class="col-sm-4">{{t "admin-repository.holds"}}</dt><dd class="col-sm-8">{{n "count.files" .Count}}, {{size .Bytes}}</dd>{{end}}
+					{{if .CleanupUnusedDays}}<dt class="col-sm-4">{{t "admin-repository.cleanup"}}</dt><dd class="col-sm-8">{{n "admin-repository.cleanup-rule" .CleanupUnusedDays}}</dd>{{end}}
+					{{with .Groups}}<dt class="col-sm-4">{{t "admin-repository.member-of"}}</dt><dd class="col-sm-8">{{range $i, $g := .}}{{if $i}}, {{end}}<a href="/admin/{{$.Org.Slug}}/repositories/{{$g}}">{{$g}}</a>{{end}}</dd>{{end}}
 				</dl>
 			</div>
 		</div>
 
 		<form class="card mb-4" method="post" action="/admin/{{$.Org.Slug}}/repositories/{{.Name}}">
-			<div class="card-header"><h3 class="card-title">Settings</h3></div>
+			<div class="card-header"><h3 class="card-title">{{t "common.settings"}}</h3></div>
 			<div class="card-body">
 				<div class="row g-3">
 					{{if eq .Type "proxy"}}
-					<div class="col-md-6"><label class="form-label required">Remote URL <input class="form-control" name="remote_url" type="url" value="{{.RemoteURL}}" required></label></div>
+					<div class="col-md-6"><label class="form-label required">{{t "repository.remote-url"}} <input class="form-control" name="remote_url" type="url" value="{{.RemoteURL}}" required></label></div>
 					<div class="col-md-6">
-						<label class="form-label" for="metadata_max_age">Index max age</label>
+						<label class="form-label" for="metadata_max_age">{{t "repository.index-max-age"}}</label>
 						<div class="input-group">
 							<input class="form-control" id="metadata_max_age" name="metadata_max_age" type="number" min="0" value="{{.Age.Value}}">
-							<select class="form-select" name="metadata_max_age_unit" aria-label="Unit">{{template "age-units" .Age.Unit}}</select>
+							<select class="form-select" name="metadata_max_age_unit" aria-label="{{t "repository.unit"}}">{{template "age-units" .Age.Unit}}</select>
 						</div>
 					</div>
 					<div class="col-md-6">
-						<label class="form-label" for="not_found_cache">Not-found cache</label>
+						<label class="form-label" for="not_found_cache">{{t "repository.not-found-cache"}}</label>
 						<div class="input-group">
 							<input class="form-control" id="not_found_cache" name="not_found_cache" type="number" min="0" value="{{.NotFound.Value}}">
-							<select class="form-select" name="not_found_cache_unit" aria-label="Unit">{{template "age-units" .NotFound.Unit}}</select>
+							<select class="form-select" name="not_found_cache_unit" aria-label="{{t "repository.unit"}}">{{template "age-units" .NotFound.Unit}}</select>
 						</div>
-						<div class="form-hint">How long a path the remote lacks is remembered before it is asked again; 0 asks every time.</div>
+						<div class="form-hint">{{t "repository.not-found-cache-hint"}}</div>
 					</div>
 					{{template "remote-credentials" .RemoteAuth}}
 					{{template "remote-certificate" .RemoteCertificate}}
 					{{end}}
 					{{if eq .Type "hosted"}}
-					<div class="col-md-6"><label class="form-label">Maximum upload size <input class="form-control" name="max_upload" value="{{with .MaxUploadBytes}}{{byteSize .}}{{end}}" autocomplete="off" placeholder="{{size .UploadLimit}}"></label><div class="form-hint">Such as 500MiB or 2GiB; empty keeps the default. Uploads past {{size .UploadLimit}} are refused.</div></div>
+					<div class="col-md-6"><label class="form-label">{{t "repository.max-upload"}} <input class="form-control" name="max_upload" value="{{with .MaxUploadBytes}}{{byteSize .}}{{end}}" autocomplete="off" placeholder="{{size .UploadLimit}}"></label><div class="form-hint">{{t "admin-repository.max-upload-hint" "Size" (size .UploadLimit)}}</div></div>
 					{{end}}
-					<div class="col-12"><label class="form-check"><input class="form-check-input" name="anonymous_read" type="checkbox"{{if .AnonymousRead}} checked{{end}}> <span class="form-check-label">Anonymous read: clients without credentials may download from it</span></label></div>
+					<div class="col-12"><label class="form-check"><input class="form-check-input" name="anonymous_read" type="checkbox"{{if .AnonymousRead}} checked{{end}}> <span class="form-check-label">{{t "repository.anonymous-read"}}</span></label></div>
 				</div>
-				<p class="text-secondary small mt-3 mb-0">The name, format, type and blob store of a repository never change.</p>
+				<p class="text-secondary small mt-3 mb-0">{{t "admin-repository.never-change"}}</p>
 			</div>
 			<div class="card-footer text-end">
-				<button type="submit" class="btn btn-primary">Save</button>
+				<button type="submit" class="btn btn-primary">{{t "common.save"}}</button>
 			</div>
 		</form>
 
 		{{if eq .Type "proxy"}}
 		<div class="card mb-4">
-			<div class="card-header"><h3 class="card-title">Remote outages</h3></div>
+			<div class="card-header"><h3 class="card-title">{{t "admin-repository.outages"}}</h3></div>
 			<div class="card-body">
-				<p class="text-secondary mb-0">After 3 failures in a row (unreachable, 5xx or 429), the remote is no longer asked: cached files are still served, and the remote is tried again after a wait that doubles up to 15 minutes.</p>
+				<p class="text-secondary mb-0">{{t "admin-repository.outages-rule"}}</p>
 			</div>
 			{{if .Outages}}
 			<div class="table-responsive">
 				<table class="table card-table table-vcenter">
-					<thead><tr><th>Started</th><th>State</th><th>Failures</th><th>Last error</th></tr></thead>
+					<thead><tr><th>{{t "admin-repository.outage-started"}}</th><th>{{t "admin-repository.state"}}</th><th>{{t "admin-repository.outage-failures"}}</th><th>{{t "admin-repository.outage-last-error"}}</th></tr></thead>
 					<tbody>
 						{{range .Outages}}
 						<tr>
 							<td>{{template "when" .StartedAt}}</td>
-							<td>{{with .EndedAt}}<span class="badge bg-green-lt">Ended {{template "when" .}}</span>{{else}}<span class="badge bg-red-lt">Blocked, tried again at <time datetime="{{.RetryAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.RetryAt.Format "15:04:05 MST"}}</time></span>{{end}}</td>
+							<td>{{with .EndedAt}}<span class="badge bg-green-lt">{{t "admin-repository.outage-ended"}} {{template "when" .}}</span>{{else}}<span class="badge bg-red-lt">{{t "admin-repository.outage-blocked"}} <time datetime="{{.RetryAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.RetryAt.Format "15:04:05 MST"}}</time></span>{{end}}</td>
 							<td>{{.Failures}}</td>
 							<td class="text-break"><code>{{.LastError}}</code></td>
 						</tr>
@@ -82,46 +82,46 @@ SPDX-License-Identifier: EUPL-1.2
 				</table>
 			</div>
 			{{else}}
-			<div class="card-body pt-0"><p class="text-secondary mb-0">The remote has never been blocked.</p></div>
+			<div class="card-body pt-0"><p class="text-secondary mb-0">{{t "admin-repository.never-blocked"}}</p></div>
 			{{end}}
 		</div>
 		{{end}}
 
 		{{if eq .Type "group"}}
 		<form class="card mb-4" method="post" action="/admin/{{$.Org.Slug}}/repositories/{{.Name}}/members">
-			<div class="card-header"><h3 class="card-title">Members</h3></div>
+			<div class="card-header"><h3 class="card-title">{{t "admin-repository.members"}}</h3></div>
 			<div class="card-body">
-				<label class="form-label required">Members, in order <input class="form-control" name="members" value="{{range $i, $m := .Members}}{{if $i}}, {{end}}{{$m}}{{end}}" required></label>
-				<div class="form-hint">Repository names separated by commas, tried in this order.{{with .Candidates}} {{$.Data.Format}} repositories: {{range $i, $c := .}}{{if $i}}, {{end}}<code>{{$c}}</code>{{end}}.{{end}}</div>
+				<label class="form-label required">{{t "repository.members-in-order"}} <input class="form-control" name="members" value="{{range $i, $m := .Members}}{{if $i}}, {{end}}{{$m}}{{end}}" required></label>
+				<div class="form-hint">{{t "repository.members-hint"}}{{with .Candidates}} {{t "repository.candidates" "Format" $.Data.Format}} {{range $i, $c := .}}{{if $i}}, {{end}}<code>{{$c}}</code>{{end}}.{{end}}</div>
 			</div>
 			<div class="card-footer text-end">
-				<button type="submit" class="btn btn-primary">Save</button>
+				<button type="submit" class="btn btn-primary">{{t "common.save"}}</button>
 			</div>
 		</form>
 		{{end}}
 
 		{{if .Signs}}
 		<div class="card mb-4">
-			<div class="card-header"><h3 class="card-title">{{template "icon" "key"}} Signing</h3></div>
+			<div class="card-header"><h3 class="card-title">{{template "icon" "key"}} {{t "admin-repository.signing"}}</h3></div>
 			<div class="table-responsive">
 				<table class="table card-table table-vcenter">
-					<thead><tr><th>Fingerprint</th><th>State</th></tr></thead>
+					<thead><tr><th>{{t "admin-repository.fingerprint"}}</th><th>{{t "admin-repository.state"}}</th></tr></thead>
 					<tbody>
 						{{range .SigningKeys}}
 						<tr>
 							<td><code>{{.Fingerprint}}</code></td>
-							<td>{{with .RetiresAt}}<span class="badge bg-yellow-lt">Retires {{template "when" .}}</span>{{else}}<span class="badge bg-green-lt">Current</span>{{end}}</td>
+							<td>{{with .RetiresAt}}<span class="badge bg-yellow-lt">{{t "admin-repository.key-retires"}} {{template "when" .}}</span>{{else}}<span class="badge bg-green-lt">{{t "admin-repository.key-current"}}</span>{{end}}</td>
 						</tr>
 						{{end}}
 					</tbody>
 				</table>
 			</div>
-			<div class="card-body text-secondary">Clients import the public keys from <code>{{.URL}}public.key</code>.</div>
-			<form class="card-footer" method="post" action="/admin/{{$.Org.Slug}}/repositories/{{.Name}}/signing-keys" data-confirm="Replace the signing key of {{.Name}}? Clients must import the new public key.">
+			<div class="card-body text-secondary">{{t "admin-repository.public-keys"}} <code>{{.URL}}public.key</code>.</div>
+			<form class="card-footer" method="post" action="/admin/{{$.Org.Slug}}/repositories/{{.Name}}/signing-keys" data-confirm="{{t "admin-repository.replace-key-confirm" "Name" .Name}}">
 				<div class="row g-3">
 					{{template "signing-key-fields" .KeyFields}}
-					<div class="col-md-6"><label class="form-label">Transition in days <input class="form-control" name="transition_days" type="number" min="0" max="365" value="0"></label><div class="form-hint">How long the current key signs on beside the new one, for a planned rotation; 0 drops it at once, as after a leak.</div></div>
-					<div class="col-12 text-end"><button type="submit" class="btn btn-primary">{{template "icon" "key"}} Replace the key</button></div>
+					<div class="col-md-6"><label class="form-label">{{t "admin-repository.transition"}} <input class="form-control" name="transition_days" type="number" min="0" max="365" value="0"></label><div class="form-hint">{{t "admin-repository.transition-hint"}}</div></div>
+					<div class="col-12 text-end"><button type="submit" class="btn btn-primary">{{template "icon" "key"}} {{t "admin-repository.replace-key"}}</button></div>
 				</div>
 			</form>
 		</div>
@@ -130,21 +130,21 @@ SPDX-License-Identifier: EUPL-1.2
 
 	<div class="col-lg-4">
 		<div class="card mb-4">
-			<div class="card-header"><h3 class="card-title">{{template "icon" "lock"}} Permissions</h3></div>
+			<div class="card-header"><h3 class="card-title">{{template "icon" "lock"}} {{t "admin-repository.permissions"}}</h3></div>
 			{{if .Permissions}}
 			<div class="table-responsive">
 				<table class="table card-table table-vcenter">
-					<thead><tr><th>User</th><th>Permission</th><th class="w-1"><span class="visually-hidden">Revoke</span></th></tr></thead>
+					<thead><tr><th>{{t "admin-repository.user"}}</th><th>{{t "admin-repository.permission"}}</th><th class="w-1"><span class="visually-hidden">{{t "admin-repository.revoke"}}</span></th></tr></thead>
 					<tbody>
 						{{range .Permissions}}
 						<tr>
 							<td>{{.Username}}</td>
-							<td>{{.Permission}}</td>
+							<td>{{t (print "permission." .Permission)}}</td>
 							<td>
-								<form method="post" action="/admin/{{$.Org.Slug}}/repositories/{{$.Data.Name}}/permissions" data-confirm="Revoke the permission of {{.Username}} on {{$.Data.Name}}?">
+								<form method="post" action="/admin/{{$.Org.Slug}}/repositories/{{$.Data.Name}}/permissions" data-confirm="{{t "admin-repository.revoke-confirm" "Username" .Username "Repository" $.Data.Name}}">
 									<input type="hidden" name="username" value="{{.Username}}">
 									<input type="hidden" name="permission" value="none">
-									<button type="submit" class="btn btn-ghost-danger btn-sm">{{template "icon" "trash"}} Revoke<span class="visually-hidden"> {{.Username}}</span></button>
+									<button type="submit" class="btn btn-ghost-danger btn-sm">{{template "icon" "trash"}} {{t "admin-repository.revoke"}}<span class="visually-hidden"> {{.Username}}</span></button>
 								</form>
 							</td>
 						</tr>
@@ -153,25 +153,25 @@ SPDX-License-Identifier: EUPL-1.2
 				</table>
 			</div>
 			{{else}}
-			<div class="card-body text-secondary">Only administrators{{if .AnonymousRead}}, and anonymous readers,{{end}} reach it.</div>
+			<div class="card-body text-secondary">{{if .AnonymousRead}}{{t "admin-repository.reached-by-admins-anonymous"}}{{else}}{{t "admin-repository.reached-by-admins"}}{{end}}</div>
 			{{end}}
 			{{if .Users}}
 			<form class="card-footer" method="post" action="/admin/{{$.Org.Slug}}/repositories/{{.Name}}/permissions">
 				<div class="row g-2 align-items-end">
-					<div class="col"><label class="form-label" for="grant-username">User</label><select class="form-select" id="grant-username" name="username">{{range .Users}}<option>{{.}}</option>{{end}}</select></div>
-					<div class="col"><label class="form-label" for="grant-permission">Permission</label><select class="form-select" id="grant-permission" name="permission">{{range .Levels}}<option>{{.}}</option>{{end}}</select></div>
-					<div class="col-auto"><button type="submit" class="btn btn-primary">Grant</button></div>
+					<div class="col"><label class="form-label" for="grant-username">{{t "admin-repository.user"}}</label><select class="form-select" id="grant-username" name="username">{{range .Users}}<option>{{.}}</option>{{end}}</select></div>
+					<div class="col"><label class="form-label" for="grant-permission">{{t "admin-repository.permission"}}</label><select class="form-select" id="grant-permission" name="permission">{{range .Levels}}<option value="{{.}}">{{t (print "permission." .)}}</option>{{end}}</select></div>
+					<div class="col-auto"><button type="submit" class="btn btn-primary">{{t "admin-repository.grant"}}</button></div>
 				</div>
 			</form>
 			{{end}}
 		</div>
 
 		<div class="card border-danger">
-			<div class="card-header"><h3 class="card-title text-danger">Delete the repository</h3></div>
+			<div class="card-header"><h3 class="card-title text-danger">{{t "admin-repository.delete"}}</h3></div>
 			<div class="card-body">
-				<p class="text-secondary">{{if eq .Type "group"}}The repositories it groups stay as they are.{{else}}Its files go with it; the blobs no other repository uses are purged by the worker.{{end}}{{template "leaves" .Groups}} This cannot be undone.</p>
-				<form method="post" action="/admin/{{$.Org.Slug}}/repositories/{{.Name}}/delete" data-confirm="Delete the repository {{.Name}}{{with .Usage}} and its {{count .Count "file"}}{{end}}?{{template "leaves" .Groups}} This cannot be undone.">
-					<button type="submit" class="btn btn-danger">{{template "icon" "trash"}} Delete {{.Name}}</button>
+				<p class="text-secondary">{{if eq .Type "group"}}{{t "admin-repository.delete-group"}}{{else}}{{t "admin-repository.delete-files"}}{{end}}{{template "leaves" .Groups}} {{t "common.irreversible"}}</p>
+				<form method="post" action="/admin/{{$.Org.Slug}}/repositories/{{.Name}}/delete" data-confirm="{{with .Usage}}{{t "admin-repository.delete-confirm-files" "Name" $.Data.Name "Count" .Count}}{{else}}{{t "admin-repository.delete-confirm" "Name" .Name}}{{end}}{{template "leaves" .Groups}} {{t "common.irreversible"}}">
+					<button type="submit" class="btn btn-danger">{{template "icon" "trash"}} {{t "admin-repository.delete-named" "Name" .Name}}</button>
 				</form>
 			</div>
 		</div>
@@ -180,4 +180,4 @@ SPDX-License-Identifier: EUPL-1.2
 {{end}}
 {{end}}
 
-{{define "leaves"}}{{with .}} It leaves the groups {{range $i, $g := .}}{{if $i}}, {{end}}{{$g}}{{end}}.{{end}}{{end}}
+{{define "leaves"}}{{with .}} {{t "admin-repository.leaves"}} {{range $i, $g := .}}{{if $i}}, {{end}}{{$g}}{{end}}.{{end}}{{end}}

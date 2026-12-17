@@ -1,9 +1,9 @@
 {{/*
 SPDX-License-Identifier: EUPL-1.2
 */ -}}
-{{define "title"}}Organizations - Platform - Alvenia{{end}}
-{{define "admin-title"}}Organizations{{end}}
-{{define "admin-subtitle"}}Each organization has its repositories, blob stores, members and administrators; an administrator of one manages those below it.{{end}}
+{{define "title"}}{{t "menu.organizations"}} - {{t "admin.platform"}} - Alvenia{{end}}
+{{define "admin-title"}}{{t "menu.organizations"}}{{end}}
+{{define "admin-subtitle"}}{{t "admin-organizations.subtitle"}}{{end}}
 {{define "admin-body"}}
 <div class="card mb-4">
 	{{template "name-filter" .Data.Filter}}
@@ -11,27 +11,27 @@ SPDX-License-Identifier: EUPL-1.2
 	<div class="table-responsive">
 		<table class="table card-table table-vcenter">
 			<thead>
-				<tr><th>Organization</th><th>Parent</th><th>Administrators</th><th class="w-1"><span class="visually-hidden">Delete</span></th></tr>
+				<tr><th>{{t "common.organization"}}</th><th>{{t "admin-organizations.parent"}}</th><th>{{t "admin-organizations.administrators"}}</th><th class="w-1"><span class="visually-hidden">{{t "common.delete"}}</span></th></tr>
 			</thead>
 			<tbody>
 				{{range .Data.Rows}}{{$org := .}}
 				<tr>
 					<td><span class="fw-bold">{{.Name}}</span> <code class="ms-1">{{.Slug}}</code></td>
-					<td>{{with .Parent}}<code>{{.}}</code>{{else}}<span class="text-secondary">root</span>{{end}}</td>
+					<td>{{with .Parent}}<code>{{.}}</code>{{else}}<span class="text-secondary">{{t "admin-organizations.root"}}</span>{{end}}</td>
 					<td>
 						{{range .Admins}}
-						<form class="d-inline" method="post" action="/platform/organizations/{{$org.Slug}}/administrators/{{.}}/delete" data-confirm="Take {{.}} out of {{$org.Name}}? Their permissions and tokens in it go with it.">
-							<button type="submit" class="badge bg-red-lt border-0">{{.}} {{template "icon" "x"}}<span class="visually-hidden"> take {{.}} out</span></button>
+						<form class="d-inline" method="post" action="/platform/organizations/{{$org.Slug}}/administrators/{{.}}/delete" data-confirm="{{t "admin-organizations.take-out-confirm" "Username" . "Organization" $org.Name}}">
+							<button type="submit" class="badge bg-red-lt border-0">{{.}} {{template "icon" "x"}}<span class="visually-hidden"> {{t "admin-organizations.take-out" "Username" .}}</span></button>
 						</form>
 						{{end}}
 						<form class="d-inline-flex gap-1 ms-1" method="post" action="/platform/organizations/{{.Slug}}/administrators">
-							<input class="form-control form-control-sm w-auto" name="username" required autocomplete="off" placeholder="username" aria-label="Administrator to name for {{.Name}}">
-							<button type="submit" class="btn btn-sm">Name</button>
+							<input class="form-control form-control-sm w-auto" name="username" required autocomplete="off" placeholder="{{t "admin-organizations.username-placeholder"}}" aria-label="{{t "admin-organizations.appoint-label" "Organization" .Name}}">
+							<button type="submit" class="btn btn-sm">{{t "admin-organizations.appoint"}}</button>
 						</form>
 					</td>
 					<td>
-						<form method="post" action="/platform/organizations/{{.Slug}}/delete" data-confirm="Delete the organization {{.Name}}? It must have no sub-organization, repository or blob store left. This cannot be undone.">
-							<button type="submit" class="btn btn-ghost-danger btn-sm">{{template "icon" "trash"}} Delete<span class="visually-hidden"> {{.Name}}</span></button>
+						<form method="post" action="/platform/organizations/{{.Slug}}/delete" data-confirm="{{t "admin-organizations.delete-confirm" "Name" .Name}}">
+							<button type="submit" class="btn btn-ghost-danger btn-sm">{{template "icon" "trash"}} {{t "common.delete"}}<span class="visually-hidden"> {{.Name}}</span></button>
 						</form>
 					</td>
 				</tr>
@@ -41,21 +41,21 @@ SPDX-License-Identifier: EUPL-1.2
 	</div>
 	{{template "pager" .Data.Pager}}
 	{{else if .Data.Filter.Query}}
-	<div class="card-body text-secondary">No organization matches. <a href="{{.Data.Filter.Action}}">Reset the filter</a> to see them all.</div>
+	<div class="card-body text-secondary">{{t "admin-organizations.no-match"}} <a href="{{.Data.Filter.Action}}">{{t "filter.reset-all"}}</a> {{t "filter.see-all"}}</div>
 	{{else}}
-	<div class="card-body text-secondary">No organization yet.</div>
+	<div class="card-body text-secondary">{{t "admin-organizations.empty"}}</div>
 	{{end}}
 </div>
 
 <form class="card" method="post" action="/platform/organizations">
-	<div class="card-header"><h3 class="card-title">{{template "icon" "plus"}} Create organization</h3></div>
+	<div class="card-header"><h3 class="card-title">{{template "icon" "plus"}} {{t "admin-organizations.create"}}</h3></div>
 	<div class="card-body">
 		<div class="row g-3">
-			<div class="col-md-4"><label class="form-label" for="org-name">Name</label><input class="form-control" id="org-name" name="name" required value="{{.Data.Form.Get "name"}}"></div>
-			<div class="col-md-4"><label class="form-label" for="org-slug">Identifier</label><input class="form-control" id="org-slug" name="slug" required autocomplete="off" value="{{.Data.Form.Get "slug"}}"><div class="form-hint">In every address: /repository/<em>identifier</em>/…; it cannot change.</div></div>
-			<div class="col-md-4"><label class="form-label" for="org-parent">Parent</label><select class="form-select" id="org-parent" name="parent"><option value="">none (root)</option>{{range .Data.Parents}}<option value="{{.Slug}}"{{if eq ($.Data.Form.Get "parent") .Slug}} selected{{end}}>{{.Name}} ({{.Slug}})</option>{{end}}</select></div>
+			<div class="col-md-4"><label class="form-label" for="org-name">{{t "common.name"}}</label><input class="form-control" id="org-name" name="name" required value="{{.Data.Form.Get "name"}}"></div>
+			<div class="col-md-4"><label class="form-label" for="org-slug">{{t "admin-organizations.identifier"}}</label><input class="form-control" id="org-slug" name="slug" required autocomplete="off" value="{{.Data.Form.Get "slug"}}"><div class="form-hint">{{t "admin-organizations.identifier-hint"}} /repository/<em>{{t "admin-organizations.identifier-word"}}</em>/…{{t "admin-organizations.identifier-fixed"}}</div></div>
+			<div class="col-md-4"><label class="form-label" for="org-parent">{{t "admin-organizations.parent"}}</label><select class="form-select" id="org-parent" name="parent"><option value="">{{t "admin-organizations.no-parent"}}</option>{{range .Data.Parents}}<option value="{{.Slug}}"{{if eq ($.Data.Form.Get "parent") .Slug}} selected{{end}}>{{.Name}} ({{.Slug}})</option>{{end}}</select></div>
 		</div>
 	</div>
-	<div class="card-footer text-end"><button type="submit" class="btn btn-primary">Create</button></div>
+	<div class="card-footer text-end"><button type="submit" class="btn btn-primary">{{t "common.create"}}</button></div>
 </form>
 {{end}}

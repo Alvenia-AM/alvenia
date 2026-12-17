@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/alvenia-am/alvenia/internal/blob"
+	"github.com/alvenia-am/alvenia/internal/i18n"
 	"github.com/alvenia-am/alvenia/internal/seal"
 )
 
@@ -25,8 +26,14 @@ func Conflict(
 	err error,
 ) error {
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && (pgErr.Code == pgerrcode.UniqueViolation || pgErr.Code == pgerrcode.ForeignKeyViolation) {
-		return fmt.Errorf("%w: %s", ErrConflict, pgErr.Message)
+	if !errors.As(err, &pgErr) {
+		return err
+	}
+	switch pgErr.Code {
+	case pgerrcode.UniqueViolation:
+		return i18n.NewError(ErrConflict, "refusal.conflict.taken", "Detail", pgErr.Message)
+	case pgerrcode.ForeignKeyViolation:
+		return i18n.NewError(ErrConflict, "refusal.conflict.in-use", "Detail", pgErr.Message)
 	}
 	return err
 }

@@ -50,7 +50,7 @@ func (a *Admin) SigningAlgorithms(
 func signsNothing(
 	repo meta.Repository,
 ) error {
-	return Invalid("a %s %s repository signs nothing and takes no signing key", repo.Type, repo.Format)
+	return Invalid("refusal.signing.signs-nothing", "Type", repo.Type, "Format", repo.Format)
 }
 
 // signingKey is the key a repository that signs gets: the one provided, or one generated with algorithm, the
@@ -63,11 +63,11 @@ func signingKey(
 ) (*signing.Key, error) {
 	if provided != "" {
 		if algorithm != "" {
-			return nil, Invalid("signing_algorithm is for a generated key, not one provided")
+			return nil, Invalid("refusal.signing.algorithm-generated-only")
 		}
 		k, err := signing.Parse(provided)
 		if err != nil {
-			return nil, Invalid("%v", err)
+			return nil, Invalid("refusal.signing.key", "Detail", err.Error())
 		}
 		if !slices.ContainsFunc(allowed, func(a signing.Algorithm) bool {
 			return a.Accepts(k)
@@ -88,7 +88,7 @@ func signingKey(
 	// A key made before its repository is created knows no organization slug yet.
 	k, err := signing.Generate(signing.Algorithm(algorithm), "Alvenia repository "+repo.Name)
 	if errors.Is(err, signing.ErrInvalidKey) {
-		return nil, Invalid("%v", err)
+		return nil, Invalid("refusal.signing.key", "Detail", err.Error())
 	}
 	return k, err
 }
@@ -99,13 +99,18 @@ func notVerified(
 	allowed []signing.Algorithm,
 ) error {
 	if len(allowed) == 0 {
-		return Invalid("%s clients verify no signing key", repo.Format)
+		return Invalid("refusal.signing.no-key-verified", "Format", repo.Format)
 	}
 	names := make([]string, len(allowed))
 	for i, a := range allowed {
 		names[i] = string(a)
 	}
-	return Invalid("%s clients verify keys of %s only", repo.Format, strings.Join(names, " or "))
+	if len(names) == 1 {
+		return Invalid("refusal.signing.algorithm-verified", "Format", repo.Format, "Algorithm", names[0])
+	}
+	// The word joining the last algorithm is the message's, said in each language.
+	last := len(names) - 1
+	return Invalid("refusal.signing.algorithms-verified", "Format", repo.Format, "First", strings.Join(names[:last], ", "), "Last", names[last])
 }
 
 // setSigningKey stores k as repo's current key, the one it replaces signing on for transition.
@@ -131,7 +136,7 @@ func (a *Admin) ReplaceSigningKey(
 	change SigningKeyChange,
 ) ([]meta.SigningKey, error) {
 	if change.TransitionDays < 0 || change.TransitionDays > MaxTransitionDays {
-		return nil, Invalid("transition_days must be from 0 to %d", MaxTransitionDays)
+		return nil, Invalid("refusal.signing.transition-range", "Max", MaxTransitionDays)
 	}
 	repo, err := a.db.RepositoryByName(ctx, orgID, name)
 	if err != nil {

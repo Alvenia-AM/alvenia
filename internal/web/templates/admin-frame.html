@@ -20,14 +20,14 @@ SPDX-License-Identifier: EUPL-1.2
 	<div class="container-xl">
 		<div class="row g-4">
 			<div class="col-md-3 col-xl-2">
-				<nav class="list-group list-group-transparent" aria-label="{{if $section.Platform}}Platform{{else}}Administration of {{.Org.Name}}{{end}}">
+				<nav class="list-group list-group-transparent" aria-label="{{if $section.Platform}}{{t "admin.platform"}}{{else}}{{t "admin.of" "Organization" .Org.Name}}{{end}}">
 					{{range adminMenu $section .Org.Slug}}{{$active := eq .Key $section.Key}}
-					<a class="list-group-item list-group-item-action d-flex align-items-center{{if $active}} active{{end}}" href="{{.URL}}"{{if $active}} aria-current="page"{{end}}><span class="me-2">{{template "icon" .Icon}}</span>{{.Label}}</a>
+					<a class="list-group-item list-group-item-action d-flex align-items-center{{if $active}} active{{end}}" href="{{.URL}}"{{if $active}} aria-current="page"{{end}}><span class="me-2">{{template "icon" .Icon}}</span>{{t .Label}}</a>
 					{{end}}
 				</nav>
 				{{if and (not $section.Platform) (gt (len .Administered) 1)}}
-				<div class="subheader mt-4 mb-2">Organizations</div>
-				<nav class="list-group list-group-transparent" aria-label="Organizations">
+				<div class="subheader mt-4 mb-2">{{t "menu.organizations"}}</div>
+				<nav class="list-group list-group-transparent" aria-label="{{t "menu.organizations"}}">
 					{{range .Administered}}{{$current := eq .Slug $.Org.Slug}}
 					<a class="list-group-item list-group-item-action{{if $current}} active{{end}}" href="/admin/{{.Slug}}/"{{if $current}} aria-current="true"{{end}}>{{.Name}}</a>
 					{{end}}
@@ -44,28 +44,28 @@ SPDX-License-Identifier: EUPL-1.2
 </div>
 {{end}}
 
-{{define "admin-area"}}{{if (adminSection .Page).Platform}}Platform{{else}}Administration · {{.Org.Name}}{{end}}{{end}}
+{{define "admin-area"}}{{if (adminSection .Page).Platform}}{{t "admin.platform"}}{{else}}{{t "admin.area" "Organization" .Org.Name}}{{end}}{{end}}
 
-{{define "store-type"}}{{if eq . "s3"}}<span class="badge bg-orange-lt">{{template "icon" "cloud"}} S3</span>{{else if eq . "file"}}<span class="badge bg-blue-lt">{{template "icon" "folder"}} File</span>{{else}}<span class="badge">{{.}}</span>{{end}}{{end}}
+{{define "store-type"}}{{if eq . "s3"}}<span class="badge bg-orange-lt">{{template "icon" "cloud"}} S3</span>{{else if eq . "file"}}<span class="badge bg-blue-lt">{{template "icon" "folder"}} {{t "store.file"}}</span>{{else}}<span class="badge">{{.}}</span>{{end}}{{end}}
 
-{{define "age-units"}}{{$chosen := .}}{{range ageUnits}}<option{{if eq .Name $chosen}} selected{{end}}>{{.Name}}</option>{{end}}{{end}}
+{{define "age-units"}}{{$chosen := .}}{{range ageUnits}}<option value="{{.Name}}"{{if eq .Name $chosen}} selected{{end}}>{{t (print "unit." .Name)}}</option>{{end}}{{end}}
 
 {{/* The credentials a proxy sends its remote, given the type it already has, empty for none or a new proxy. */}}
 {{define "remote-credentials"}}
-<div class="col-md-6"><label class="form-label">Remote credentials <select class="form-select" name="remote_auth">{{if .}}<option value="keep" selected>Keep the current ones ({{.}})</option>{{end}}<option value="none">None</option><option value="basic">Username and password</option><option value="bearer">Token</option></select></label><div class="form-hint">Sent to the remote's host only, sealed and never shown again.</div></div>
-<div class="col-md-6"><label class="form-label">Username <input class="form-control" name="remote_username" autocomplete="off"></label></div>
-<div class="col-md-6"><label class="form-label">Password <input class="form-control" name="remote_password" type="password" autocomplete="new-password"></label></div>
-<div class="col-md-6"><label class="form-label">Token <input class="form-control" name="remote_token" type="password" autocomplete="new-password"></label><div class="form-hint">For token credentials, instead of a username and a password.</div></div>
+<div class="col-md-6"><label class="form-label">{{t "remote.credentials"}} <select class="form-select" name="remote_auth">{{if .}}<option value="keep" selected>{{t "remote.credentials-keep" "Type" .}}</option>{{end}}<option value="none">{{t "remote.credentials-none"}}</option><option value="basic">{{t "remote.credentials-basic"}}</option><option value="bearer">{{t "remote.credentials-bearer"}}</option></select></label><div class="form-hint">{{t "remote.credentials-hint"}}</div></div>
+<div class="col-md-6"><label class="form-label">{{t "remote.username"}} <input class="form-control" name="remote_username" autocomplete="off"></label></div>
+<div class="col-md-6"><label class="form-label">{{t "remote.password"}} <input class="form-control" name="remote_password" type="password" autocomplete="new-password"></label></div>
+<div class="col-md-6"><label class="form-label">{{t "remote.token"}} <input class="form-control" name="remote_token" type="password" autocomplete="new-password"></label><div class="form-hint">{{t "remote.token-hint"}}</div></div>
 {{end}}
 
 {{/* The client certificate a proxy presents to its remote, given the one it already has, nil for none. */}}
 {{define "remote-certificate"}}
-<div class="col-md-6"><label class="form-label">Client certificate <textarea class="form-control font-monospace" name="remote_certificate" rows="3" autocomplete="off" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label><div class="form-hint">{{with .}}Presents {{.Subject}}, expiring {{.NotAfter.Format "2 Jan 2006"}}; paste another to replace it.{{else}}For a remote that asks for one: the PEM chain, the leaf first.{{end}}</div></div>
-<div class="col-md-6"><label class="form-label">Its private key <textarea class="form-control font-monospace" name="remote_certificate_key" rows="3" autocomplete="off" spellcheck="false" placeholder="-----BEGIN PRIVATE KEY-----"></textarea></label><div class="form-hint">Unencrypted PEM; it is sealed and never shown again. Presented to the remote's host only.</div></div>
-{{with .}}<div class="col-12"><label class="form-check"><input class="form-check-input" name="remove_remote_certificate" type="checkbox"> <span class="form-check-label">Remove the client certificate</span></label></div>{{end}}
+<div class="col-md-6"><label class="form-label">{{t "remote.certificate"}} <textarea class="form-control font-monospace" name="remote_certificate" rows="3" autocomplete="off" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label><div class="form-hint">{{with .}}{{t "remote.certificate-current" "Subject" .Subject "Expires" (.NotAfter.Format (t "format.date"))}}{{else}}{{t "remote.certificate-hint"}}{{end}}</div></div>
+<div class="col-md-6"><label class="form-label">{{t "remote.certificate-key"}} <textarea class="form-control font-monospace" name="remote_certificate_key" rows="3" autocomplete="off" spellcheck="false" placeholder="-----BEGIN PRIVATE KEY-----"></textarea></label><div class="form-hint">{{t "remote.certificate-key-hint"}}</div></div>
+{{with .}}<div class="col-12"><label class="form-check"><input class="form-check-input" name="remove_remote_certificate" type="checkbox"> <span class="form-check-label">{{t "remote.certificate-remove"}}</span></label></div>{{end}}
 {{end}}
 
 {{define "signing-key-fields"}}
-<div class="col-md-6"><label class="form-label">Key algorithm <select class="form-select" name="signing_algorithm">{{$chosen := .Chosen}}{{range .Algorithms}}<option value="{{.}}"{{if eq (print .) $chosen}} selected{{end}}>{{.Label}}</option>{{end}}</select></label><div class="form-hint">For a key Alvenia generates: choose one the clients of the repository read.</div></div>
-<div class="col-12"><label class="form-label">Or your own private key <textarea class="form-control font-monospace" name="signing_key" rows="3" autocomplete="off" spellcheck="false" placeholder="-----BEGIN PGP PRIVATE KEY BLOCK-----"></textarea></label><div class="form-hint">An armored OpenPGP private key without a passphrase, such as your organization's; it is sealed and never shown again. Empty, Alvenia generates one.</div></div>
+<div class="col-md-6"><label class="form-label">{{t "signing.algorithm"}} <select class="form-select" name="signing_algorithm">{{$chosen := .Chosen}}{{range .Algorithms}}<option value="{{.}}"{{if eq (print .) $chosen}} selected{{end}}>{{t .Label}}</option>{{end}}</select></label><div class="form-hint">{{t "signing.algorithm-hint"}}</div></div>
+<div class="col-12"><label class="form-label">{{t "signing.own-key"}} <textarea class="form-control font-monospace" name="signing_key" rows="3" autocomplete="off" spellcheck="false" placeholder="-----BEGIN PGP PRIVATE KEY BLOCK-----"></textarea></label><div class="form-hint">{{t "signing.own-key-hint"}}</div></div>
 {{end}}

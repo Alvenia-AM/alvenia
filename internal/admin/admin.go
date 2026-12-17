@@ -18,6 +18,7 @@ import (
 
 	"github.com/alvenia-am/alvenia/internal/auth"
 	"github.com/alvenia-am/alvenia/internal/core"
+	"github.com/alvenia-am/alvenia/internal/i18n"
 	"github.com/alvenia-am/alvenia/internal/meta"
 	"github.com/alvenia-am/alvenia/internal/signing"
 )
@@ -25,12 +26,12 @@ import (
 // ErrInvalid marks a request the caller must correct.
 var ErrInvalid = errors.New("invalid request")
 
-// Invalid builds an ErrInvalid with its reason.
+// Invalid builds an ErrInvalid with its reason, the message id and its values as name, value pairs.
 func Invalid(
-	format string,
-	args ...any,
+	id string,
+	pairs ...any,
 ) error {
-	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
+	return i18n.NewError(ErrInvalid, id, pairs...)
 }
 
 // NamePattern is what repository, user, blob store and token names must match, to stay safe in a URL path segment.
@@ -53,7 +54,7 @@ func checkPassword(
 	password string,
 ) error {
 	if utf8.RuneCountInString(password) < MinPassword {
-		return Invalid("password must have at least %d characters", MinPassword)
+		return Invalid("refusal.password.too-short", "Min", MinPassword)
 	}
 	return nil
 }
@@ -104,11 +105,11 @@ func NotFoundCache(
 }
 
 func errNotFoundCache() error {
-	return Invalid("the not-found cache must be from 0 to a year (%d hours, %d seconds)", int(MaxMetadataMaxAge/time.Hour), int(MaxMetadataMaxAge/time.Second))
+	return Invalid("refusal.proxy.not-found-cache-range", "Hours", int(MaxMetadataMaxAge/time.Hour), "Seconds", int(MaxMetadataMaxAge/time.Second))
 }
 
 func errMetadataMaxAge() error {
-	return Invalid("the index max age must be from 0 to a year (%d hours, %d seconds)", int(MaxMetadataMaxAge/time.Hour), int(MaxMetadataMaxAge/time.Second))
+	return Invalid("refusal.proxy.index-max-age-range", "Hours", int(MaxMetadataMaxAge/time.Hour), "Seconds", int(MaxMetadataMaxAge/time.Second))
 }
 
 // Admin applies the administration rules.
@@ -207,7 +208,7 @@ func (a *Admin) UpdateRepository(
 		return meta.Repository{}, err
 	}
 	if settings.Type != string(current.Type) {
-		return meta.Repository{}, Invalid("repository %s is %s and its type never changes", name, current.Type)
+		return meta.Repository{}, Invalid("refusal.repository.type-fixed", "Name", name, "Type", current.Type)
 	}
 	spec := RepositorySpec{
 		OrganizationID:    orgID,
@@ -300,24 +301,24 @@ func checkRemoteAuth(
 	}
 	for _, v := range []string{creds.Username, creds.Password, creds.Token} {
 		if strings.ContainsFunc(v, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
-			return Invalid("remote credentials must not hold control characters")
+			return Invalid("refusal.remote-auth.control-characters")
 		}
 	}
 	switch creds.Type {
 	case meta.RemoteBasic:
 		if creds.Username == "" || creds.Password == "" || creds.Token != "" || strings.Contains(creds.Username, ":") {
-			return Invalid("basic remote credentials take a username, without a colon, and a password")
+			return Invalid("refusal.remote-auth.basic")
 		}
 	case meta.RemoteBearer:
 		if creds.Token == "" || creds.Username != "" || creds.Password != "" {
-			return Invalid("bearer remote credentials take a token alone")
+			return Invalid("refusal.remote-auth.bearer")
 		}
 	case RemoteNone:
 		if *creds != (meta.RemoteCredentials{Type: RemoteNone}) {
-			return Invalid("remote credentials of type none take nothing else")
+			return Invalid("refusal.remote-auth.none")
 		}
 	default:
-		return Invalid("remote credentials are of type basic, bearer or none")
+		return Invalid("refusal.remote-auth.type")
 	}
 	return nil
 }
@@ -398,16 +399,16 @@ func (a *Admin) repository(
 		MaxUploadBytes:    spec.MaxUploadBytes,
 	}
 	if !ValidName(spec.Name) {
-		return repo, Invalid("name %q must match %s", spec.Name, NamePattern)
+		return repo, Invalid("refusal.repository.name-pattern", "Name", spec.Name, "Pattern", NamePattern)
 	}
 	if !a.svc.HasFormat(spec.Format) {
-		return repo, Invalid("unknown format %q", spec.Format)
+		return repo, Invalid("refusal.repository.unknown-format", "Format", spec.Format)
 	}
 	if repo.Type == meta.Group && !a.svc.Groups(spec.Format) {
-		return repo, Invalid("%s offers no group: clients list its hosted and proxy repositories as two sources", spec.Format)
+		return repo, Invalid("refusal.repository.no-group", "Format", spec.Format)
 	}
 	if spec.CleanupUnusedDays < 0 || spec.CleanupUnusedDays > MaxCleanupUnusedDays {
-		return repo, Invalid("cleanup_unused_days must be from 0 to %d", MaxCleanupUnusedDays)
+		return repo, Invalid("refusal.repository.cleanup-range", "Max", MaxCleanupUnusedDays)
 	}
 	if err := a.checkUploadLimit(spec); err != nil {
 		return repo, err
@@ -444,7 +445,7 @@ func (a *Admin) repository(
 		}
 	}
 	if repo.BlobStoreID == 0 {
-		return repo, Invalid("unknown blob store %q", spec.BlobStore)
+		return repo, Invalid("refusal.repository.unknown-blob-store", "Name", spec.BlobStore)
 	}
 	return repo, nil
 }
@@ -463,9 +464,9 @@ func (a *Admin) checkUploadLimit(
 ) error {
 	switch {
 	case spec.MaxUploadBytes < 0:
-		return Invalid("max_upload_bytes must be a number of bytes above zero, or zero for the format's default")
+		return Invalid("refusal.repository.upload-limit-negative")
 	case a.storage.MaxUpload > 0 && spec.MaxUploadBytes > a.storage.MaxUpload && spec.MaxUploadBytes != spec.keptUploadLimit:
-		return Invalid("max_upload_bytes must be at most %d, the limit of this instance", a.storage.MaxUpload)
+		return Invalid("refusal.repository.upload-limit-max", "Max", a.storage.MaxUpload)
 	}
 	return nil
 }
@@ -475,10 +476,10 @@ func checkShape(
 	spec RepositorySpec,
 ) error {
 	if spec.MaxUploadBytes > 0 && meta.RepositoryType(spec.Type) != meta.Hosted {
-		return Invalid("max_upload_bytes is only allowed on a hosted repository, the only one taking uploads")
+		return Invalid("refusal.repository.upload-limit-hosted")
 	}
 	if (spec.NotFoundCache != nil || spec.RemoteAuth != nil || spec.RemoteCertificate != nil) && meta.RepositoryType(spec.Type) != meta.Proxy {
-		return Invalid("only a proxy remembers its remote's missing paths and sends it credentials or a certificate")
+		return Invalid("refusal.repository.proxy-only")
 	}
 	if err := checkRemoteAuth(spec.RemoteAuth); err != nil {
 		return err
@@ -486,25 +487,25 @@ func checkShape(
 	switch meta.RepositoryType(spec.Type) {
 	case meta.Hosted, meta.Proxy:
 		if len(spec.Members) > 0 {
-			return Invalid("only a group has members")
+			return Invalid("refusal.repository.members-group-only")
 		}
 	case meta.Group:
 		if spec.BlobStore != "" || spec.RemoteURL != "" {
-			return Invalid("a group has neither blob store nor remote")
+			return Invalid("refusal.repository.group-shape")
 		}
 		return nil
 	default:
-		return Invalid("type must be hosted, proxy or group")
+		return Invalid("refusal.repository.type")
 	}
 	if meta.RepositoryType(spec.Type) == meta.Hosted {
 		if spec.RemoteURL != "" {
-			return Invalid("only a proxy has a remote")
+			return Invalid("refusal.repository.remote-proxy-only")
 		}
 		return nil
 	}
 	u, err := url.Parse(spec.RemoteURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return Invalid("remote_url %q must be an absolute http(s) URL", spec.RemoteURL)
+		return Invalid("refusal.repository.remote-url", "URL", spec.RemoteURL)
 	}
 	return nil
 }
@@ -520,7 +521,7 @@ func (a *Admin) members(
 		// Looked up in the group's organization only: a repository of another one is unknown here.
 		m, err := a.db.RepositoryByName(ctx, group.OrganizationID, name)
 		if err != nil {
-			return nil, Invalid("member %s: %v", name, err)
+			return nil, Invalid("refusal.group.member-unknown", "Name", name, "Detail", err.Error())
 		}
 		if err := memberRefusal(group, m); err != nil {
 			return nil, err
@@ -536,10 +537,10 @@ func memberRefusal(
 	m meta.Repository,
 ) error {
 	if m.Format != group.Format {
-		return Invalid("member %s is %s, the group is %s", m.Name, m.Format, group.Format)
+		return Invalid("refusal.group.member-format", "Name", m.Name, "Format", m.Format, "GroupFormat", group.Format)
 	}
 	if m.Name == group.Name {
-		return Invalid("a group cannot contain itself")
+		return Invalid("refusal.group.member-itself")
 	}
 	return nil
 }
@@ -575,7 +576,7 @@ func (a *Admin) SetMembers(
 		return meta.Repository{}, err
 	}
 	if group.Type != meta.Group {
-		return meta.Repository{}, Invalid("%s is not a group", group.Name)
+		return meta.Repository{}, Invalid("refusal.group.not-a-group", "Name", group.Name)
 	}
 	ids, err := a.members(ctx, group, names)
 	if err != nil {
@@ -606,7 +607,7 @@ func (a *Admin) CreateUser(
 	isAdmin bool,
 ) error {
 	if !ValidName(username) {
-		return Invalid("username %q must match %s", username, NamePattern)
+		return Invalid("refusal.user.username-pattern", "Name", username, "Pattern", NamePattern)
 	}
 	if err := checkPassword(password); err != nil {
 		return err
@@ -641,7 +642,7 @@ func (a *Admin) UpdateUser(
 		return auth.Principal{}, err
 	}
 	if change.Disabled != nil && *change.Disabled && user.UserID == caller.UserID {
-		return auth.Principal{}, Invalid("you cannot disable your own account")
+		return auth.Principal{}, Invalid("refusal.user.disable-self")
 	}
 	if err := a.auth.UpdateUser(ctx, user.UserID, change.Admin, change.Password, change.Disabled); err != nil {
 		return auth.Principal{}, err
@@ -679,10 +680,10 @@ func (a *Admin) IssueToken(
 		return "", fmt.Errorf("issue a token with %q: %w", caller.Via, core.ErrForbidden)
 	}
 	if !ValidName(name) {
-		return "", Invalid("name %q must match %s", name, NamePattern)
+		return "", Invalid("refusal.token.name-pattern", "Name", name, "Pattern", NamePattern)
 	}
 	if expiresAt != nil && !expiresAt.After(time.Now()) {
-		return "", Invalid("expires_at must be in the future")
+		return "", Invalid("refusal.token.expiry-past")
 	}
 	seen, err := a.auth.Organizations(ctx, caller)
 	if err != nil {
@@ -692,7 +693,7 @@ func (a *Admin) IssueToken(
 		return o.Slug == org
 	})
 	if i < 0 {
-		return "", Invalid("organization %q is not one of yours", org)
+		return "", Invalid("refusal.token.organization-not-yours", "Slug", org)
 	}
 	return a.auth.CreateToken(ctx, caller.UserID, seen[i].ID, name, expiresAt)
 }
@@ -772,7 +773,7 @@ func (a *Admin) CreateStarterSet(
 ) (meta.Repository, error) {
 	n, served := a.Starter(format)
 	if !served {
-		return meta.Repository{}, Invalid("no starter set for format %q", format)
+		return meta.Repository{}, Invalid("refusal.starter.unknown-format", "Format", format)
 	}
 	st := starters[format]
 	specs := []RepositorySpec{
@@ -797,7 +798,7 @@ func (a *Admin) CreateStarterSet(
 		return meta.Repository{}, err
 	}
 	if len(taken) > 0 {
-		return meta.Repository{}, Invalid("repository %s already exists", strings.Join(taken, ", "))
+		return meta.Repository{}, Invalid("refusal.starter.taken", "Names", strings.Join(taken, ", "))
 	}
 	var group meta.Repository
 	for _, s := range specs {
@@ -817,7 +818,7 @@ func (a *Admin) Grant(
 	p auth.Permission,
 ) error {
 	if !slices.Contains(auth.Permissions, p) {
-		return Invalid("permission must be one of %v", auth.Permissions)
+		return Invalid("refusal.permission.unknown", "Permissions", fmt.Sprint(auth.Permissions))
 	}
 	repo, user, err := a.subjects(ctx, orgID, repository, username)
 	if err != nil {

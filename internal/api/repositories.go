@@ -215,7 +215,7 @@ func repositorySpec(
 ) (admin.RepositorySpec, error) {
 	v, err := body.ValueByDiscriminator()
 	if err != nil {
-		return admin.RepositorySpec{}, admin.Invalid("%v", err)
+		return admin.RepositorySpec{}, admin.Invalid("refusal.request", "Detail", err.Error())
 	}
 	switch r := v.(type) {
 	case HostedRepositoryCreate:
@@ -265,7 +265,7 @@ func repositorySpec(
 			SigningAlgorithm: string(value(r.SigningAlgorithm)),
 		}, nil
 	default:
-		return admin.RepositorySpec{}, admin.Invalid("type must be hosted, proxy or group")
+		return admin.RepositorySpec{}, admin.Invalid("refusal.repository.type")
 	}
 }
 
@@ -297,7 +297,7 @@ func repositorySettings(
 ) (admin.RepositorySettings, error) {
 	v, err := body.ValueByDiscriminator()
 	if err != nil {
-		return admin.RepositorySettings{}, admin.Invalid("%v", err)
+		return admin.RepositorySettings{}, admin.Invalid("refusal.request", "Detail", err.Error())
 	}
 	switch r := v.(type) {
 	// A PUT replaces every setting: a cleanup left out is none, not the stored one.
@@ -337,7 +337,7 @@ func repositorySettings(
 			AnonymousRead: value(r.AnonymousRead),
 		}, nil
 	default:
-		return admin.RepositorySettings{}, admin.Invalid("type must be hosted, proxy or group")
+		return admin.RepositorySettings{}, admin.Invalid("refusal.repository.type")
 	}
 }
 

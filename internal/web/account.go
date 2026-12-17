@@ -4,7 +4,6 @@ package web
 
 import (
 	"errors"
-	"html/template"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,17 +12,21 @@ import (
 	"github.com/alvenia-am/alvenia/internal/admin"
 	"github.com/alvenia-am/alvenia/internal/auth"
 	"github.com/alvenia-am/alvenia/internal/core"
+	"github.com/alvenia-am/alvenia/internal/i18n"
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
 
 // maxTokenDays is the longest lifetime the tokens page accepts; leaving the field empty means no expiry.
 const maxTokenDays = 36500
 
+// errTokenNameTaken refuses a token named as one the caller already has.
+var errTokenNameTaken = errors.New("token name taken")
+
 // Account serves the pages of the signed-in user about their own account: the tokens they issued.
 type Account struct {
 	ui    *UI
 	rules *admin.Admin
-	page  *template.Template
+	pages pageSet
 }
 
 // NewAccount parses the tokens page over the shared layout.
@@ -31,11 +34,11 @@ func NewAccount(
 	ui *UI,
 	rules *admin.Admin,
 ) (*Account, error) {
-	page, err := parsePage("tokens")
+	pages, err := parsePages(ui.catalog, []string{"tokens"})
 	if err != nil {
 		return nil, err
 	}
-	return &Account{ui: ui, rules: rules, page: page}, nil
+	return &Account{ui: ui, rules: rules, pages: pages}, nil
 }
 
 // Mount adds the account routes to mux.
@@ -89,7 +92,7 @@ func (a *Account) issue(
 		// The upper bound keeps AddDate far from overflowing; the expiry itself is checked by IssueToken.
 		n, err := strconv.Atoi(days)
 		if err != nil || n < 1 || n > maxTokenDays {
-			a.render(w, r, p, http.StatusBadRequest, tokensData{}, admin.Invalid("the lifetime must be a number of days from 1 to %d", maxTokenDays))
+			a.render(w, r, p, http.StatusBadRequest, tokensData{}, admin.Invalid("refusal.token.lifetime", "Max", maxTokenDays))
 			return
 		}
 		t := time.Now().AddDate(0, 0, n)
@@ -98,11 +101,11 @@ func (a *Account) issue(
 	token, err := a.rules.IssueToken(r.Context(), p, r.PostFormValue("organization"), name, expiresAt)
 	switch {
 	case err == nil:
-		a.render(w, r, p, http.StatusCreated, tokensData{Issued: token, IssuedName: name, Done: "Token created."}, nil)
+		a.render(w, r, p, http.StatusCreated, tokensData{Issued: token, IssuedName: name, Done: "done.issued"}, nil)
 	case errors.Is(err, admin.ErrInvalid):
 		a.render(w, r, p, http.StatusBadRequest, tokensData{}, err)
 	case errors.Is(err, meta.ErrConflict):
-		a.render(w, r, p, http.StatusConflict, tokensData{}, errors.New("you already have a token named "+name))
+		a.render(w, r, p, http.StatusConflict, tokensData{}, i18n.NewError(errTokenNameTaken, "refusal.token.name-taken", "Name", name))
 	default:
 		a.ui.fail(w, r, err)
 	}
@@ -148,13 +151,13 @@ func (a *Account) render(
 	}
 	pg := a.ui.newPage(r, "tokens", data)
 	if refused != nil {
-		pg.Error = strings.TrimPrefix(refused.Error(), admin.ErrInvalid.Error()+": ")
+		pg.Error = a.ui.reason(r, refused)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// The value of a new token must not stay in a cache.
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	if err := a.page.Execute(w, pg); err != nil {
+	if err := a.pages[pg.Lang]["tokens"].Execute(w, pg); err != nil {
 		a.ui.logger.Warn("page rendering interrupted", "page", "tokens", "error", err)
 	}
 }

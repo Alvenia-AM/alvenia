@@ -6,10 +6,16 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/alvenia-am/alvenia/internal/i18n"
 )
 
 func TestAnIconNameCannotBreakOutOfItsSymbolReference(t *testing.T) {
-	page, err := parsePage("guide")
+	catalog, err := i18n.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := parsePage("guide", catalog, catalog.In(i18n.Default))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,35 +33,53 @@ func TestAnIconNameCannotBreakOutOfItsSymbolReference(t *testing.T) {
 	}
 }
 
-func TestHumanSize(t *testing.T) {
-	for n, want := range map[int64]string{
-		0:       "0\u00a0B",
-		1023:    "1023\u00a0B",
-		1024:    "1.0\u00a0KiB",
-		1536:    "1.5\u00a0KiB",
-		5 << 30: "5.0\u00a0GiB",
-		3 << 50: "3072.0\u00a0TiB",
+// localizers are the English and French localizers of the shipped catalog.
+func localizers(
+	t *testing.T,
+) (*i18n.Localizer, *i18n.Localizer) {
+	t.Helper()
+	catalog, err := i18n.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return catalog.In("en"), catalog.In("fr")
+}
+
+func TestHumanSizeSpeaksTheUnitsAndDecimalsOfTheLanguage(t *testing.T) {
+	en, fr := localizers(t)
+	for n, want := range map[int64][2]string{
+		0:       {"0\u00a0B", "0\u00a0o"},
+		1023:    {"1023\u00a0B", "1023\u00a0o"},
+		1024:    {"1.0\u00a0KiB", "1,0\u00a0Kio"},
+		1536:    {"1.5\u00a0KiB", "1,5\u00a0Kio"},
+		5 << 30: {"5.0\u00a0GiB", "5,0\u00a0Gio"},
+		3 << 50: {"3072.0\u00a0TiB", "3072,0\u00a0Tio"},
 	} {
-		if got := humanSize(n); got != want {
-			t.Errorf("humanSize(%d) = %q, want %q", n, got, want)
+		for i, loc := range []*i18n.Localizer{en, fr} {
+			if got, err := humanSize(loc, n); err != nil || got != want[i] {
+				t.Errorf("humanSize(%s, %d) = %q, %v; want %q", loc.Lang, n, got, err, want[i])
+			}
 		}
 	}
 }
 
-func TestAgo(t *testing.T) {
+func TestAgoSaysHowLongAgoInTheLanguage(t *testing.T) {
+	en, fr := localizers(t)
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
-	for d, want := range map[time.Duration]string{
-		30 * time.Second:                "just now",
-		5 * time.Minute:                 "5 min ago",
-		3 * time.Hour:                   "3 h ago",
-		30 * time.Hour:                  "yesterday",
-		10 * 24 * time.Hour:             "10 days ago",
-		40 * 24 * time.Hour:             "28 Oct 2026",
-		-10 * time.Second:               "just now",
-		59*time.Minute + 59*time.Second: "59 min ago",
+	for d, want := range map[time.Duration][2]string{
+		30 * time.Second:                {"just now", "à l'instant"},
+		5 * time.Minute:                 {"5 min ago", "il y a 5\u00a0min"},
+		3 * time.Hour:                   {"3 h ago", "il y a 3\u00a0h"},
+		30 * time.Hour:                  {"yesterday", "hier"},
+		10 * 24 * time.Hour:             {"10 days ago", "il y a 10 jours"},
+		40 * 24 * time.Hour:             {"28 Oct 2026", "28/10/2026"},
+		-10 * time.Second:               {"just now", "à l'instant"},
+		59*time.Minute + 59*time.Second: {"59 min ago", "il y a 59\u00a0min"},
 	} {
-		if got := ago(now.Add(-d), now); got != want {
-			t.Errorf("ago(%v before) = %q, want %q", d, got, want)
+		for i, loc := range []*i18n.Localizer{en, fr} {
+			if got, err := ago(loc, now.Add(-d), now); err != nil || got != want[i] {
+				t.Errorf("ago(%s, %v before) = %q, %v; want %q", loc.Lang, d, got, err, want[i])
+			}
 		}
 	}
 }

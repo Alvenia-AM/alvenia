@@ -91,7 +91,7 @@ func (a *Admin) loadRepositories(
 	if data.Rows, err = a.rows(r, page.Rows); err != nil {
 		return nil, err
 	}
-	data.Pager = newPager(r, page, "repositories")
+	data.Pager = newPager(r, page, "count.repositories")
 	return data, nil
 }
 
@@ -246,7 +246,7 @@ func formUploadLimit(
 	}
 	size, err := bytesize.Parse(v)
 	if err != nil {
-		return 0, admin.Invalid("maximum upload size %q: %v", v, err)
+		return 0, admin.Invalid("refusal.form.upload-limit", "Value", v, "Detail", err.Error())
 	}
 	return size, nil
 }
@@ -299,11 +299,6 @@ type repositoryData struct {
 
 // shownOutages is how many outages of a proxy's remote its page lists.
 const shownOutages = 10
-
-// CleanupDays returns the cleanup set through the API as an int64, the type the count template function takes.
-func (d repositoryData) CleanupDays() int64 {
-	return int64(d.CleanupUnusedDays)
-}
 
 // loadRepository reads the repository named in the path, with its members, groups, permissions and the users
 // a permission may be granted to.
@@ -441,7 +436,7 @@ func (a *Admin) replaceSigningKey(
 	var err error
 	if days := strings.TrimSpace(r.PostFormValue("transition_days")); days != "" {
 		if change.TransitionDays, err = strconv.Atoi(days); err != nil {
-			err = admin.Invalid("transition %q is not a number of days", days)
+			err = admin.Invalid("refusal.form.transition-days", "Value", days)
 		}
 	}
 	if err == nil {

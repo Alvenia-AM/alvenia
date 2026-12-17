@@ -1,20 +1,20 @@
 {{/*
 SPDX-License-Identifier: EUPL-1.2
 */ -}}
-{{define "title"}}Create repository - Administration - Alvenia{{end}}
-{{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="Breadcrumb"><li class="breadcrumb-item">{{template "admin-area" .}}</li><li class="breadcrumb-item"><a href="/admin/{{$.Org.Slug}}/repositories">Repositories</a></li></ol>{{end}}
-{{define "admin-title"}}Create repository{{end}}
-{{define "admin-actions"}}<a class="btn btn-ghost-secondary" href="/admin/{{$.Org.Slug}}/repositories">Cancel</a>{{end}}
+{{define "title"}}{{t "admin-repositories.create"}} - {{t "nav.administration"}} - Alvenia{{end}}
+{{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="{{t "common.breadcrumb"}}"><li class="breadcrumb-item">{{template "admin-area" .}}</li><li class="breadcrumb-item"><a href="/admin/{{$.Org.Slug}}/repositories">{{t "menu.repositories"}}</a></li></ol>{{end}}
+{{define "admin-title"}}{{t "admin-repositories.create"}}{{end}}
+{{define "admin-actions"}}<a class="btn btn-ghost-secondary" href="/admin/{{$.Org.Slug}}/repositories">{{t "common.cancel"}}</a>{{end}}
 {{define "admin-body"}}
 {{with .Data}}
 <ul class="steps steps-counter mb-4">
-	<li class="step-item{{if not .Format}} active{{end}}">{{if .Format}}<a href="/admin/{{$.Org.Slug}}/create/repository">Format</a>{{else}}Format{{end}}</li>
-	<li class="step-item{{if and .Format (not .Type)}} active{{end}}">{{if .Type}}<a href="/admin/{{$.Org.Slug}}/create/repository?format={{.Format}}">Type</a>{{else}}Type{{end}}</li>
-	<li class="step-item{{if .Type}} active{{end}}">Settings</li>
+	<li class="step-item{{if not .Format}} active{{end}}">{{if .Format}}<a href="/admin/{{$.Org.Slug}}/create/repository">{{t "common.format"}}</a>{{else}}{{t "common.format"}}{{end}}</li>
+	<li class="step-item{{if and .Format (not .Type)}} active{{end}}">{{if .Type}}<a href="/admin/{{$.Org.Slug}}/create/repository?format={{.Format}}">{{t "common.type"}}</a>{{else}}{{t "common.type"}}{{end}}</li>
+	<li class="step-item{{if .Type}} active{{end}}">{{t "common.settings"}}</li>
 </ul>
 
 {{if not .Format}}
-<h3>Select the format</h3>
+<h3>{{t "admin-repository-new.select-format"}}</h3>
 <div class="row row-cards">
 	{{range .Formats}}
 	<div class="col-6 col-sm-4 col-lg-3">
@@ -29,7 +29,7 @@ SPDX-License-Identifier: EUPL-1.2
 </div>
 
 {{else if not .Type}}
-<h3>Select the type of the {{.Format}} repository</h3>
+<h3>{{t "admin-repository-new.select-type" "Format" .Format}}</h3>
 <div class="row row-cards">
 	{{range .Types}}
 	<div class="col-md-4">
@@ -37,28 +37,28 @@ SPDX-License-Identifier: EUPL-1.2
 			<div class="card-body">
 				<span class="avatar bg-{{.Color}}-lt mb-2">{{template "icon" .Icon}}</span>
 				<div class="fw-bold text-capitalize">{{.Name}}</div>
-				<div class="text-secondary small">{{.Summary}}</div>
+				<div class="text-secondary small">{{t .Summary}}</div>
 			</div>
 		</a>
 	</div>
 	{{end}}
 </div>
 {{if not .BlobStores}}
-<div class="alert alert-warning mt-4" role="alert">Hosted and proxy repositories store their files in a blob store: <a href="/admin/{{$.Org.Slug}}/create/blob-store">create one</a> first.</div>
+<div class="alert alert-warning mt-4" role="alert">{{t "admin-repository-new.needs-store"}} <a href="/admin/{{$.Org.Slug}}/create/blob-store">{{t "admin-repository-new.create-store"}}</a> {{t "admin-repository-new.create-store-first"}}</div>
 {{else}}{{with .Starter}}
 <form class="card mt-4" id="quick-start" method="post" action="/admin/{{$.Org.Slug}}/starter">
 	<input type="hidden" name="format" value="{{$.Data.Format}}">
 	<div class="card-body">
 		{{if .Group}}
-		<h3 class="card-title">{{template "icon" "rocket"}} Or all three at once</h3>
-		<p class="text-secondary">A hosted repository <strong>{{.Hosted}}</strong> for what you publish, a proxy <strong>{{.Proxy}}</strong> of the public registry, and a group <strong>{{.Group}}</strong> of both: the URL to give your clients.</p>
+		<h3 class="card-title">{{template "icon" "rocket"}} {{t "admin-repository-new.starter.three"}}</h3>
+		<p class="text-secondary">{{t "admin-repository-new.starter.hosted"}} <strong>{{.Hosted}}</strong> {{t "admin-repository-new.starter.three-proxy"}} <strong>{{.Proxy}}</strong> {{t "admin-repository-new.starter.three-group"}} <strong>{{.Group}}</strong> {{t "admin-repository-new.starter.three-end"}}</p>
 		{{else}}
-		<h3 class="card-title">{{template "icon" "rocket"}} Or both at once</h3>
-		<p class="text-secondary">A hosted repository <strong>{{.Hosted}}</strong> for what you publish and a proxy <strong>{{.Proxy}}</strong> of the public registry: {{$.Data.Format}} offers no group, so clients list both as sources.</p>
+		<h3 class="card-title">{{template "icon" "rocket"}} {{t "admin-repository-new.starter.two"}}</h3>
+		<p class="text-secondary">{{t "admin-repository-new.starter.hosted"}} <strong>{{.Hosted}}</strong> {{t "admin-repository-new.starter.two-proxy"}} <strong>{{.Proxy}}</strong> {{t "admin-repository-new.starter.two-end" "Format" $.Data.Format}}</p>
 		{{end}}
 		<div class="row g-2 align-items-end">
-			<div class="col-md-4"><label class="form-label" for="starter-blob-store">Blob store</label><select class="form-select" id="starter-blob-store" name="blob_store">{{range $.Data.BlobStores}}<option>{{.Name}}</option>{{end}}</select></div>
-			<div class="col-md-auto"><button type="submit" class="btn btn-outline-primary">{{template "icon" "rocket"}} Create the {{if .Group}}three{{else}}two{{end}} repositories</button></div>
+			<div class="col-md-4"><label class="form-label" for="starter-blob-store">{{t "common.blob-store"}}</label><select class="form-select" id="starter-blob-store" name="blob_store">{{range $.Data.BlobStores}}<option>{{.Name}}</option>{{end}}</select></div>
+			<div class="col-md-auto"><button type="submit" class="btn btn-outline-primary">{{template "icon" "rocket"}} {{if .Group}}{{t "admin-repository-new.starter.create-three"}}{{else}}{{t "admin-repository-new.starter.create-two"}}{{end}}</button></div>
 		</div>
 	</div>
 </form>
@@ -66,7 +66,7 @@ SPDX-License-Identifier: EUPL-1.2
 
 {{else}}
 {{if and (ne .Type "group") (not .BlobStores)}}
-<div class="alert alert-warning" role="alert">A {{.Type}} repository stores its files in a blob store: <a href="/admin/{{$.Org.Slug}}/create/blob-store">create one</a> first.</div>
+<div class="alert alert-warning" role="alert">{{t "admin-repository-new.type-needs-store" "Type" .Type}} <a href="/admin/{{$.Org.Slug}}/create/blob-store">{{t "admin-repository-new.create-store"}}</a> {{t "admin-repository-new.create-store-first"}}</div>
 {{end}}
 <form class="card" method="post" action="/admin/{{$.Org.Slug}}/repositories">
 	<input type="hidden" name="format" value="{{.Format}}">
@@ -76,47 +76,47 @@ SPDX-License-Identifier: EUPL-1.2
 	</div>
 	<div class="card-body">
 		<div class="row g-3">
-			<div class="col-md-6"><label class="form-label required">Name <input class="form-control" name="name" value="{{.Form.Get "name"}}" required autocomplete="off" placeholder="releases"></label><div class="form-hint">Lowercase letters, digits, dots, dashes and underscores; it becomes part of the URL.</div></div>
+			<div class="col-md-6"><label class="form-label required">{{t "common.name"}} <input class="form-control" name="name" value="{{.Form.Get "name"}}" required autocomplete="off" placeholder="releases"></label><div class="form-hint">{{t "admin-repository-new.name-hint"}}</div></div>
 			{{if ne .Type "group"}}
-			<div class="col-md-6"><label class="form-label required">Blob store <select class="form-select" name="blob_store">{{range .BlobStores}}<option{{if eq .Name ($.Data.Form.Get "blob_store")}} selected{{end}}>{{.Name}}</option>{{end}}</select></label><div class="form-hint">Where its files are stored; it cannot change later.</div></div>
+			<div class="col-md-6"><label class="form-label required">{{t "common.blob-store"}} <select class="form-select" name="blob_store">{{range .BlobStores}}<option{{if eq .Name ($.Data.Form.Get "blob_store")}} selected{{end}}>{{.Name}}</option>{{end}}</select></label><div class="form-hint">{{t "admin-repository-new.blob-store-hint"}}</div></div>
 			{{end}}
 			{{if eq .Type "proxy"}}
-			<div class="col-md-6"><label class="form-label required">Remote URL <input class="form-control" name="remote_url" type="url" value="{{.Form.Get "remote_url"}}" required placeholder="https://repo1.maven.org/maven2/"></label></div>
+			<div class="col-md-6"><label class="form-label required">{{t "repository.remote-url"}} <input class="form-control" name="remote_url" type="url" value="{{.Form.Get "remote_url"}}" required placeholder="https://repo1.maven.org/maven2/"></label></div>
 			<div class="col-md-6">
-				<label class="form-label" for="metadata_max_age">Index max age</label>
+				<label class="form-label" for="metadata_max_age">{{t "repository.index-max-age"}}</label>
 				<div class="input-group">
 					<input class="form-control" id="metadata_max_age" name="metadata_max_age" type="number" min="0" value="{{with .Form.Get "metadata_max_age"}}{{.}}{{else}}{{$.Data.Age.Value}}{{end}}">
-					<select class="form-select" name="metadata_max_age_unit" aria-label="Unit">{{template "age-units" (or (.Form.Get "metadata_max_age_unit") .Age.Unit)}}</select>
+					<select class="form-select" name="metadata_max_age_unit" aria-label="{{t "repository.unit"}}">{{template "age-units" (or (.Form.Get "metadata_max_age_unit") .Age.Unit)}}</select>
 				</div>
-				<div class="form-hint">How long an index fetched from the remote is trusted before it is fetched again.</div>
+				<div class="form-hint">{{t "admin-repository-new.index-max-age-hint"}}</div>
 			</div>
 			<div class="col-md-6">
-				<label class="form-label" for="not_found_cache">Not-found cache</label>
+				<label class="form-label" for="not_found_cache">{{t "repository.not-found-cache"}}</label>
 				<div class="input-group">
 					<input class="form-control" id="not_found_cache" name="not_found_cache" type="number" min="0" value="{{with .Form.Get "not_found_cache"}}{{.}}{{else}}{{$.Data.NotFound.Value}}{{end}}">
-					<select class="form-select" name="not_found_cache_unit" aria-label="Unit">{{template "age-units" (or (.Form.Get "not_found_cache_unit") .NotFound.Unit)}}</select>
+					<select class="form-select" name="not_found_cache_unit" aria-label="{{t "repository.unit"}}">{{template "age-units" (or (.Form.Get "not_found_cache_unit") .NotFound.Unit)}}</select>
 				</div>
-				<div class="form-hint">How long a path the remote lacks is remembered before it is asked again; 0 asks every time.</div>
+				<div class="form-hint">{{t "repository.not-found-cache-hint"}}</div>
 			</div>
 			{{template "remote-credentials" ""}}
 			{{template "remote-certificate" ""}}
 			{{end}}
 			{{if eq .Type "hosted"}}
-			<div class="col-md-6"><label class="form-label">Maximum upload size <input class="form-control" name="max_upload" value="{{.Form.Get "max_upload"}}" autocomplete="off" placeholder="{{size .UploadLimit}}"></label><div class="form-hint">Such as 500MiB or 2GiB; empty keeps the default of {{.Format}}, {{size .UploadLimit}}.</div></div>
+			<div class="col-md-6"><label class="form-label">{{t "repository.max-upload"}} <input class="form-control" name="max_upload" value="{{.Form.Get "max_upload"}}" autocomplete="off" placeholder="{{size .UploadLimit}}"></label><div class="form-hint">{{t "admin-repository-new.max-upload-hint" "Format" .Format "Size" (size .UploadLimit)}}</div></div>
 			{{end}}
 			{{if eq .Type "group"}}
-			<div class="col-12"><label class="form-label required">Members, in order <input class="form-control" name="members" value="{{.Form.Get "members"}}" required placeholder="{{range $i, $c := .Candidates}}{{if $i}}, {{end}}{{$c}}{{end}}"></label><div class="form-hint">Repository names separated by commas, tried in this order.{{with .Candidates}} {{$.Data.Format}} repositories: {{range $i, $c := .}}{{if $i}}, {{end}}<code>{{$c}}</code>{{end}}.{{end}}</div></div>
+			<div class="col-12"><label class="form-label required">{{t "repository.members-in-order"}} <input class="form-control" name="members" value="{{.Form.Get "members"}}" required placeholder="{{range $i, $c := .Candidates}}{{if $i}}, {{end}}{{$c}}{{end}}"></label><div class="form-hint">{{t "repository.members-hint"}}{{with .Candidates}} {{t "repository.candidates" "Format" $.Data.Format}} {{range $i, $c := .}}{{if $i}}, {{end}}<code>{{$c}}</code>{{end}}.{{end}}</div></div>
 			{{end}}
-			<div class="col-12"><label class="form-check"><input class="form-check-input" name="anonymous_read" type="checkbox"{{if .Form.Get "anonymous_read"}} checked{{end}}> <span class="form-check-label">Anonymous read: clients without credentials may download from it</span></label></div>
+			<div class="col-12"><label class="form-check"><input class="form-check-input" name="anonymous_read" type="checkbox"{{if .Form.Get "anonymous_read"}} checked{{end}}> <span class="form-check-label">{{t "repository.anonymous-read"}}</span></label></div>
 			{{if .Signs}}
-			<div class="col-12"><h4 class="mb-0">{{template "icon" "key"}} Signing key</h4><div class="form-hint">The {{.Format}} clients verify its indexes against it.</div></div>
+			<div class="col-12"><h4 class="mb-0">{{template "icon" "key"}} {{t "repository.signing-key"}}</h4><div class="form-hint">{{t "admin-repository-new.signing-hint" "Format" .Format}}</div></div>
 			{{template "signing-key-fields" (.KeyFields.With (.Form.Get "signing_algorithm"))}}
 			{{end}}
 		</div>
 	</div>
 	<div class="card-footer d-flex">
-		<a class="btn btn-ghost-secondary" href="/admin/{{$.Org.Slug}}/create/repository?format={{.Format}}">{{template "icon" "arrow-left"}} Back</a>
-		<button type="submit" class="btn btn-primary ms-auto">{{template "icon" "plus"}} Create</button>
+		<a class="btn btn-ghost-secondary" href="/admin/{{$.Org.Slug}}/create/repository?format={{.Format}}">{{template "icon" "arrow-left"}} {{t "common.back"}}</a>
+		<button type="submit" class="btn btn-primary ms-auto">{{template "icon" "plus"}} {{t "common.create"}}</button>
 	</div>
 </form>
 {{end}}

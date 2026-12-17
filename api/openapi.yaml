@@ -994,6 +994,9 @@ components:
         detail:
           type: string
           description: What to correct; absent when the server hides the cause.
+        code:
+          type: string
+          description: The stable id of a refusal, such as refusal.repository.name-pattern, which the web interface translates; detail is its English text. Absent for an error without one.
     BlobStore:
       description: A blob store, its configuration depending on its type; the secret_key is never served.
       oneOf:

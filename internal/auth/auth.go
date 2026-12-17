@@ -39,6 +39,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/alvenia-am/alvenia/internal/core"
+	"github.com/alvenia-am/alvenia/internal/i18n"
 	"github.com/alvenia-am/alvenia/internal/meta"
 	"github.com/alvenia-am/alvenia/internal/seal"
 )
@@ -94,6 +95,8 @@ type Principal struct {
 	OrganizationID int64
 	// Disabled is true for an account a platform administrator disabled, which nothing authenticates.
 	Disabled bool
+	// Locale is the language the user chose for the web interface, empty when they chose none.
+	Locale string
 }
 
 // Service authenticates requests against the users and tokens of the database.
@@ -146,7 +149,7 @@ func (s *Service) CreateUser(
 		return 0, fmt.Errorf("create a user: %w", meta.Conflict(err))
 	}
 	if tag.RowsAffected() == 0 {
-		return 0, fmt.Errorf("create a user: %w: the name is taken", meta.ErrConflict)
+		return 0, fmt.Errorf("create a user: %w", i18n.NewError(meta.ErrConflict, "refusal.user.name-taken"))
 	}
 	return row.ID, nil
 }
@@ -411,7 +414,19 @@ func keepAnAdministrator(
 		return fmt.Errorf("lock the administrators: %w", err)
 	}
 	if len(admins) == 1 && admins[0] == userID {
-		return fmt.Errorf("%w: this user is the last platform administrator: make another one first", meta.ErrConflict)
+		return i18n.NewError(meta.ErrConflict, "refusal.user.last-administrator")
+	}
+	return nil
+}
+
+// SetLocale keeps the language a user chose for the web interface.
+func (s *Service) SetLocale(
+	ctx context.Context,
+	userID int64,
+	locale string,
+) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE users SET locale = $2 WHERE id = $1`, userID, locale); err != nil {
+		return fmt.Errorf("set the language of user %d: %w", userID, err)
 	}
 	return nil
 }
@@ -544,10 +559,11 @@ func (s *Service) byToken(
 	var kind TokenKind
 	var name meta.SealedUserName
 	// A token limited to an organization never carries the platform administrator's right.
-	err := s.pool.QueryRow(ctx, `SELECT `+meta.UserNameColumns+`, u.platform_admin AND t.organization_id IS NULL, t.kind, coalesce(t.organization_id, 0)
+	err := s.pool.QueryRow(ctx, `SELECT `+meta.UserNameColumns+`, u.platform_admin AND t.organization_id IS NULL, t.kind, coalesce(t.organization_id, 0),
+			coalesce(u.locale, '')
 		FROM tokens t JOIN users u ON u.id = t.user_id
 		WHERE t.token_hash = $1 AND (t.expires_at IS NULL OR t.expires_at > now()) AND u.disabled_at IS NULL`, hashToken(token)).
-		Scan(append(name.Targets(), &p.PlatformAdmin, &kind, &p.OrganizationID)...)
+		Scan(append(name.Targets(), &p.PlatformAdmin, &kind, &p.OrganizationID, &p.Locale)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Principal{}, fmt.Errorf("unknown or expired token: %w", core.ErrUnauthenticated)
 	}
@@ -576,8 +592,8 @@ func (s *Service) byPassword(
 ) (Principal, error) {
 	p := Principal{Via: ByPassword, Username: username}
 	var hash string
-	err := s.pool.QueryRow(ctx, `SELECT id, platform_admin, password_hash FROM users WHERE username_index = ANY($1) AND disabled_at IS NULL`, meta.UsernameIndexes(s.keys, username)).
-		Scan(&p.UserID, &p.PlatformAdmin, &hash)
+	err := s.pool.QueryRow(ctx, `SELECT id, platform_admin, password_hash, coalesce(locale, '') FROM users WHERE username_index = ANY($1) AND disabled_at IS NULL`,
+		meta.UsernameIndexes(s.keys, username)).Scan(&p.UserID, &p.PlatformAdmin, &hash, &p.Locale)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Principal{}, fmt.Errorf("unknown user: %w", core.ErrUnauthenticated)
 	}

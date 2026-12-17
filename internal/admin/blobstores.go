@@ -6,12 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/alvenia-am/alvenia/internal/blob"
+	"github.com/alvenia-am/alvenia/internal/i18n"
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
 
@@ -32,7 +32,7 @@ func (a *Admin) CreateBlobStore(
 	spec meta.BlobStore,
 ) (meta.BlobStore, error) {
 	if !ValidName(spec.Name) {
-		return meta.BlobStore{}, Invalid("name %q must match %s", spec.Name, NamePattern)
+		return meta.BlobStore{}, Invalid("refusal.blob-store.name-pattern", "Name", spec.Name, "Pattern", NamePattern)
 	}
 	spec.OrganizationID = org.ID
 	// Each type opened on its own, so a configuration meant for S3 never reaches the file system.
@@ -40,7 +40,7 @@ func (a *Admin) CreateBlobStore(
 	switch spec.Type {
 	case "file":
 		if !a.storage.FileStores {
-			return meta.BlobStore{}, Invalid("this instance keeps no files on its own disks: use an S3 blob store")
+			return meta.BlobStore{}, Invalid("refusal.blob-store.no-file-stores")
 		}
 		// Only the configuration rebuilt inside the root is opened and stored, never the one received.
 		config, rootErr := a.underRoot(org, spec.Config)
@@ -57,10 +57,10 @@ func (a *Admin) CreateBlobStore(
 		_, err = blob.OpenS3(config)
 		spec.Config = config
 	default:
-		err = fmt.Errorf("unknown blob store type %q", spec.Type)
+		return meta.BlobStore{}, Invalid("refusal.blob-store.unknown-type", "Type", spec.Type)
 	}
 	if err != nil {
-		return meta.BlobStore{}, Invalid("%v", err)
+		return meta.BlobStore{}, Invalid("refusal.blob-store.configuration", "Detail", err.Error())
 	}
 	return a.db.CreateBlobStore(ctx, spec)
 }
@@ -86,7 +86,7 @@ func (a *Admin) inRoot(
 ) (string, error) {
 	// Without an absolute root, every path would pass: none is accepted at all.
 	if !filepath.IsAbs(a.storage.Root) {
-		return "", Invalid("no blob root is set (ALVENIA_BLOB_ROOT): a directory to write to cannot be set")
+		return "", Invalid("refusal.blob-store.no-root")
 	}
 	root := a.BlobRoot(org)
 	p := filepath.Clean(path)
@@ -98,7 +98,7 @@ func (a *Admin) inRoot(
 		p = rel
 	}
 	if !inside {
-		return "", Invalid("path %s must be in %s, the folder of %s in the blob root", path, root, org.Slug)
+		return "", Invalid("refusal.blob-store.outside-root", "Path", path, "Root", root, "Slug", org.Slug)
 	}
 	// Cleaned from a leading slash, what is left of the path cannot climb above the folder.
 	return filepath.Join(root, filepath.Clean("/"+p)), nil
@@ -111,10 +111,10 @@ func (a *Admin) underRoot(
 ) ([]byte, error) {
 	var file blob.FileConfig
 	if err := json.Unmarshal(config, &file); err != nil {
-		return nil, Invalid("file blob store configuration: %v", err)
+		return nil, Invalid("refusal.blob-store.file-config", "Detail", err.Error())
 	}
 	if file.Path == "" {
-		return nil, Invalid("file blob store configuration: path is required")
+		return nil, Invalid("refusal.blob-store.file-path-required")
 	}
 	p, err := a.inRoot(org, file.Path)
 	if err != nil {
@@ -130,12 +130,12 @@ func (a *Admin) spoolUnderRoot(
 ) ([]byte, error) {
 	var settings map[string]any
 	if err := json.Unmarshal(config, &settings); err != nil {
-		return nil, Invalid("s3 blob store configuration: %v", err)
+		return nil, Invalid("refusal.blob-store.s3-config", "Detail", err.Error())
 	}
 	// Decoding into blob.S3Config ignores the case of a key: "Spool_Dir" would reach it past this check.
 	for k := range settings {
 		if k != "spool_dir" && strings.EqualFold(k, "spool_dir") {
-			return nil, Invalid("s3 blob store configuration: unknown key %q, did you mean spool_dir", k)
+			return nil, Invalid("refusal.blob-store.s3-spool-key", "Key", k)
 		}
 	}
 	spool, _ := settings["spool_dir"].(string)
@@ -176,7 +176,7 @@ func (a *Admin) UpdateS3BlobStore(
 		return meta.BlobStore{}, err
 	}
 	if s.Type != "s3" {
-		return meta.BlobStore{}, Invalid("blob store %s is a %s store: only an s3 store has settings that may change", s.Name, s.Type)
+		return meta.BlobStore{}, Invalid("refusal.blob-store.settings-s3-only", "Name", s.Name, "Type", s.Type)
 	}
 	// A map rather than blob.S3Config: the stored keys round-trip untouched.
 	var config map[string]any
@@ -203,7 +203,7 @@ func (a *Admin) UpdateS3BlobStore(
 		return meta.BlobStore{}, err
 	}
 	if _, err := blob.OpenS3(s.Config); err != nil {
-		return meta.BlobStore{}, Invalid("%v", err)
+		return meta.BlobStore{}, Invalid("refusal.blob-store.configuration", "Detail", err.Error())
 	}
 	if err := a.db.UpdateBlobStoreConfig(ctx, s.ID, s.Config); err != nil {
 		return meta.BlobStore{}, err
@@ -280,14 +280,14 @@ func (a *Admin) ShareBlobStore(
 	switch sharing {
 	case meta.SharingNone, meta.SharingAll:
 		if len(organizations) > 0 {
-			return BlobStoreSharing{}, Invalid("organizations are chosen for a %s sharing only", meta.SharingSelected)
+			return BlobStoreSharing{}, Invalid("refusal.sharing.organizations-selected-only", "Selected", meta.SharingSelected)
 		}
 	case meta.SharingSelected:
 		if len(organizations) == 0 {
-			return BlobStoreSharing{}, Invalid("a %s sharing names at least one organization", meta.SharingSelected)
+			return BlobStoreSharing{}, Invalid("refusal.sharing.selected-needs-organization", "Selected", meta.SharingSelected)
 		}
 	default:
-		return BlobStoreSharing{}, Invalid("sharing must be %s, %s or %s", meta.SharingNone, meta.SharingAll, meta.SharingSelected)
+		return BlobStoreSharing{}, Invalid("refusal.sharing.unknown", "None", meta.SharingNone, "All", meta.SharingAll, "Selected", meta.SharingSelected)
 	}
 	below, err := a.db.OrganizationsBelow(ctx, org.ID)
 	if err != nil {
@@ -301,7 +301,7 @@ func (a *Admin) ShareBlobStore(
 	for _, slug := range organizations {
 		id, ok := bySlug[slug]
 		if !ok {
-			return BlobStoreSharing{}, Invalid("%s is not an organization below %s", slug, org.Slug)
+			return BlobStoreSharing{}, Invalid("refusal.sharing.not-below", "Slug", slug, "Owner", org.Slug)
 		}
 		if !slices.Contains(ids, id) {
 			ids = append(ids, id)
@@ -338,7 +338,7 @@ func (a *Admin) DeleteBlobStore(
 		for i, u := range users {
 			names[i] = u.QualifiedName()
 		}
-		return fmt.Errorf("%w: blob store %s is used by %s: delete these repositories first", meta.ErrConflict, name, strings.Join(names, ", "))
+		return i18n.NewError(meta.ErrConflict, "refusal.blob-store.used", "Name", name, "Repositories", strings.Join(names, ", "))
 	}
-	return fmt.Errorf("%w: blob store %s still holds blobs: the worker purges them once no file uses them", meta.ErrConflict, name)
+	return i18n.NewError(meta.ErrConflict, "refusal.blob-store.holds-blobs", "Name", name)
 }

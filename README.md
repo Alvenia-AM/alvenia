@@ -152,6 +152,8 @@ The API is described by its OpenAPI 3.1 contract, [`api/openapi.yaml`](api/opena
 
 Clients authenticate with HTTP Basic, the password or a token (`alv_...`) as password, or with `Authorization: Bearer <token>`. The web interface at `/` lists the repositories you may read, browses them, searches files by path and shows each repository's client setup; `/guide` explains how Alvenia works, `/tokens` lets each user issue and revoke their tokens, `/admin/<org>/` gives an organization's administrators its repositories, members and blob stores, and `/platform/` gives the platform administrator the organizations and accounts. Each section has a filterable list, a step-by-step creation and a page to change or delete one, applying the same rules as the API; a hosted, proxy and group trio per ecosystem is set up in one click.
 
+The web interface speaks English and French: the language chosen in its selector, kept on the account and in a cookie, else the browser's (`Accept-Language`), else English, with the dates, sizes and decimal separator of each. Its messages live in `internal/i18n/locales/`, one go-i18n JSON file per language, embedded in the binary: adding a language is adding a file, and a test fails when one misses a message of the English catalog. The refusals of the forms are translated too; the API keeps their English text in `detail` and adds their stable id in `code`.
+
 ## Configuring the clients
 
 Maven, in `~/.m2/settings.xml`, with the group as mirror and the hosted repository in the project's `distributionManagement`:

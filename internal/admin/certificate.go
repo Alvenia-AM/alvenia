@@ -33,26 +33,26 @@ func clientCertificate(
 ) (*meta.ClientCertificate, error) {
 	if change.Remove {
 		if change.Chain != "" || change.PrivateKey != "" {
-			return nil, Invalid("a client certificate is either set or removed")
+			return nil, Invalid("refusal.certificate.set-or-removed")
 		}
 		return nil, nil
 	}
 	if len(change.Chain)+len(change.PrivateKey) > maxCertificateSize {
-		return nil, Invalid("a client certificate and its key take at most %d KiB", maxCertificateSize>>10)
+		return nil, Invalid("refusal.certificate.too-large", "KiB", maxCertificateSize>>10)
 	}
 	pair, err := tls.X509KeyPair([]byte(change.Chain), []byte(change.PrivateKey))
 	if err != nil {
-		return nil, Invalid("the client certificate and its key must be PEM, the key unencrypted, and pair: %v", err)
+		return nil, Invalid("refusal.certificate.pair", "Detail", err.Error())
 	}
 	leaf, err := x509.ParseCertificate(pair.Certificate[0])
 	if err != nil {
-		return nil, Invalid("the client certificate: %v", err)
+		return nil, Invalid("refusal.certificate.parse", "Detail", err.Error())
 	}
 	if now.After(leaf.NotAfter) {
-		return nil, Invalid("the client certificate expired on %s", leaf.NotAfter.UTC().Format(time.DateOnly))
+		return nil, Invalid("refusal.certificate.expired", "Date", leaf.NotAfter.UTC().Format(time.DateOnly))
 	}
 	if len(leaf.ExtKeyUsage) > 0 && !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageClientAuth) && !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageAny) {
-		return nil, Invalid("the certificate is not for client authentication: its extended key usage leaves it out")
+		return nil, Invalid("refusal.certificate.not-client-auth")
 	}
 	sum := sha256.Sum256(leaf.Raw)
 	return &meta.ClientCertificate{

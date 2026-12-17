@@ -1,17 +1,17 @@
 {{/*
 SPDX-License-Identifier: EUPL-1.2
 */ -}}
-{{define "title"}}Repositories - Alvenia{{end}}
+{{define "title"}}{{t "nav.repositories"}} - Alvenia{{end}}
 {{define "content"}}
 <div class="page-header d-print-none">
 	<div class="container-xl">
 		<div class="row g-2 align-items-center">
 			<div class="col">
-				<div class="page-pretitle">Overview</div>
-				<h2 class="page-title">Repositories</h2>
+				<div class="page-pretitle">{{t "common.overview"}}</div>
+				<h2 class="page-title">{{t "nav.repositories"}}</h2>
 			</div>
 			<div class="col-auto ms-auto">
-				<a class="btn btn-outline-primary" href="/guide">{{template "icon" "book"}} How it works</a>
+				<a class="btn btn-outline-primary" href="/guide">{{template "icon" "book"}} {{t "nav.guide"}}</a>
 			</div>
 		</div>
 	</div>
@@ -20,8 +20,8 @@ SPDX-License-Identifier: EUPL-1.2
 	<div class="container-xl">
 		<div class="card card-md mb-4">
 			<div class="card-body">
-				<h3 class="card-title">Your build artifacts, stored and served from Europe</h3>
-				<p class="text-secondary">Alvenia keeps the packages your teams publish and caches the public registries they download from, behind one URL per ecosystem. Point Maven, npm, pip or Docker at it once; the rest is transparent.</p>
+				<h3 class="card-title">{{t "repositories.intro.title"}}</h3>
+				<p class="text-secondary">{{t "repositories.intro.text"}}</p>
 				<div class="row g-3">
 					{{range types}}
 					<div class="col-md-4">
@@ -29,7 +29,7 @@ SPDX-License-Identifier: EUPL-1.2
 							<span class="avatar bg-{{.Color}}-lt me-3">{{template "icon" .Icon}}</span>
 							<div>
 								<div class="fw-bold">{{.Name}}</div>
-								<div class="text-secondary small">{{.Summary}}</div>
+								<div class="text-secondary small">{{t .Summary}}</div>
 							</div>
 						</div>
 					</div>
@@ -42,17 +42,17 @@ SPDX-License-Identifier: EUPL-1.2
 		<div id="home-live">
 			<div class="row row-cards mb-4">
 				<div class="col-sm-6 col-lg-3">
-					{{template "stat" (stat "server" "blue" (len .Repositories) "Repositories")}}
+					{{template "stat" (stat "server" "blue" (len .Repositories) (t "repositories.stat.repositories"))}}
 				</div>
 				<div class="col-sm-6 col-lg-3">
-					{{template "stat" (stat "files" "azure" .Stats.Assets "Files")}}
+					{{template "stat" (stat "files" "azure" .Stats.Assets (t "repositories.stat.files"))}}
 				</div>
 				<div class="col-sm-6 col-lg-3">
-					{{template "stat" (stat "database" "orange" (size .Stats.Stored) "Stored")}}
+					{{template "stat" (stat "database" "orange" (size .Stats.Stored) (t "repositories.stat.stored"))}}
 				</div>
 				<div class="col-sm-6 col-lg-3">
-					{{template "stat" (stat "chart-pie" "green" (size .Saved) "Saved by deduplication")}}
-					{{if .Saved}}<div class="text-secondary small mt-1">{{printf "%.1f" .SavedPercent}}% of {{size .Stats.Bytes}}</div>{{end}}
+					{{template "stat" (stat "chart-pie" "green" (size .Saved) (t "repositories.stat.saved"))}}
+					{{if .Saved}}<div class="text-secondary small mt-1">{{t "repositories.stat.saved-share" "Percent" (decimal .SavedPercent) "Total" (size .Stats.Bytes)}}</div>{{end}}
 				</div>
 			</div>
 			<div class="row row-cards">
@@ -62,7 +62,7 @@ SPDX-License-Identifier: EUPL-1.2
 						<div class="table-responsive">
 							<table class="table card-table table-vcenter">
 								<thead>
-									<tr><th>Name</th><th>Format</th><th>Type</th><th>URL</th></tr>
+									<tr><th>{{t "common.name"}}</th><th>{{t "common.format"}}</th><th>{{t "common.type"}}</th><th>URL</th></tr>
 								</thead>
 								<tbody>
 									{{$base := .Base}}
@@ -73,7 +73,7 @@ SPDX-License-Identifier: EUPL-1.2
 										<td>{{template "type-badge" .Type}}</td>
 										<td>
 											<code>/repository/{{.Organization}}/{{.Name}}/</code>
-											<button type="button" class="btn btn-ghost-secondary btn-sm ms-1" data-copy="{{$base}}/repository/{{.Organization}}/{{.Name}}/" title="Copy the URL">{{template "icon" "copy"}}<span class="visually-hidden">Copy the URL of {{.Organization}}/{{.Name}}</span></button>
+											<button type="button" class="btn btn-ghost-secondary btn-sm ms-1" data-copy="{{$base}}/repository/{{.Organization}}/{{.Name}}/" title="{{t "repositories.copy-url"}}">{{template "icon" "copy"}}<span class="visually-hidden">{{t "repositories.copy-url-of" "Repository" (print .Organization "/" .Name)}}</span></button>
 										</td>
 									</tr>
 									{{end}}
@@ -83,15 +83,15 @@ SPDX-License-Identifier: EUPL-1.2
 						{{else}}
 						<div class="empty">
 							<div class="empty-icon">{{template "icon" "server"}}</div>
-							<p class="empty-title">No repository you can read</p>
+							<p class="empty-title">{{t "repositories.empty.title"}}</p>
 							{{if $.Administered}}
-							<p class="empty-subtitle text-secondary">Create a hosted repository, a proxy of the public registry and a group of both, in one click.</p>
-							<div class="empty-action"><a class="btn btn-primary" href="/admin/{{(index $.Administered 0).Slug}}/create/repository#quick-start">{{template "icon" "rocket"}} Quick start</a></div>
+							<p class="empty-subtitle text-secondary">{{t "repositories.empty.administrator"}}</p>
+							<div class="empty-action"><a class="btn btn-primary" href="/admin/{{(index $.Administered 0).Slug}}/create/repository#quick-start">{{template "icon" "rocket"}} {{t "repositories.empty.quick-start"}}</a></div>
 							{{else if $.User.UserID}}
-							<p class="empty-subtitle text-secondary">Ask an administrator for access.</p>
+							<p class="empty-subtitle text-secondary">{{t "repositories.empty.ask"}}</p>
 							{{else}}
-							<p class="empty-subtitle text-secondary">Sign in to see more.</p>
-							<div class="empty-action"><a class="btn btn-primary" href="/login">{{template "icon" "login"}} Sign in</a></div>
+							<p class="empty-subtitle text-secondary">{{t "repositories.empty.sign-in"}}</p>
+							<div class="empty-action"><a class="btn btn-primary" href="/login">{{template "icon" "login"}} {{t "nav.sign-in"}}</a></div>
 							{{end}}
 						</div>
 						{{end}}
@@ -101,7 +101,7 @@ SPDX-License-Identifier: EUPL-1.2
 				<div class="col-lg-4">
 					<div class="card">
 						<div class="card-header">
-							<h3 class="card-title">{{template "icon" "bolt"}} Latest files</h3>
+							<h3 class="card-title">{{template "icon" "bolt"}} {{t "repositories.latest"}}</h3>
 						</div>
 						<div class="list-group list-group-flush">
 							{{range .Recent}}

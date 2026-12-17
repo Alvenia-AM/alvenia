@@ -178,7 +178,7 @@ func TestATerraformRepositoryWhoseNamesCannotMakeANamespaceOffersTheHostBlockOnl
 	for name, offered := range map[string]bool{"tf": true, "my__tf": false, "tf.modules": false} {
 		install := clientSetup("https://repo.example.org", meta.Repository{Organization: "acme", Name: name, Format: "terraform", Type: meta.Hosted}).Install
 		withoutConfiguration := slices.ContainsFunc(install, func(s snippet) bool {
-			return s.Title == "main.tf, with no configuration"
+			return s.TitleID == "setup.title.main-tf-plain"
 		})
 		if withoutConfiguration != offered {
 			t.Errorf("%s: an address with no configuration offered = %t", name, withoutConfiguration)

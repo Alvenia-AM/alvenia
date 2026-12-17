@@ -72,7 +72,7 @@ type listData[T any] struct {
 	Filter nameFilter
 }
 
-// newListData shows rows, the page of the list at action, named noun in its footer.
+// newListData shows rows, the page of the list at action, counted in its footer by the message noun.
 func newListData[T any, R any](
 	r *http.Request,
 	page meta.Page[T],
@@ -88,7 +88,7 @@ func newListData[T any, R any](
 type pager struct {
 	window meta.Window
 	Total  int
-	// Noun names the rows, in the plural.
+	// Noun is the id of the message that counts the rows, such as "count.users".
 	Noun  string
 	query url.Values
 }

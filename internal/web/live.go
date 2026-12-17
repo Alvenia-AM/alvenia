@@ -7,13 +7,13 @@ import (
 	"context"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/coder/websocket"
 
 	"github.com/alvenia-am/alvenia/internal/auth"
+	"github.com/alvenia-am/alvenia/internal/i18n"
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
 
@@ -73,6 +73,8 @@ func (u *UI) live(
 ) {
 	p := u.caller(r)
 	view := liveView{Repository: r.URL.Query().Get("repository"), Prefix: r.URL.Query().Get("prefix")}
+	// The connection speaks the language of the page that opened it.
+	lang := u.language(r, p)
 	// Accept refuses a page of another origin, so another site cannot watch a user's repositories.
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
@@ -114,10 +116,10 @@ func (u *UI) live(
 				batch = append(batch, e)
 			}
 		case <-flush:
-			update, ok, err := u.liveUpdate(ctx, p, view, batch)
+			update, ok, err := u.liveUpdate(ctx, p, view, batch, u.catalog.In(lang))
 			batch, flush = nil, nil
 			if ok && err == nil {
-				err = u.send(ctx, conn, update)
+				err = u.send(ctx, conn, update, lang)
 			}
 			if err != nil {
 				// A page closed meanwhile is the usual end of a connection, not a failure.
@@ -147,6 +149,7 @@ func (u *UI) liveUpdate(
 	p auth.Principal,
 	view liveView,
 	batch []meta.AssetEvent,
+	loc *i18n.Localizer,
 ) (liveMessage, bool, error) {
 	readable, err := u.auth.Readable(ctx, p)
 	if err != nil {
@@ -162,12 +165,17 @@ func (u *UI) liveUpdate(
 		return liveMessage{}, false, nil
 	}
 	last := shown[len(shown)-1]
-	message := "New in " + last.Repository + ": " + last.Path
-	if len(shown) > 1 {
-		message = strconv.Itoa(len(shown)) + " new files"
-		if !slices.ContainsFunc(shown, func(e meta.AssetEvent) bool { return e.Repository != last.Repository }) {
-			message += " in " + last.Repository
-		}
+	var message string
+	switch {
+	case len(shown) == 1:
+		message, err = loc.T("live.new-file", "Repository", last.Repository, "Path", last.Path)
+	case slices.ContainsFunc(shown, func(e meta.AssetEvent) bool { return e.Repository != last.Repository }):
+		message, err = loc.T("live.new-files", "Count", len(shown))
+	default:
+		message, err = loc.T("live.new-files-in", "Count", len(shown), "Repository", last.Repository)
+	}
+	if err != nil {
+		return liveMessage{}, false, err
 	}
 	return liveMessage{URL: view.url(), Region: view.region(), Message: message}, true, nil
 }
@@ -176,9 +184,10 @@ func (u *UI) send(
 	ctx context.Context,
 	conn *websocket.Conn,
 	update liveMessage,
+	lang string,
 ) error {
 	var buf bytes.Buffer
-	if err := u.pages["repositories"].ExecuteTemplate(&buf, "live-update", update); err != nil {
+	if err := u.pages[lang]["repositories"].ExecuteTemplate(&buf, "live-update", update); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)

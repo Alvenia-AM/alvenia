@@ -3,7 +3,8 @@
 // The label each copy button had before any click, so a click during a message never keeps the message.
 const copyLabels = new WeakMap();
 
-const copyFailed = 'Copy failed, select the text';
+// The texts come translated with the page, on its body.
+const texts = document.body.dataset;
 
 // Shows message on the button for a moment, then its own label again; screen readers hear it from #copy-status.
 function flash(button, message) {
@@ -23,12 +24,12 @@ function copy(button) {
 	const text = button.dataset.copy || button.closest('.snippet-block').querySelector('pre').textContent;
 	// The clipboard API only exists on HTTPS pages and localhost.
 	if (!navigator.clipboard) {
-		flash(button, copyFailed);
+		flash(button, texts.copyFailed);
 		return;
 	}
 	navigator.clipboard.writeText(text).then(
-			() => flash(button, 'Copied'),
-			() => flash(button, copyFailed),
+			() => flash(button, texts.copied),
+			() => flash(button, texts.copyFailed),
 	);
 }
 
@@ -78,7 +79,7 @@ document.addEventListener('submit', (event) => {
 	const dialog = document.getElementById('confirm-dialog');
 	dialog.querySelector('#confirm-text').textContent = question;
 	const accept = dialog.querySelector('#confirm-accept');
-	accept.textContent = submitter?.textContent.trim() || 'Confirm';
+	accept.textContent = submitter?.textContent.trim() || texts.confirm;
 	const modal = window.tabler.Modal.getOrCreateInstance(dialog);
 	// Once only: a double click during the closing animation must not send the action twice.
 	accept.onclick = () => {

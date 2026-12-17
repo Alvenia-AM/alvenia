@@ -1,24 +1,24 @@
 {{/*
 SPDX-License-Identifier: EUPL-1.2
 */ -}}
-{{define "title"}}How it works - Alvenia{{end}}
+{{define "title"}}{{t "nav.guide"}} - Alvenia{{end}}
 {{define "content"}}
 <div class="page-header d-print-none">
 	<div class="container-xl">
-		<div class="page-pretitle">Guide</div>
-		<h2 class="page-title">How Alvenia works</h2>
+		<div class="page-pretitle">{{t "guide.pretitle"}}</div>
+		<h2 class="page-title">{{t "guide.title"}}</h2>
 	</div>
 </div>
 <div class="page-body">
 	<div class="container-xl">
 		<div class="card card-md mb-4">
 			<div class="card-body">
-				<h3 class="card-title">One server for every package your builds need</h3>
-				<p class="text-secondary mb-0">Alvenia is an artifact repository manager. It stores the packages your teams publish, keeps a cache of the public registries they download from, and serves both behind a single URL per ecosystem. Builds stay fast and keep working when a public registry is down, and you know exactly what entered your supply chain.</p>
+				<h3 class="card-title">{{t "guide.intro.title"}}</h3>
+				<p class="text-secondary mb-0">{{t "guide.intro.text"}}</p>
 			</div>
 		</div>
 
-		<h3 class="mb-3">Three kinds of repositories</h3>
+		<h3 class="mb-3">{{t "guide.types"}}</h3>
 		<div class="row row-cards mb-4">
 			{{range types}}
 			<div class="col-md-4">
@@ -26,8 +26,8 @@ SPDX-License-Identifier: EUPL-1.2
 					<div class="card-body">
 						<span class="avatar avatar-lg bg-{{.Color}}-lt mb-3">{{template "icon" .Icon}}</span>
 						<h3 class="card-title">{{.Name}}</h3>
-						<p class="text-secondary">{{.Summary}}</p>
-						<p class="mb-0">{{.Detail}}</p>
+						<p class="text-secondary">{{t .Summary}}</p>
+						<p class="mb-0">{{t .Detail}}</p>
 					</div>
 				</div>
 			</div>
@@ -38,14 +38,14 @@ SPDX-License-Identifier: EUPL-1.2
 			<div class="col-lg-6">
 				<div class="card h-100">
 					<div class="card-header">
-						<h3 class="card-title">{{template "icon" "upload"}} What happens when you publish</h3>
+						<h3 class="card-title">{{template "icon" "upload"}} {{t "guide.publish.title"}}</h3>
 					</div>
 					<div class="card-body">
 						<ul class="steps steps-vertical">
-							<li class="step-item"><div class="h4 m-0">The client sends the package</div><div class="text-secondary">mvn deploy, npm publish, docker push or twine upload, to a hosted repository, with a token.</div></li>
-							<li class="step-item"><div class="h4 m-0">Alvenia checks the permission</div><div class="text-secondary">Only users granted write on the repository, or administrators, may publish.</div></li>
-							<li class="step-item"><div class="h4 m-0">The content is stored once</div><div class="text-secondary">Files are kept by their SHA-256 digest: the same bytes published twice, or in two repositories sharing a blob store, take the space of one.</div></li>
-							<li class="step-item"><div class="h4 m-0">The package is listed</div><div class="text-secondary">It can be browsed and searched here, and downloaded through the hosted repository and every group that includes it.</div></li>
+							<li class="step-item"><div class="h4 m-0">{{t "guide.publish.send.title"}}</div><div class="text-secondary">{{t "guide.publish.send.text"}}</div></li>
+							<li class="step-item"><div class="h4 m-0">{{t "guide.publish.permission.title"}}</div><div class="text-secondary">{{t "guide.publish.permission.text"}}</div></li>
+							<li class="step-item"><div class="h4 m-0">{{t "guide.publish.store.title"}}</div><div class="text-secondary">{{t "guide.publish.store.text"}}</div></li>
+							<li class="step-item"><div class="h4 m-0">{{t "guide.publish.list.title"}}</div><div class="text-secondary">{{t "guide.publish.list.text"}}</div></li>
 						</ul>
 					</div>
 				</div>
@@ -53,21 +53,21 @@ SPDX-License-Identifier: EUPL-1.2
 			<div class="col-lg-6">
 				<div class="card h-100">
 					<div class="card-header">
-						<h3 class="card-title">{{template "icon" "download"}} What happens when you download through a proxy</h3>
+						<h3 class="card-title">{{template "icon" "download"}} {{t "guide.proxy.title"}}</h3>
 					</div>
 					<div class="card-body">
 						<ul class="steps steps-vertical">
-							<li class="step-item"><div class="h4 m-0">Alvenia looks in its cache</div><div class="text-secondary">A released package never changes, so a cached copy is served straight away.</div></li>
-							<li class="step-item"><div class="h4 m-0">Indexes are checked again when old</div><div class="text-secondary">Version lists and metadata can change upstream: they are fetched again once older than the repository's index max age.</div></li>
-							<li class="step-item"><div class="h4 m-0">A miss is fetched once</div><div class="text-secondary">Alvenia downloads it from the remote registry, keeps it and serves it; simultaneous requests for the same file share that one download.</div></li>
-							<li class="step-item"><div class="h4 m-0">The remote may fail</div><div class="text-secondary">When the public registry is down, the cached copy is served rather than an error, so builds keep working.</div></li>
+							<li class="step-item"><div class="h4 m-0">{{t "guide.proxy.cache.title"}}</div><div class="text-secondary">{{t "guide.proxy.cache.text"}}</div></li>
+							<li class="step-item"><div class="h4 m-0">{{t "guide.proxy.indexes.title"}}</div><div class="text-secondary">{{t "guide.proxy.indexes.text"}}</div></li>
+							<li class="step-item"><div class="h4 m-0">{{t "guide.proxy.miss.title"}}</div><div class="text-secondary">{{t "guide.proxy.miss.text"}}</div></li>
+							<li class="step-item"><div class="h4 m-0">{{t "guide.proxy.down.title"}}</div><div class="text-secondary">{{t "guide.proxy.down.text"}}</div></li>
 						</ul>
 					</div>
 				</div>
 			</div>
 		</div>
 
-		<h3 class="mb-3">Configure your client</h3>
+		<h3 class="mb-3">{{t "guide.configure"}}</h3>
 		<div class="card mb-4">
 			<div class="card-header">
 				<ul class="nav nav-tabs card-header-tabs" data-bs-toggle="tabs">
@@ -80,10 +80,10 @@ SPDX-License-Identifier: EUPL-1.2
 				<div class="tab-content">
 					{{range $i, $f := .Data}}
 					<div class="tab-pane{{if not $i}} active show{{end}}" id="setup-{{$f.Format}}">
-						<p class="text-secondary">{{if $f.Group}}These examples use a group named <code>{{$f.Group}}</code> to install and a hosted repository named <code>{{$f.Hosted}}</code> to publish.{{else}}{{$f.Label}} offers no group: these examples install from and publish to a hosted repository named <code>{{$f.Hosted}}</code>, and a proxy is added the same way, as a second source.{{end}} Each repository's page shows the same setup with its own name.</p>
-						<h4>Install</h4>
+						<p class="text-secondary">{{if $f.Group}}{{t "guide.setup.group.before"}} <code>{{$f.Group}}</code> {{t "guide.setup.group.between"}} <code>{{$f.Hosted}}</code> {{t "guide.setup.group.after"}}{{else}}{{t "guide.setup.no-group.before" "Format" $f.Label}} <code>{{$f.Hosted}}</code>{{t "guide.setup.no-group.after"}}{{end}} {{t "guide.setup.own-name"}}</p>
+						<h4>{{t "setup.install"}}</h4>
 						{{template "snippets" $f.Install}}
-						<h4>Publish</h4>
+						<h4>{{t "setup.publish"}}</h4>
 						{{template "snippets" $f.Publish}}
 					</div>
 					{{end}}
@@ -93,8 +93,8 @@ SPDX-License-Identifier: EUPL-1.2
 
 		<div class="card">
 			<div class="card-body">
-				<h3 class="card-title">{{template "icon" "lock"}} Authentication</h3>
-				<p class="text-secondary mb-0">People sign in here with their password. Build tools use a token instead, created on the <a href="/tokens">My tokens</a> page or through <code>POST /api/v1beta/me/tokens</code>: it starts with <code>alv_</code> and goes where the client expects a password, or in an <code>Authorization: Bearer</code> header. A repository can also allow anonymous reads, for open source packages.</p>
+				<h3 class="card-title">{{template "icon" "lock"}} {{t "guide.auth.title"}}</h3>
+				<p class="text-secondary mb-0">{{t "guide.auth.before-page"}} <a href="/tokens">{{t "guide.auth.page"}}</a> {{t "guide.auth.before-api"}} <code>POST /api/v1beta/me/tokens</code>{{t "guide.auth.before-prefix"}} <code>alv_</code> {{t "guide.auth.before-header"}} <code>Authorization: Bearer</code> {{t "guide.auth.after-header"}}</p>
 			</div>
 		</div>
 	</div>

@@ -8,9 +8,9 @@ SPDX-License-Identifier: EUPL-1.2
 	<div class="container-xl">
 		<div class="row g-2 align-items-center">
 			<div class="col">
-				<div class="page-pretitle">{{template "icon" (formatIcon .Repository.Format)}} {{.Repository.Format}} repository</div>
+				<div class="page-pretitle">{{template "icon" (formatIcon .Repository.Format)}} {{t "browse.format-repository" "Format" .Repository.Format}}</div>
 				<h2 class="page-title">{{.Repository.Name}} <span class="ms-2">{{template "type-badge" .Repository.Type}}</span></h2>
-				{{if .Repository.RemoteURL}}<div class="text-secondary mt-1">{{template "icon" "cloud-download"}} Caches <code>{{.Repository.RemoteURL}}</code></div>{{end}}
+				{{if .Repository.RemoteURL}}<div class="text-secondary mt-1">{{template "icon" "cloud-download"}} {{t "browse.caches"}} <code>{{.Repository.RemoteURL}}</code></div>{{end}}
 			</div>
 		</div>
 	</div>
@@ -22,7 +22,7 @@ SPDX-License-Identifier: EUPL-1.2
 				<div class="card">
 					{{if .Members}}
 					<div class="card-header">
-						<h3 class="card-title">Members, in resolution order</h3>
+						<h3 class="card-title">{{t "browse.members.title"}}</h3>
 					</div>
 					<div class="list-group list-group-flush">
 						{{range $i, $m := .Members}}
@@ -33,7 +33,7 @@ SPDX-License-Identifier: EUPL-1.2
 						</a>
 						{{end}}
 					</div>
-					<div class="card-footer text-secondary small">A request goes to each member in turn; the first one that has the file answers.</div>
+					<div class="card-footer text-secondary small">{{t "browse.members.hint"}}</div>
 					{{else}}
 					<div class="card-header">
 						<ol class="breadcrumb">
@@ -46,7 +46,7 @@ SPDX-License-Identifier: EUPL-1.2
 					<div class="table-responsive">
 						<table class="table card-table table-vcenter">
 							<thead>
-								<tr><th>Name</th><th class="text-end">Size</th><th class="w-1"><span class="visually-hidden">Download</span></th></tr>
+								<tr><th>{{t "common.name"}}</th><th class="text-end">{{t "common.size"}}</th><th class="w-1"><span class="visually-hidden">{{t "common.download"}}</span></th></tr>
 							</thead>
 							<tbody>
 								{{$repo := .Repository.QualifiedName}}{{$prefix := .Prefix}}
@@ -57,7 +57,7 @@ SPDX-License-Identifier: EUPL-1.2
 									{{else}}
 									<td><span class="text-secondary me-2">{{template "icon" "file"}}</span><a href="/browse/{{$repo}}/{{path (print $prefix .Name)}}">{{.Name}}</a></td>
 									<td class="text-end text-nowrap">{{size .Size}}</td>
-									<td><a class="btn btn-ghost-secondary btn-sm" href="/repository/{{$repo}}/{{path (print $prefix .Name)}}" title="Download">{{template "icon" "download"}}<span class="visually-hidden">Download {{.Name}}</span></a></td>
+									<td><a class="btn btn-ghost-secondary btn-sm" href="/repository/{{$repo}}/{{path (print $prefix .Name)}}" title="{{t "common.download"}}">{{template "icon" "download"}}<span class="visually-hidden">{{t "common.download-named" "Name" .Name}}</span></a></td>
 									{{end}}
 								</tr>
 								{{end}}
@@ -67,8 +67,8 @@ SPDX-License-Identifier: EUPL-1.2
 					{{else}}
 					<div class="empty">
 						<div class="empty-icon">{{template "icon" "folder"}}</div>
-						<p class="empty-title">This folder is empty</p>
-						<p class="empty-subtitle text-secondary">{{(typeInfo .Repository.Type).Empty}}</p>
+						<p class="empty-title">{{t "browse.empty"}}</p>
+						<p class="empty-subtitle text-secondary">{{with (typeInfo .Repository.Type).Empty}}{{t .}}{{end}}</p>
 					</div>
 					{{end}}
 					</div>
@@ -82,8 +82,8 @@ SPDX-License-Identifier: EUPL-1.2
 						<div class="d-flex mb-2">
 							<span class="avatar bg-{{.Color}}-lt me-3">{{template "icon" .Icon}}</span>
 							<div>
-								<div class="fw-bold">A {{.Name}} repository</div>
-								<div class="text-secondary small">{{.Summary}}</div>
+								<div class="fw-bold">{{t "browse.type-repository" "Type" .Name}}</div>
+								<div class="text-secondary small">{{t .Summary}}</div>
 							</div>
 						</div>
 						{{end}}
@@ -91,7 +91,7 @@ SPDX-License-Identifier: EUPL-1.2
 				</div>
 				<div class="card">
 					<div class="card-header">
-						<h3 class="card-title">Use this repository</h3>
+						<h3 class="card-title">{{t "browse.use"}}</h3>
 					</div>
 					<div class="card-body">
 						{{template "setup" .Setup}}
