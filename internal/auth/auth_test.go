@@ -397,7 +397,7 @@ func TestANewPasswordEndsTheSessionsButKeepsTheTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	password := "another-password"
-	if err := w.env.Auth.UpdateUser(ctx, w.userID, false, &password); err != nil {
+	if err := w.env.Auth.UpdateUser(ctx, w.userID, false, &password, nil); err != nil {
 		t.Fatal(err)
 	}
 	for name, sign := range map[string]func(*http.Request){
@@ -429,16 +429,16 @@ func TestTheLastAdministratorStays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := w.env.Auth.UpdateUser(ctx, admin.UserID, false, nil); !errors.Is(err, meta.ErrConflict) {
+	if err := w.env.Auth.UpdateUser(ctx, admin.UserID, false, nil, nil); !errors.Is(err, meta.ErrConflict) {
 		t.Errorf("demote the only administrator = %v, want ErrConflict", err)
 	}
 	if err := w.env.Auth.DeleteUser(ctx, admin.UserID); !errors.Is(err, meta.ErrConflict) {
 		t.Errorf("delete the only administrator = %v, want ErrConflict", err)
 	}
-	if err := w.env.Auth.UpdateUser(ctx, w.userID, true, nil); err != nil {
+	if err := w.env.Auth.UpdateUser(ctx, w.userID, true, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.env.Auth.UpdateUser(ctx, admin.UserID, false, nil); err != nil {
+	if err := w.env.Auth.UpdateUser(ctx, admin.UserID, false, nil, nil); err != nil {
 		t.Errorf("demote one of two administrators = %v", err)
 	}
 	if err := w.env.Auth.DeleteUser(ctx, w.userID); !errors.Is(err, meta.ErrConflict) {
@@ -533,5 +533,82 @@ func TestASignedAddressReadsAPrivateFileWithoutCredentialsButWritesNothing(t *te
 	}
 	if r := w.env.Do(t, http.MethodPut, path+query, strings.NewReader("x"), nil); r.Status != http.StatusUnauthorized {
 		t.Errorf("a signed write = %d, want 401", r.Status)
+	}
+}
+
+func TestADisabledAccountCannotSignInNorUseItsSessionUntilEnabled(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	session, err := w.env.Auth.Login(ctx, "dev", "dev-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	signs := map[string]func(*http.Request){
+		"password": func(r *http.Request) { r.SetBasicAuth("dev", "dev-password") },
+		"session":  func(r *http.Request) { r.Header.Set("Cookie", auth.SessionCookie+"="+session) },
+	}
+	authenticate := func(sign func(*http.Request)) error {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		sign(r)
+		_, err := w.env.Auth.Authenticate(r)
+		return err
+	}
+	disabled, enabled := true, false
+	if err := w.env.Auth.UpdateUser(ctx, w.userID, false, nil, &disabled); err != nil {
+		t.Fatal(err)
+	}
+	for name, sign := range signs {
+		if err := authenticate(sign); !errors.Is(err, core.ErrUnauthenticated) {
+			t.Errorf("%s of a disabled account = %v, want refused", name, err)
+		}
+	}
+	if _, err := w.env.Auth.Login(ctx, "dev", "dev-password"); !errors.Is(err, core.ErrUnauthenticated) {
+		t.Errorf("sign-in of a disabled account = %v, want refused", err)
+	}
+	if u, err := w.env.Auth.UserByName(ctx, "dev"); err != nil || !u.Disabled {
+		t.Errorf("disabled account read = %+v, %v", u, err)
+	}
+	if err := w.env.Auth.UpdateUser(ctx, w.userID, false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := w.env.Auth.UserByName(ctx, "dev"); !u.Disabled {
+		t.Error("an update that leaves the state out enabled the account")
+	}
+	if err := w.env.Auth.UpdateUser(ctx, w.userID, false, nil, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	for name, sign := range signs {
+		if err := authenticate(sign); err != nil {
+			t.Errorf("%s of the account enabled again = %v", name, err)
+		}
+	}
+}
+
+func TestADisabledAdministratorDoesNotCountAsTheOneToKeep(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	admin, err := w.env.Auth.UserByName(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabled := true
+	if err := w.env.Auth.UpdateUser(ctx, admin.UserID, true, nil, &disabled); !errors.Is(err, meta.ErrConflict) {
+		t.Errorf("disable the only administrator = %v, want ErrConflict", err)
+	}
+	if err := w.env.Auth.UpdateUser(ctx, w.userID, true, nil, &disabled); err != nil {
+		t.Fatalf("make dev a disabled administrator: %v", err)
+	}
+	if err := w.env.Auth.UpdateUser(ctx, admin.UserID, false, nil, nil); !errors.Is(err, meta.ErrConflict) {
+		t.Errorf("demote the only active administrator = %v, want ErrConflict", err)
+	}
+	if err := w.env.Auth.DeleteUser(ctx, admin.UserID); !errors.Is(err, meta.ErrConflict) {
+		t.Errorf("delete the only active administrator = %v, want ErrConflict", err)
+	}
+	enabled := false
+	if err := w.env.Auth.UpdateUser(ctx, w.userID, true, nil, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.env.Auth.UpdateUser(ctx, admin.UserID, true, nil, &disabled); err != nil {
+		t.Errorf("disable one of two active administrators = %v", err)
 	}
 }

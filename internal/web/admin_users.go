@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/alvenia-am/alvenia/internal/admin"
 	"github.com/alvenia-am/alvenia/internal/auth"
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
@@ -83,7 +84,10 @@ func (a *Admin) updateUser(
 	if p := r.PostFormValue("password"); p != "" {
 		password = &p
 	}
-	_, err := a.rules.UpdateUser(r.Context(), name, r.PostFormValue("admin") == "on", password)
+	// The form shows the state of the account: an unchecked box enables it.
+	disabled := r.PostFormValue("disabled") == "on"
+	change := admin.UserChange{Admin: r.PostFormValue("admin") == "on", Password: password, Disabled: &disabled}
+	_, err := a.rules.UpdateUser(r.Context(), a.ui.caller(r), name, change)
 	a.answer(w, r, err, platformBase+"users/"+name, "saved", "admin-user", a.loadUser)
 }
 

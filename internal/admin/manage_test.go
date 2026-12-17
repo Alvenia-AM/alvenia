@@ -73,13 +73,13 @@ func TestUsersAreChangedReadAndDeletedByName(t *testing.T) {
 		t.Fatal(err)
 	}
 	short := "short"
-	if _, err := a.UpdateUser(ctx, "dev", false, &short); !errors.Is(err, ErrInvalid) {
+	if _, err := a.UpdateUser(ctx, auth.Principal{}, "dev", UserChange{Password: &short}); !errors.Is(err, ErrInvalid) {
 		t.Errorf("short password = %v, want ErrInvalid", err)
 	}
-	if _, err := a.UpdateUser(ctx, "nope", false, nil); !errors.Is(err, meta.ErrNotFound) {
+	if _, err := a.UpdateUser(ctx, auth.Principal{}, "nope", UserChange{}); !errors.Is(err, meta.ErrNotFound) {
 		t.Errorf("unknown user = %v, want ErrNotFound", err)
 	}
-	u, err := a.UpdateUser(ctx, "dev", true, nil)
+	u, err := a.UpdateUser(ctx, auth.Principal{}, "dev", UserChange{Admin: true})
 	if err != nil || !u.PlatformAdmin || u.Username != "dev" {
 		t.Errorf("promote = %+v, %v", u, err)
 	}
@@ -114,5 +114,31 @@ func TestUsersAreChangedReadAndDeletedByName(t *testing.T) {
 	}
 	if perms, _ := a.Permissions(ctx, org, "files"); len(perms) != 0 {
 		t.Errorf("permissions after deleting their holder = %+v", perms)
+	}
+}
+
+func TestAnAdministratorDisablesAnotherAccountNeverTheirOwn(t *testing.T) {
+	a, _ := newAdmin(t)
+	ctx := context.Background()
+	if err := a.CreateUser(ctx, "root", "root-long-password", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.CreateUser(ctx, "dev", "dev-long-password", false); err != nil {
+		t.Fatal(err)
+	}
+	root, err := a.auth.UserByName(ctx, "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabled := true
+	if _, err := a.UpdateUser(ctx, root, "root", UserChange{Admin: true, Disabled: &disabled}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("disable one's own account = %v, want ErrInvalid", err)
+	}
+	u, err := a.UpdateUser(ctx, root, "dev", UserChange{Disabled: &disabled})
+	if err != nil || !u.Disabled {
+		t.Errorf("disable another account = %+v, %v", u, err)
+	}
+	if read, err := a.auth.UserByName(ctx, "dev"); err != nil || !read.Disabled {
+		t.Errorf("account read after it is disabled = %+v, %v", read, err)
 	}
 }

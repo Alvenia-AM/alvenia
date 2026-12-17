@@ -18,7 +18,7 @@ SPDX-License-Identifier: EUPL-1.2
 				{{range .Data.Rows}}
 				<tr>
 					<td><span class="avatar avatar-xs me-2">{{initial .Username}}</span><a class="fw-bold" href="/platform/users/{{.Username}}">{{.Username}}</a></td>
-					<td>{{if .PlatformAdmin}}<span class="badge bg-red-lt">platform administrator</span>{{else}}user{{end}}</td>
+					<td>{{if .PlatformAdmin}}<span class="badge bg-red-lt">platform administrator</span>{{else}}user{{end}}{{if .Disabled}} <span class="badge bg-secondary-lt">disabled</span>{{end}}</td>
 					<td><a class="btn btn-ghost-secondary btn-icon btn-sm" href="/platform/users/{{.Username}}" aria-label="Open {{.Username}}">{{template "icon" "chevron-right"}}</a></td>
 				</tr>
 				{{end}}

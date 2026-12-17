@@ -956,6 +956,9 @@ type User struct {
 	// Admin Administrator of the platform, which opens no repository.
 	Admin bool `json:"admin"`
 
+	// Disabled A disabled account can neither sign in nor use a web session it opened; it keeps its memberships and permissions.
+	Disabled bool `json:"disabled"`
+
 	// Username A repository, user, blob store or token name, safe in a URL path segment.
 	Username Name `json:"username"`
 }
@@ -980,6 +983,9 @@ type UserPermission struct {
 // UserUpdate defines model for UserUpdate.
 type UserUpdate struct {
 	Admin bool `json:"admin"`
+
+	// Disabled Disables or enables the account; it is kept as it is when left out. An administrator cannot disable their own account, nor the last active platform administrator.
+	Disabled *bool `json:"disabled,omitempty"`
 
 	// Password A new password; the current one is kept when left out.
 	Password *string `json:"password,omitempty"`
@@ -1836,18 +1842,18 @@ type ClientInterface interface {
 	// Corresponds with GET /users/{username} (the `GetUser` operationId).
 	GetUser(ctx context.Context, username Username, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateUserWithBody Change whether a user is an administrator, and optionally their password.
+	// UpdateUserWithBody Change whether a user is an administrator, and optionally their password and whether the account is disabled.
 	//
-	// A new password ends the user's web sessions. The last platform administrator cannot lose the role.
+	// A new password ends the user's web sessions. The last active platform administrator can be neither demoted nor disabled.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /users/{username} (the `UpdateUser` operationId).
 	UpdateUserWithBody(ctx context.Context, username Username, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateUser Change whether a user is an administrator, and optionally their password.
+	// UpdateUser Change whether a user is an administrator, and optionally their password and whether the account is disabled.
 	//
-	// A new password ends the user's web sessions. The last platform administrator cannot lose the role.
+	// A new password ends the user's web sessions. The last active platform administrator can be neither demoted nor disabled.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -2645,9 +2651,9 @@ func (c *Client) GetUser(ctx context.Context, username Username, reqEditors ...R
 	return c.Client.Do(req)
 }
 
-// UpdateUserWithBody Change whether a user is an administrator, and optionally their password.
+// UpdateUserWithBody Change whether a user is an administrator, and optionally their password and whether the account is disabled.
 //
-// A new password ends the user's web sessions. The last platform administrator cannot lose the role.
+// A new password ends the user's web sessions. The last active platform administrator can be neither demoted nor disabled.
 //
 // Takes any type of body and a specified content type.
 //
@@ -2664,9 +2670,9 @@ func (c *Client) UpdateUserWithBody(ctx context.Context, username Username, cont
 	return c.Client.Do(req)
 }
 
-// UpdateUser Change whether a user is an administrator, and optionally their password.
+// UpdateUser Change whether a user is an administrator, and optionally their password and whether the account is disabled.
 //
-// A new password ends the user's web sessions. The last platform administrator cannot lose the role.
+// A new password ends the user's web sessions. The last active platform administrator can be neither demoted nor disabled.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -4551,18 +4557,18 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /users/{username} (the `GetUser` operationId).
 	GetUserWithResponse(ctx context.Context, username Username, reqEditors ...RequestEditorFn) (*GetUserResponse, error)
 
-	// UpdateUserWithBodyWithResponse Change whether a user is an administrator, and optionally their password.
+	// UpdateUserWithBodyWithResponse Change whether a user is an administrator, and optionally their password and whether the account is disabled.
 	//
-	// A new password ends the user's web sessions. The last platform administrator cannot lose the role.
+	// A new password ends the user's web sessions. The last active platform administrator can be neither demoted nor disabled.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /users/{username} (the `UpdateUser` operationId).
 	UpdateUserWithBodyWithResponse(ctx context.Context, username Username, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateUserResponse, error)
 
-	// UpdateUserWithResponse Change whether a user is an administrator, and optionally their password.
+	// UpdateUserWithResponse Change whether a user is an administrator, and optionally their password and whether the account is disabled.
 	//
-	// A new password ends the user's web sessions. The last platform administrator cannot lose the role.
+	// A new password ends the user's web sessions. The last active platform administrator can be neither demoted nor disabled.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -7712,9 +7718,9 @@ func (c *ClientWithResponses) GetUserWithResponse(ctx context.Context, username 
 	return ParseGetUserResponse(rsp)
 }
 
-// UpdateUserWithBodyWithResponse Change whether a user is an administrator, and optionally their password.
+// UpdateUserWithBodyWithResponse Change whether a user is an administrator, and optionally their password and whether the account is disabled.
 //
-// A new password ends the user's web sessions. The last platform administrator cannot lose the role.
+// A new password ends the user's web sessions. The last active platform administrator can be neither demoted nor disabled.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -7727,9 +7733,9 @@ func (c *ClientWithResponses) UpdateUserWithBodyWithResponse(ctx context.Context
 	return ParseUpdateUserResponse(rsp)
 }
 
-// UpdateUserWithResponse Change whether a user is an administrator, and optionally their password.
+// UpdateUserWithResponse Change whether a user is an administrator, and optionally their password and whether the account is disabled.
 //
-// A new password ends the user's web sessions. The last platform administrator cannot lose the role.
+// A new password ends the user's web sessions. The last active platform administrator can be neither demoted nor disabled.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

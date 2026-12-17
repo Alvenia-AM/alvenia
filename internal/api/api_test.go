@@ -546,3 +546,17 @@ func TestAUserIssuesTheirOwnTokens(t *testing.T) {
 		t.Errorf("token issued with a bearer token = %d, want 403", bearer.Status)
 	}
 }
+
+func TestAnAccountIsDisabledThroughTheAPIAndKeptWhenLeftOut(t *testing.T) {
+	env := newEnv(t)
+	call(t, env, http.MethodPost, "/api/v1beta/users", `{"username": "ops", "password": "ops-password-long"}`, http.StatusCreated)
+	if body := call(t, env, http.MethodPut, "/api/v1beta/users/ops", `{"admin": false, "disabled": true}`, http.StatusOK); !strings.Contains(body, `"disabled":true`) {
+		t.Errorf("disabled account = %s", body)
+	}
+	if body := call(t, env, http.MethodPut, "/api/v1beta/users/ops", `{"admin": false}`, http.StatusOK); !strings.Contains(body, `"disabled":true`) {
+		t.Errorf("account updated without its state = %s, want it kept disabled", body)
+	}
+	call(t, env, http.MethodPut, "/api/v1beta/users/admin", `{"admin": true, "disabled": true}`, http.StatusBadRequest)
+	env.User, env.Password = "ops", "ops-password-long"
+	call(t, env, http.MethodGet, "/api/v1beta/organizations", "", http.StatusUnauthorized)
+}
