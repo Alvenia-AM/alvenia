@@ -89,6 +89,9 @@ type Repository struct {
 	NotFoundCache time.Duration
 	// RemoteAuth is the type of the credentials a proxy sends its remote, empty for none; read, never written.
 	RemoteAuth string
+	// RemoteCertificate describes the client certificate a proxy presents to its remote, nil for none; read,
+	// never written.
+	RemoteCertificate *CertificateInfo
 	// AnonymousRead lets unauthenticated clients read the repository.
 	AnonymousRead bool
 	// CleanupUnusedDays deletes the assets unused for that many days; zero keeps them.

@@ -404,6 +404,21 @@ func formDuration(
 	return nil, admin.Invalid("the unit %q of %s is unknown", unit, what)
 }
 
+// formCertificate reads the client certificate a proxy presents: nil to keep it, as when nothing is pasted.
+func formCertificate(
+	r *http.Request,
+) *admin.CertificateChange {
+	change := admin.CertificateChange{
+		Chain:      strings.TrimSpace(r.PostFormValue("remote_certificate")),
+		PrivateKey: strings.TrimSpace(r.PostFormValue("remote_certificate_key")),
+		Remove:     r.PostFormValue("remove_remote_certificate") == "on",
+	}
+	if change == (admin.CertificateChange{}) {
+		return nil
+	}
+	return &change
+}
+
 // formRemoteAuth reads the credentials a proxy sends its remote: nil to keep them, as when the form shows none.
 func formRemoteAuth(
 	r *http.Request,

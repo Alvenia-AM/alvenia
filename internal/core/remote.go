@@ -4,6 +4,7 @@ package core
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net/http"
@@ -48,6 +49,8 @@ type remoteState struct {
 	mu       sync.Mutex
 	notFound map[string]time.Time
 	failures map[int64]int
+	// transports present the client certificates, by repository and fingerprint.
+	transports sync.Map
 }
 
 func newRemoteState() *remoteState {
@@ -168,20 +171,13 @@ func (s *Service) record(
 }
 
 // remoteClient is the client asking the remote of repo: the service's, which adds the proxy's credentials to
-// the requests sent to the remote's host, and to no other.
+// the requests sent to the remote's host, and presents its client certificate to that host, to no other.
 func (s *Service) remoteClient(
 	ctx context.Context,
 	repo meta.Repository,
 ) (*http.Client, error) {
-	if repo.RemoteAuth == "" {
+	if repo.RemoteAuth == "" && repo.RemoteCertificate == nil {
 		return s.client, nil
-	}
-	creds, err := s.db.RemoteCredentials(ctx, repo)
-	if errors.Is(err, meta.ErrNotFound) {
-		return s.client, nil
-	}
-	if err != nil {
-		return nil, err
 	}
 	remote, err := url.Parse(repo.RemoteURL)
 	if err != nil {
@@ -191,22 +187,72 @@ func (s *Service) remoteClient(
 	if base == nil {
 		base = http.DefaultTransport
 	}
+	t := &credentialed{base: base, toRemote: base, host: remote.Host}
+	if repo.RemoteAuth != "" {
+		creds, err := s.db.RemoteCredentials(ctx, repo)
+		if err != nil && !errors.Is(err, meta.ErrNotFound) {
+			return nil, err
+		}
+		t.creds = creds
+	}
+	if repo.RemoteCertificate != nil {
+		if t.toRemote, err = s.certificateTransport(ctx, repo, base); err != nil {
+			return nil, err
+		}
+	}
 	client := *s.client
-	client.Transport = &credentialed{base: base, host: remote.Host, creds: creds}
+	client.Transport = t
 	return &client, nil
 }
 
-// credentialed authenticates the requests to one host.
+// certificateTransport is base presenting the client certificate of repo, built once per certificate so that
+// its connections are reused.
+func (s *Service) certificateTransport(
+	ctx context.Context,
+	repo meta.Repository,
+	base http.RoundTripper,
+) (http.RoundTripper, error) {
+	key := fmt.Sprintf("%d/%s", repo.ID, repo.RemoteCertificate.Fingerprint)
+	if rt, ok := s.remotes.transports.Load(key); ok {
+		return rt.(http.RoundTripper), nil
+	}
+	plain, ok := base.(*http.Transport)
+	if !ok {
+		return nil, fmt.Errorf("%w: the client of %s cannot present a certificate", ErrRemote, repo.Name)
+	}
+	cert, err := s.db.ClientCertificate(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	pair, err := tls.X509KeyPair([]byte(cert.Chain), []byte(cert.PrivateKey))
+	if err != nil {
+		return nil, fmt.Errorf("%w: the client certificate of %s: %v", ErrRemote, repo.Name, err)
+	}
+	withCert := plain.Clone()
+	if withCert.TLSClientConfig == nil {
+		withCert.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
+	withCert.TLSClientConfig.Certificates = []tls.Certificate{pair}
+	rt, _ := s.remotes.transports.LoadOrStore(key, withCert)
+	return rt.(http.RoundTripper), nil
+}
+
+// credentialed authenticates the requests to one host: they go through toRemote, which may present a client
+// certificate, with the proxy's credentials; the others through base, unchanged.
 type credentialed struct {
-	base  http.RoundTripper
-	host  string
-	creds meta.RemoteCredentials
+	base     http.RoundTripper
+	toRemote http.RoundTripper
+	host     string
+	creds    meta.RemoteCredentials
 }
 
 func (t *credentialed) RoundTrip(
 	req *http.Request,
 ) (*http.Response, error) {
-	if strings.EqualFold(req.URL.Host, t.host) && req.Header.Get("Authorization") == "" {
+	if !strings.EqualFold(req.URL.Host, t.host) {
+		return t.base.RoundTrip(req)
+	}
+	if t.creds.Type != "" && req.Header.Get("Authorization") == "" {
 		req = req.Clone(req.Context())
 		if t.creds.Type == meta.RemoteBasic {
 			req.SetBasicAuth(t.creds.Username, t.creds.Password)
@@ -214,7 +260,7 @@ func (t *credentialed) RoundTrip(
 			req.Header.Set("Authorization", "Bearer "+t.creds.Token)
 		}
 	}
-	return t.base.RoundTrip(req)
+	return t.toRemote.RoundTrip(req)
 }
 
 // AuthorizeTokenRequest adds to req the username and password of the proxy client asks for, as a registry's

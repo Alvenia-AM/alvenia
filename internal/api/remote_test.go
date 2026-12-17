@@ -3,11 +3,14 @@
 package api_test
 
 import (
+	"crypto/x509"
 	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/alvenia-am/alvenia/internal/tlstest"
 )
 
 func TestAProxysCredentialsAreWrittenNeverReadAndItsOutagesListed(t *testing.T) {
@@ -69,4 +72,38 @@ func TestAProxysCredentialsAreWrittenNeverReadAndItsOutagesListed(t *testing.T) 
 		t.Errorf("outages = %+v, want the one that lasts", outages)
 	}
 	call(t, env, http.MethodGet, repos+"/missing/outages", "", http.StatusNotFound)
+}
+
+func TestAProxysClientCertificateIsDescribedNeverItsKey(t *testing.T) {
+	env := newEnv(t)
+	ca := tlstest.NewAuthority(t)
+	chain, key := ca.Issue(t, "ci", x509.ExtKeyUsageClientAuth, time.Now().Add(time.Hour))
+	set, err := json.Marshal(map[string]any{"name": "mirror", "format": "raw", "type": "proxy", "blob_store": "default", "remote_url": "https://example.org/",
+		"remote_certificate": map[string]string{"certificate": chain, "private_key": key}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repos := "/api/v1beta/organizations/default/repositories"
+	body := call(t, env, http.MethodPost, repos, string(set), http.StatusCreated)
+	var proxy struct {
+		RemoteCertificate *struct {
+			Subject     string `json:"subject"`
+			Fingerprint string `json:"fingerprint"`
+		} `json:"remote_certificate"`
+	}
+	if err := json.Unmarshal([]byte(body), &proxy); err != nil || proxy.RemoteCertificate == nil || proxy.RemoteCertificate.Subject != "CN=ci" || len(proxy.RemoteCertificate.Fingerprint) != 64 {
+		t.Errorf("created proxy = %s", body)
+	}
+	if strings.Contains(body, "PRIVATE KEY") {
+		t.Errorf("the private key was read back: %s", body)
+	}
+	body = call(t, env, http.MethodPut, repos+"/mirror", `{"type": "proxy", "remote_url": "https://example.org/"}`, http.StatusOK)
+	if !strings.Contains(body, `"remote_certificate"`) {
+		t.Errorf("proxy updated without a certificate = %s, want it kept", body)
+	}
+	body = call(t, env, http.MethodPut, repos+"/mirror", `{"type": "proxy", "remote_url": "https://example.org/", "remote_certificate": {"remove": true}}`, http.StatusOK)
+	if strings.Contains(body, `"remote_certificate"`) {
+		t.Errorf("proxy after removing its certificate = %s", body)
+	}
+	call(t, env, http.MethodPut, repos+"/mirror", `{"type": "proxy", "remote_url": "https://example.org/", "remote_certificate": {"certificate": "x", "private_key": "y"}}`, http.StatusBadRequest)
 }

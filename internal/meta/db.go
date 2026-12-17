@@ -232,7 +232,7 @@ const repositorySlug = `(SELECT slug FROM organizations WHERE id = r.organizatio
 // qualifiedName reads the repository r as organization/repository, the form Repository.QualifiedName writes.
 const qualifiedName = repositorySlug + ` || '/' || r.name`
 
-const repositoryColumns = `r.id, r.organization_id, ` + repositorySlug + `, r.name, r.format, r.type, coalesce(r.blob_store_id, 0), coalesce(r.remote_url, ''), r.metadata_max_age_seconds, r.anonymous_read, coalesce(r.cleanup_unused_days, 0), coalesce(r.max_upload_bytes, 0), r.not_found_cache_seconds, coalesce((SELECT type FROM remote_credentials WHERE repository_id = r.id), '')`
+const repositoryColumns = `r.id, r.organization_id, ` + repositorySlug + `, r.name, r.format, r.type, coalesce(r.blob_store_id, 0), coalesce(r.remote_url, ''), r.metadata_max_age_seconds, r.anonymous_read, coalesce(r.cleanup_unused_days, 0), coalesce(r.max_upload_bytes, 0), r.not_found_cache_seconds, coalesce((SELECT type FROM remote_credentials WHERE repository_id = r.id), ''), ` + certificateColumns
 
 // scanRepository reads a row of repositoryColumns, then into extra the columns selected after them.
 func scanRepository(
@@ -241,10 +241,13 @@ func scanRepository(
 ) (Repository, error) {
 	var r Repository
 	var maxAge, notFound int
-	fields := []any{&r.ID, &r.OrganizationID, &r.Organization, &r.Name, &r.Format, &r.Type, &r.BlobStoreID, &r.RemoteURL, &maxAge, &r.AnonymousRead, &r.CleanupUnusedDays, &r.MaxUploadBytes, &notFound, &r.RemoteAuth}
+	var cert certificateRow
+	fields := []any{&r.ID, &r.OrganizationID, &r.Organization, &r.Name, &r.Format, &r.Type, &r.BlobStoreID, &r.RemoteURL, &maxAge, &r.AnonymousRead, &r.CleanupUnusedDays, &r.MaxUploadBytes, &notFound, &r.RemoteAuth,
+		&cert.subject, &cert.notAfter, &cert.fingerprint}
 	err := row.Scan(append(fields, extra...)...)
 	r.MetadataMaxAge = time.Duration(maxAge) * time.Second
 	r.NotFoundCache = time.Duration(notFound) * time.Second
+	r.RemoteCertificate = cert.info()
 	return r, err
 }
 

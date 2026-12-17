@@ -58,6 +58,13 @@ SPDX-License-Identifier: EUPL-1.2
 <div class="col-md-6"><label class="form-label">Token <input class="form-control" name="remote_token" type="password" autocomplete="new-password"></label><div class="form-hint">For token credentials, instead of a username and a password.</div></div>
 {{end}}
 
+{{/* The client certificate a proxy presents to its remote, given the one it already has, nil for none. */}}
+{{define "remote-certificate"}}
+<div class="col-md-6"><label class="form-label">Client certificate <textarea class="form-control font-monospace" name="remote_certificate" rows="3" autocomplete="off" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label><div class="form-hint">{{with .}}Presents {{.Subject}}, expiring {{.NotAfter.Format "2 Jan 2006"}}; paste another to replace it.{{else}}For a remote that asks for one: the PEM chain, the leaf first.{{end}}</div></div>
+<div class="col-md-6"><label class="form-label">Its private key <textarea class="form-control font-monospace" name="remote_certificate_key" rows="3" autocomplete="off" spellcheck="false" placeholder="-----BEGIN PRIVATE KEY-----"></textarea></label><div class="form-hint">Unencrypted PEM; it is sealed and never shown again. Presented to the remote's host only.</div></div>
+{{with .}}<div class="col-12"><label class="form-check"><input class="form-check-input" name="remove_remote_certificate" type="checkbox"> <span class="form-check-label">Remove the client certificate</span></label></div>{{end}}
+{{end}}
+
 {{define "signing-key-fields"}}
 <div class="col-md-6"><label class="form-label">Key algorithm <select class="form-select" name="signing_algorithm">{{$chosen := .Chosen}}{{range .Algorithms}}<option value="{{.}}"{{if eq (print .) $chosen}} selected{{end}}>{{.Label}}</option>{{end}}</select></label><div class="form-hint">For a key Alvenia generates: choose one the clients of the repository read.</div></div>
 <div class="col-12"><label class="form-label">Or your own private key <textarea class="form-control font-monospace" name="signing_key" rows="3" autocomplete="off" spellcheck="false" placeholder="-----BEGIN PGP PRIVATE KEY BLOCK-----"></textarea></label><div class="form-hint">An armored OpenPGP private key without a passphrase, such as your organization's; it is sealed and never shown again. Empty, Alvenia generates one.</div></div>

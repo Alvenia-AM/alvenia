@@ -45,6 +45,7 @@ SPDX-License-Identifier: EUPL-1.2
 						<div class="form-hint">How long a path the remote lacks is remembered before it is asked again; 0 asks every time.</div>
 					</div>
 					{{template "remote-credentials" .RemoteAuth}}
+					{{template "remote-certificate" .RemoteCertificate}}
 					{{end}}
 					{{if eq .Type "hosted"}}
 					<div class="col-md-6"><label class="form-label">Maximum upload size <input class="form-control" name="max_upload" value="{{with .MaxUploadBytes}}{{byteSize .}}{{end}}" autocomplete="off" placeholder="{{size .UploadLimit}}"></label><div class="form-hint">Such as 500MiB or 2GiB; empty keeps the default. Uploads past {{size .UploadLimit}} are refused.</div></div>

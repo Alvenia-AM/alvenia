@@ -207,6 +207,7 @@ func (a *Admin) createRepository(
 	case meta.Proxy:
 		spec.RemoteURL = strings.TrimSpace(r.PostFormValue("remote_url"))
 		spec.RemoteAuth = formRemoteAuth(r)
+		spec.RemoteCertificate = formCertificate(r)
 		if spec.MetadataMaxAge, err = formAge(r); err == nil {
 			spec.NotFoundCache, err = formNotFoundCache(r)
 		}
@@ -404,6 +405,7 @@ func (a *Admin) updateRepository(
 	switch repo.Type {
 	case meta.Proxy:
 		settings.RemoteAuth = formRemoteAuth(r)
+		settings.RemoteCertificate = formCertificate(r)
 		if settings.MetadataMaxAge, err = formAge(r); err == nil {
 			settings.NotFoundCache, err = formNotFoundCache(r)
 		}

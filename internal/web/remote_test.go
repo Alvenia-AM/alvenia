@@ -3,6 +3,7 @@
 package web_test
 
 import (
+	"crypto/x509"
 	"net/http"
 	"net/url"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/alvenia-am/alvenia/internal/meta"
+	"github.com/alvenia-am/alvenia/internal/tlstest"
 )
 
 func TestAProxyPageSetsItsCredentialsAndNotFoundCacheAndShowsItsOutages(t *testing.T) {
@@ -50,5 +52,35 @@ func TestAProxyPageSetsItsCredentialsAndNotFoundCacheAndShowsItsOutages(t *testi
 	}
 	if page := get(t, env, "/admin/default/create/repository?format=raw&type=proxy"); !strings.Contains(page, `name="not_found_cache" type="number" min="0" value="1"`) || strings.Contains(page, `value="keep"`) {
 		t.Error("the proxy step does not offer the not-found cache, an hour by default, and credentials to set")
+	}
+}
+
+func TestAProxyPageSetsDescribesAndRemovesItsClientCertificate(t *testing.T) {
+	env := newEnv(t)
+	ca := tlstest.NewAuthority(t)
+	chain, key := ca.Issue(t, "ci", x509.ExtKeyUsageClientAuth, time.Now().Add(48*time.Hour))
+	proxy := url.Values{"name": {"mirror"}, "format": {"raw"}, "type": {"proxy"}, "blob_store": {"default"}, "remote_url": {"https://example.org/"},
+		"remote_certificate": {chain}, "remote_certificate_key": {key}}
+	redirected(t, post(t, env, "/admin/default/repositories", proxy), "/admin/default/repositories/mirror", "created")
+	page := get(t, env, "/admin/default/repositories/mirror")
+	if !strings.Contains(page, "Presents CN=ci, expiring") || !strings.Contains(page, `name="remove_remote_certificate"`) {
+		t.Error("the proxy page does not describe its certificate nor offer to remove it")
+	}
+	if strings.Contains(page, "PRIVATE KEY-----\n") {
+		t.Error("the proxy page shows the private key")
+	}
+	settings := url.Values{"remote_url": {"https://example.org/"}}
+	redirected(t, post(t, env, "/admin/default/repositories/mirror", settings), "/admin/default/repositories/mirror", "saved")
+	if repo, err := env.DB.RepositoryByName(t.Context(), env.Org.ID, "mirror"); err != nil || repo.RemoteCertificate == nil {
+		t.Errorf("certificate after a save without one = %v, %v; want it kept", repo.RemoteCertificate, err)
+	}
+	settings.Set("remove_remote_certificate", "on")
+	redirected(t, post(t, env, "/admin/default/repositories/mirror", settings), "/admin/default/repositories/mirror", "saved")
+	if repo, err := env.DB.RepositoryByName(t.Context(), env.Org.ID, "mirror"); err != nil || repo.RemoteCertificate != nil {
+		t.Errorf("certificate after its removal = %v, %v", repo.RemoteCertificate, err)
+	}
+	settings = url.Values{"remote_url": {"https://example.org/"}, "remote_certificate": {chain}}
+	if r := post(t, env, "/admin/default/repositories/mirror", settings); r.Status != http.StatusBadRequest {
+		t.Errorf("a certificate without its key = %d, want 400", r.Status)
 	}
 }
