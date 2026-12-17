@@ -129,6 +129,9 @@ type Fronted interface {
 type Content struct {
 	Asset meta.Asset
 	Body  io.ReadCloser
+	// Streamed is true for bytes a proxy receives from its remote as they come: the asset holds only its path,
+	// type and size, -1 when unknown, and Body fails when the download does.
+	Streamed bool
 }
 
 // Service is the format-independent access to repositories.
@@ -146,6 +149,8 @@ type Service struct {
 	stores  map[int64]blob.Store
 	fetches singleflight.Group
 	remotes *remoteState
+	// transfers are the downloads clients follow as they come.
+	transfers *transfers
 	// snapshots keeps the indexes formats compute from the database, for every format of this service.
 	snapshots *snapshot.Cache
 }
@@ -171,6 +176,7 @@ func NewService(
 		now:       time.Now,
 		stores:    map[int64]blob.Store{},
 		remotes:   newRemoteState(),
+		transfers: &transfers{byID: map[string]*transfer{}},
 		snapshots: snapshot.New(),
 	}
 }
@@ -451,7 +457,17 @@ func (s *Service) Get(
 	repo meta.Repository,
 	path string,
 ) (Content, error) {
-	return s.get(ctx, repo, path, map[int64]bool{})
+	return s.get(ctx, repo, path, map[int64]bool{}, false)
+}
+
+// Stream resolves path in repo as Get does, for bytes that go to a client as they are: a proxy missing them
+// sends them as its remote does, without waiting for the end of the download.
+func (s *Service) Stream(
+	ctx context.Context,
+	repo meta.Repository,
+	path string,
+) (Content, error) {
+	return s.get(ctx, repo, path, map[int64]bool{}, true)
 }
 
 func (s *Service) get(
@@ -459,14 +475,15 @@ func (s *Service) get(
 	repo meta.Repository,
 	path string,
 	visited map[int64]bool,
+	stream bool,
 ) (Content, error) {
 	switch repo.Type {
 	case meta.Hosted:
 		return s.local(ctx, repo, path)
 	case meta.Proxy:
-		return s.proxied(ctx, repo, path)
+		return s.proxied(ctx, repo, path, stream)
 	case meta.Group:
-		return s.grouped(ctx, repo, path, visited)
+		return s.grouped(ctx, repo, path, visited, stream)
 	default:
 		return Content{}, fmt.Errorf("repository %s has unknown type %q", repo.Name, repo.Type)
 	}
@@ -512,6 +529,7 @@ func (s *Service) grouped(
 	repo meta.Repository,
 	path string,
 	visited map[int64]bool,
+	stream bool,
 ) (Content, error) {
 	if visited[repo.ID] {
 		return Content{}, fmt.Errorf("group %s contains itself: %w", repo.Name, ErrNotFound)
@@ -523,7 +541,7 @@ func (s *Service) grouped(
 	}
 	var failure error
 	for _, m := range members {
-		c, err := s.get(ctx, m, path, visited)
+		c, err := s.get(ctx, m, path, visited, stream)
 		if err == nil {
 			return c, nil
 		}

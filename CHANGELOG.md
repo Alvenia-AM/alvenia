@@ -14,6 +14,7 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 
 ### Changed
 
+- Proxies send a file they lack to the client as the remote sends it, instead of after the whole download: the first byte of a large artifact no longer waits for its last. Clients asking for it meanwhile share the download, from its start; a download that fails aborts their responses, and the file is cached only once whole.
 - A Docker upload in progress is kept in the database, its chunks stored as blobs of the repository's blob store as they arrive, rather than in the memory and on the disk of the instance that started it: any instance continues it, so several instances need no sticky sessions on `/v2/`. `worker` ends the uploads that received nothing for a week, and the orphan purge then reclaims their chunks. A layer whose content does not match its digest is refused before it is stored.
 
 ### Fixed

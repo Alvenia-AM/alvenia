@@ -92,7 +92,7 @@ func (Format) Handler(
 		}
 		switch r.Method {
 		case http.MethodGet, http.MethodHead:
-			c, err := svc.Get(r.Context(), repo, objectPath(oid))
+			c, err := svc.Stream(r.Context(), repo, objectPath(oid))
 			if err != nil {
 				svc.WriteError(w, r, err)
 				return

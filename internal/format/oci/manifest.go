@@ -135,7 +135,7 @@ func getBlob(
 		fail(w, http.StatusBadRequest, "DIGEST_INVALID", "invalid digest")
 		return
 	}
-	c, err := svc.Get(r.Context(), repo, blobPath(rt.Image, rt.Ref))
+	c, err := svc.Stream(r.Context(), repo, blobPath(rt.Image, rt.Ref))
 	if err != nil {
 		writeErr(w, r, svc, err, "BLOB_UNKNOWN")
 		return

@@ -164,7 +164,7 @@ func (Format) Handler(
 		read := r.Method == http.MethodGet || r.Method == http.MethodHead
 		switch {
 		case read && !req.Rev && req.Tarball != "":
-			c, err := svc.Get(r.Context(), repo, req.Package+"/-/"+req.Tarball)
+			c, err := svc.Stream(r.Context(), repo, req.Package+"/-/"+req.Tarball)
 			if err != nil {
 				svc.WriteError(w, r, err)
 				return

@@ -324,7 +324,7 @@ func serveArchive(
 	var content core.Content
 	err := svc.FirstLeaf(r.Context(), repo, func(leaf meta.Repository) error {
 		var err error
-		content, err = svc.Get(r.Context(), leaf, t.archivePath())
+		content, err = svc.Stream(r.Context(), leaf, t.archivePath())
 		return err
 	})
 	if err != nil {

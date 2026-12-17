@@ -43,6 +43,7 @@ func (s *Service) proxied(
 	ctx context.Context,
 	repo meta.Repository,
 	path string,
+	stream bool,
 ) (Content, error) {
 	cached, err := s.db.Asset(ctx, repo.ID, path)
 	found := err == nil
@@ -52,10 +53,18 @@ func (s *Service) proxied(
 	if found && s.fresh(repo, cached) {
 		return s.open(ctx, repo, cached)
 	}
-	fetched, err := s.fetch(ctx, repo, path)
+	var c Content
+	if stream {
+		c, err = s.stream(ctx, repo, path)
+	} else {
+		var fetched meta.Asset
+		if fetched, err = s.fetch(ctx, repo, path); err == nil {
+			c, err = s.open(ctx, repo, fetched)
+		}
+	}
 	switch {
 	case err == nil:
-		return s.open(ctx, repo, fetched)
+		return c, nil
 	case errors.Is(err, ErrNotFound):
 		return Content{}, err
 	case found:
@@ -134,7 +143,16 @@ func (s *Service) download(
 	case resp.StatusCode != http.StatusOK:
 		return meta.Asset{}, fmt.Errorf("%w: fetch %s: remote answered %s", ErrRemote, url, resp.Status)
 	}
-	return s.save(ctx, repo, Upload{Path: path, ContentType: resp.Header.Get("Content-Type")}, resp.Body)
+	body := io.Reader(resp.Body)
+	// A client waits to follow this download: the remote's answer goes to it as it is stored.
+	if t := s.transfers.claim(fmt.Sprintf("%d/%s", repo.ID, path)); t != nil {
+		if err := t.start(resp.Header.Get("Content-Type"), resp.ContentLength); err != nil {
+			s.logger.Warn("download not streamed", "repository", repo.Name, "path", path, "error", err)
+		} else {
+			body = io.TeeReader(resp.Body, t)
+		}
+	}
+	return s.save(ctx, repo, Upload{Path: path, ContentType: resp.Header.Get("Content-Type")}, body)
 }
 
 // Forward sends a request the remote of a proxy answers without anything to cache, such as an audit of
