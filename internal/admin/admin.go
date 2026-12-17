@@ -615,16 +615,24 @@ func (a *Admin) CreateUser(
 	return err
 }
 
-// UpdateUser sets whether the user called username is a platform administrator and, when password is given,
-// replaces it.
+// UserChange is what a platform administrator changes of an account: whether it administers the platform, its
+// password when given, and whether it is disabled when given.
+type UserChange struct {
+	Admin    bool
+	Password *string
+	Disabled *bool
+}
+
+// UpdateUser applies change to the user called username, on behalf of caller, who may not disable their own
+// account: an administrator would lock themselves out.
 func (a *Admin) UpdateUser(
 	ctx context.Context,
+	caller auth.Principal,
 	username string,
-	isAdmin bool,
-	password *string,
+	change UserChange,
 ) (auth.Principal, error) {
-	if password != nil {
-		if err := checkPassword(*password); err != nil {
+	if change.Password != nil {
+		if err := checkPassword(*change.Password); err != nil {
 			return auth.Principal{}, err
 		}
 	}
@@ -632,10 +640,16 @@ func (a *Admin) UpdateUser(
 	if err != nil {
 		return auth.Principal{}, err
 	}
-	if err := a.auth.UpdateUser(ctx, user.UserID, isAdmin, password); err != nil {
+	if change.Disabled != nil && *change.Disabled && user.UserID == caller.UserID {
+		return auth.Principal{}, Invalid("you cannot disable your own account")
+	}
+	if err := a.auth.UpdateUser(ctx, user.UserID, change.Admin, change.Password, change.Disabled); err != nil {
 		return auth.Principal{}, err
 	}
-	user.PlatformAdmin = isAdmin
+	user.PlatformAdmin = change.Admin
+	if change.Disabled != nil {
+		user.Disabled = *change.Disabled
+	}
 	return user, nil
 }
 

@@ -622,3 +622,28 @@ func TestAnAdministratorManagesTheMembersOfTheirOrganization(t *testing.T) {
 		t.Errorf("dev once removed = %d, want 404", r.Status)
 	}
 }
+
+func TestAnAccountIsDisabledAndEnabledFromItsPage(t *testing.T) {
+	env := newEnv(t)
+	redirected(t, post(t, env, "/platform/users", url.Values{"username": {"ops"}, "password": {"ops-password-long"}}), "/platform/users/ops", "created")
+	redirected(t, post(t, env, "/platform/users/ops", url.Values{"disabled": {"on"}}), "/platform/users/ops", "saved")
+	if page := get(t, env, "/platform/users/ops"); !strings.Contains(page, `name="disabled" type="checkbox" checked`) || !strings.Contains(page, ">disabled</span>") {
+		t.Error("the page of a disabled account does not show it")
+	}
+	if list := get(t, env, "/platform/users"); !strings.Contains(list, ">disabled</span>") {
+		t.Error("the list does not show the disabled account")
+	}
+	env.User, env.Password = "ops", "ops-password-long"
+	if r := env.Do(t, http.MethodGet, "/platform/users", nil, nil); r.Status != http.StatusSeeOther || !strings.HasPrefix(r.Header.Get("Location"), "/login") {
+		t.Errorf("a disabled account = %d to %q, want sent to sign in", r.Status, r.Header.Get("Location"))
+	}
+	env.User, env.Password = "admin", coretest.AdminPassword
+	if r := post(t, env, "/platform/users/admin", url.Values{"admin": {"on"}, "disabled": {"on"}}); r.Status != http.StatusBadRequest || !strings.Contains(r.Body, "your own account") {
+		t.Errorf("disabling one's own account = %d, want 400 saying why", r.Status)
+	}
+	redirected(t, post(t, env, "/platform/users/ops", nil), "/platform/users/ops", "saved")
+	env.User, env.Password = "ops", "ops-password-long"
+	if r := env.Do(t, http.MethodGet, "/", nil, nil); r.Status != http.StatusOK {
+		t.Errorf("the account enabled again = %d, want 200", r.Status)
+	}
+}

@@ -67,7 +67,7 @@ func TestPermissionsAreReadAndGoWithTheirUser(t *testing.T) {
 	if err := s.DeleteUser(ctx, dev); !errors.Is(err, meta.ErrNotFound) {
 		t.Errorf("delete again = %v, want ErrNotFound", err)
 	}
-	if err := s.UpdateUser(ctx, dev, true, nil); !errors.Is(err, meta.ErrNotFound) {
+	if err := s.UpdateUser(ctx, dev, true, nil, nil); !errors.Is(err, meta.ErrNotFound) {
 		t.Errorf("update a deleted user = %v, want ErrNotFound", err)
 	}
 }
@@ -103,7 +103,7 @@ func TestRemovingTheLastTwoAdministratorsAtOnceLeavesOne(t *testing.T) {
 	}
 
 	second := make(chan error, 1)
-	go func() { second <- s.UpdateUser(ctx, b, false, nil) }()
+	go func() { second <- s.UpdateUser(ctx, b, false, nil, nil) }()
 	select {
 	case err := <-second:
 		t.Fatalf("the second removal did not wait for the first: %v", err)

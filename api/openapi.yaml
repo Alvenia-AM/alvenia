@@ -775,8 +775,8 @@ paths:
           $ref: "#/components/responses/NotFound"
     put:
       operationId: updateUser
-      summary: Change whether a user is an administrator, and optionally their password.
-      description: A new password ends the user's web sessions. The last platform administrator cannot lose the role.
+      summary: Change whether a user is an administrator, and optionally their password and whether the account is disabled.
+      description: A new password ends the user's web sessions. The last active platform administrator can be neither demoted nor disabled.
       tags: [users]
       requestBody:
         required: true
@@ -1566,13 +1566,16 @@ components:
           $ref: "#/components/schemas/Permission"
     User:
       type: object
-      required: [username, admin]
+      required: [username, admin, disabled]
       properties:
         username:
           $ref: "#/components/schemas/Name"
         admin:
           type: boolean
           description: Administrator of the platform, which opens no repository.
+        disabled:
+          type: boolean
+          description: A disabled account can neither sign in nor use a web session it opened; it keeps its memberships and permissions.
     UserCreate:
       type: object
       additionalProperties: false
@@ -1599,6 +1602,9 @@ components:
           format: password
           minLength: 12
           description: A new password; the current one is kept when left out.
+        disabled:
+          type: boolean
+          description: Disables or enables the account; it is kept as it is when left out. An administrator cannot disable their own account, nor the last active platform administrator.
     UserPermission:
       type: object
       required: [username, permission]

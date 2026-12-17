@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 
+	"github.com/alvenia-am/alvenia/internal/admin"
 	"github.com/alvenia-am/alvenia/internal/auth"
 )
 
@@ -27,7 +28,7 @@ func (a *API) ListUsers(
 func newUser(
 	u auth.Principal,
 ) User {
-	return User{Username: u.Username, Admin: u.PlatformAdmin}
+	return User{Username: u.Username, Admin: u.PlatformAdmin, Disabled: u.Disabled}
 }
 
 func (a *API) CreateUser(
@@ -56,7 +57,7 @@ func (a *API) UpdateUser(
 	ctx context.Context,
 	req UpdateUserRequestObject,
 ) (UpdateUserResponseObject, error) {
-	u, err := a.admin.UpdateUser(ctx, req.Username, req.Body.Admin, req.Body.Password)
+	u, err := a.admin.UpdateUser(ctx, principal(ctx), req.Username, admin.UserChange{Admin: req.Body.Admin, Password: req.Body.Password, Disabled: req.Body.Disabled})
 	if err != nil {
 		return nil, err
 	}

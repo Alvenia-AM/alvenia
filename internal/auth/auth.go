@@ -92,6 +92,8 @@ type Principal struct {
 	// OrganizationID limits a caller authenticated by a token to that organization and those below it;
 	// it is zero for a password or a web session.
 	OrganizationID int64
+	// Disabled is true for an account a platform administrator disabled, which nothing authenticates.
+	Disabled bool
 }
 
 // Service authenticates requests against the users and tokens of the database.
@@ -327,13 +329,15 @@ func (s *Service) Permission(
 	return p, nil
 }
 
-// UpdateUser sets whether a user is an administrator and, when password is given, replaces it and ends their
-// web sessions. The last platform administrator cannot lose the role.
+// UpdateUser sets whether a user is an administrator, when password is given replaces it and ends their web
+// sessions, and when disabled is given disables or enables the account. The last active platform administrator
+// can be neither demoted nor disabled.
 func (s *Service) UpdateUser(
 	ctx context.Context,
 	userID int64,
 	admin bool,
 	password *string,
+	disabled *bool,
 ) error {
 	var hash *string
 	if password != nil {
@@ -344,12 +348,15 @@ func (s *Service) UpdateUser(
 		hash = &h
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if !admin {
+		if !admin || (disabled != nil && *disabled) {
 			if err := keepAnAdministrator(ctx, tx, userID); err != nil {
 				return err
 			}
 		}
-		tag, err := tx.Exec(ctx, `UPDATE users SET platform_admin = $2, password_hash = coalesce($3, password_hash) WHERE id = $1`, userID, admin, hash)
+		// A disabled account keeps the date it was first disabled.
+		tag, err := tx.Exec(ctx, `UPDATE users SET platform_admin = $2, password_hash = coalesce($3, password_hash),
+			disabled_at = CASE WHEN $4::boolean IS NULL THEN disabled_at WHEN $4 THEN coalesce(disabled_at, now()) END WHERE id = $1`,
+			userID, admin, hash, disabled)
 		if err != nil {
 			return fmt.Errorf("update user %d: %w", userID, err)
 		}
@@ -366,7 +373,8 @@ func (s *Service) UpdateUser(
 	})
 }
 
-// DeleteUser removes a user with their tokens and permissions; the last platform administrator cannot be deleted.
+// DeleteUser removes a user with their tokens and permissions; the last active platform administrator cannot be
+// deleted.
 func (s *Service) DeleteUser(
 	ctx context.Context,
 	userID int64,
@@ -386,14 +394,15 @@ func (s *Service) DeleteUser(
 	})
 }
 
-// keepAnAdministrator refuses when userID is the only administrator left. It locks the administrators' rows, in a
-// stable order so that two transactions wait for each other rather than deadlock, and cannot both remove the last two.
+// keepAnAdministrator refuses when userID is the only active administrator left. It locks the active
+// administrators' rows, in a stable order so that two transactions wait for each other rather than deadlock, and
+// cannot both remove the last two.
 func keepAnAdministrator(
 	ctx context.Context,
 	tx pgx.Tx,
 	userID int64,
 ) error {
-	rows, err := tx.Query(ctx, `SELECT id FROM users WHERE platform_admin ORDER BY id FOR UPDATE`)
+	rows, err := tx.Query(ctx, `SELECT id FROM users WHERE platform_admin AND disabled_at IS NULL ORDER BY id FOR UPDATE`)
 	if err != nil {
 		return fmt.Errorf("lock the administrators: %w", err)
 	}
@@ -411,14 +420,14 @@ func keepAnAdministrator(
 func (s *Service) Users(
 	ctx context.Context,
 ) ([]Principal, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+meta.UserNameColumns+`, u.platform_admin FROM users u`)
+	rows, err := s.pool.Query(ctx, `SELECT `+meta.UserNameColumns+`, u.platform_admin, u.disabled_at IS NOT NULL FROM users u`)
 	if err != nil {
 		return nil, fmt.Errorf("list users: %w", err)
 	}
 	users, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Principal, error) {
 		var p Principal
 		var name meta.SealedUserName
-		if err := row.Scan(append(name.Targets(), &p.PlatformAdmin)...); err != nil {
+		if err := row.Scan(append(name.Targets(), &p.PlatformAdmin, &p.Disabled)...); err != nil {
 			return Principal{}, err
 		}
 		var err error
@@ -442,8 +451,8 @@ func (s *Service) UserByName(
 	username string,
 ) (Principal, error) {
 	p := Principal{Username: username}
-	err := s.pool.QueryRow(ctx, `SELECT id, platform_admin FROM users WHERE username_index = ANY($1)`, meta.UsernameIndexes(s.keys, username)).
-		Scan(&p.UserID, &p.PlatformAdmin)
+	err := s.pool.QueryRow(ctx, `SELECT id, platform_admin, disabled_at IS NOT NULL FROM users WHERE username_index = ANY($1)`, meta.UsernameIndexes(s.keys, username)).
+		Scan(&p.UserID, &p.PlatformAdmin, &p.Disabled)
 	// The name stays out of the errors, which reach the logs.
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Principal{}, fmt.Errorf("user: %w", meta.ErrNotFound)
@@ -537,7 +546,7 @@ func (s *Service) byToken(
 	// A token limited to an organization never carries the platform administrator's right.
 	err := s.pool.QueryRow(ctx, `SELECT `+meta.UserNameColumns+`, u.platform_admin AND t.organization_id IS NULL, t.kind, coalesce(t.organization_id, 0)
 		FROM tokens t JOIN users u ON u.id = t.user_id
-		WHERE t.token_hash = $1 AND (t.expires_at IS NULL OR t.expires_at > now())`, hashToken(token)).
+		WHERE t.token_hash = $1 AND (t.expires_at IS NULL OR t.expires_at > now()) AND u.disabled_at IS NULL`, hashToken(token)).
 		Scan(append(name.Targets(), &p.PlatformAdmin, &kind, &p.OrganizationID)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Principal{}, fmt.Errorf("unknown or expired token: %w", core.ErrUnauthenticated)
@@ -567,7 +576,7 @@ func (s *Service) byPassword(
 ) (Principal, error) {
 	p := Principal{Via: ByPassword, Username: username}
 	var hash string
-	err := s.pool.QueryRow(ctx, `SELECT id, platform_admin, password_hash FROM users WHERE username_index = ANY($1)`, meta.UsernameIndexes(s.keys, username)).
+	err := s.pool.QueryRow(ctx, `SELECT id, platform_admin, password_hash FROM users WHERE username_index = ANY($1) AND disabled_at IS NULL`, meta.UsernameIndexes(s.keys, username)).
 		Scan(&p.UserID, &p.PlatformAdmin, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Principal{}, fmt.Errorf("unknown user: %w", core.ErrUnauthenticated)
