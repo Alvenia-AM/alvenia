@@ -48,3 +48,9 @@ linters:
       - path: internal/format/alpine/(apk|alpine_test)\.go
         linters: [gosec]
         text: "G401|G505"
+      # Maven fetches and checks the SHA-1 and MD5 of every file it downloads, a group's merged
+      # maven-metadata.xml included (aether.checksums.algorithms defaults to "SHA-1,MD5",
+      # https://maven.apache.org/resolver/configuration.html): protocol checksums, no secret.
+      - path: internal/format/maven/metadata(_test)?\.go
+        linters: [gosec]
+        text: "G401|G501|G505"

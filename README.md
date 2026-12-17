@@ -4,7 +4,7 @@
 
 European artifact repository manager: it stores, proxies and serves build artifacts and packages, as an alternative to Sonatype Nexus and JFrog Artifactory. Architecture decisions are in [PROJECT.md](PROJECT.md), changes in [CHANGELOG.md](CHANGELOG.md), how to report a vulnerability in [SECURITY.md](.github/SECURITY.md), and the rules of the community in [CODE_OF_CONDUCT.md](.github/CODE_OF_CONDUCT.md). The configuration of the tools (lint, release, Sonar, Renovate) lives under `.github/`.
 
-A format has up to three kinds of repositories: **hosted** (what you publish), **proxy** (a cache of a public registry) and **group** (one URL resolving through several repositories, first match wins). APT, Yum and Alpine have no group: it would recompute and sign a whole distribution at every change of a member.
+A format has up to three kinds of repositories: **hosted** (what you publish), **proxy** (a cache of a public registry) and **group** (one URL resolving through several repositories, first match wins; the lists of a package's versions are merged, the first repository winning a version). APT, Yum and Alpine have no group: it would recompute and sign a whole distribution at every change of a member.
 
 | Format    | Clients               | Repository URL                               |
 |-----------|-----------------------|----------------------------------------------|
@@ -159,6 +159,8 @@ Maven, in `~/.m2/settings.xml`, with the group as mirror and the hosted reposito
 <servers><server><id>alvenia</id><username>me</username><password>alv_...</password></server></servers>
 ```
 
+A group merges the `maven-metadata.xml` of its repositories: every version in Maven's order, the highest `latest` and `release`, every plugin prefix and the newest snapshot of a version, with the SHA-1, MD5, SHA-256 and SHA-512 of the merged file.
+
 npm, in `.npmrc`; the token line must name the exact repository path:
 
 ```ini
@@ -166,7 +168,7 @@ registry=https://repo.example.org/repository/default/npm-all/
 //repo.example.org/repository/default/npm-all/:_authToken=alv_...
 ```
 
-A hosted repository takes `npm publish`, never over a version published before, even unpublished since, as npm does; publications of one package sent at once are applied one after the other. `npm dist-tag`, `npm deprecate` and `npm unpublish` work against it, a deprecation changing nothing of a version but its message; an unpublished version's tarball is deleted, and latest moves to the highest version left. `npm audit` through a group or a proxy asks the remote of its first proxy; a repository of hosted packages answers that it knows no advisory.
+A hosted repository takes `npm publish`, never over a version published before, even unpublished since, as npm does; publications of one package sent at once are applied one after the other. `npm dist-tag`, `npm deprecate` and `npm unpublish` work against it, a deprecation changing nothing of a version but its message; an unpublished version's tarball is deleted, and latest moves to the highest version left. `npm audit` through a group or a proxy asks the remote of its first proxy; a repository of hosted packages answers that it knows no advisory. A group merges a package's versions, dates and dist-tags from its repositories, the first winning each.
 
 Docker:
 
@@ -184,7 +186,7 @@ pip install --index-url https://repo.example.org/repository/default/pypi-all/sim
 twine upload --repository-url https://repo.example.org/repository/default/pypi-hosted/ dist/*
 ```
 
-The index speaks HTML or JSON (PEP 691), as the client asks: `/simple/` lists the projects, those of a group's repositories merged, and a project page gives each file's sha256, the Python versions it installs on and, for a wheel, its core metadata at `<file>.metadata` (PEP 658), which pip reads without downloading the wheel. A file of a hosted repository is deleted by `DELETE` on its URL, its project's page then rewritten.
+The index speaks HTML or JSON (PEP 691), as the client asks: `/simple/` lists the projects and a project page its files, those of a group's repositories merged (the first winning a file name), and a project page gives each file's sha256, the Python versions it installs on and, for a wheel, its core metadata at `<file>.metadata` (PEP 658), which pip reads without downloading the wheel. A file of a hosted repository is deleted by `DELETE` on its URL, its project's page then rewritten.
 
 Helm, which reads the group's `index.yaml`; a chart is uploaded under the name `helm package` gives it, and a version once uploaded never changes:
 

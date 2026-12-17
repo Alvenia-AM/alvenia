@@ -398,3 +398,49 @@ func TestTheRootListsTheProjectsOfEveryRepositoryAGroupStandsFor(t *testing.T) {
 		t.Error("a proxy deleted a file")
 	}
 }
+
+func TestAGroupPageListsTheFilesOfEveryRepositoryTheFirstWinningAFileName(t *testing.T) {
+	var remote *httptest.Server
+	remote = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/simple/acme/":
+			_, _ = w.Write([]byte(`<a href="` + remote.URL + `/files/acme-0.9.tar.gz#sha256=` + sha("old") + `">acme-0.9.tar.gz</a>` +
+				`<a href="` + remote.URL + `/files/acme-1.0.tar.gz#sha256=` + sha("theirs") + `">acme-1.0.tar.gz</a>`))
+		case "/files/acme-0.9.tar.gz":
+			_, _ = w.Write([]byte("old"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(remote.Close)
+	env := coretest.New(t, Format{})
+	hosted := env.Repository(t, meta.Repository{Name: "py", Format: "pypi", Type: meta.Hosted})
+	proxy := env.Repository(t, meta.Repository{Name: "upstream", Format: "pypi", Type: meta.Proxy, RemoteURL: remote.URL + "/simple/"})
+	env.Group(t, "py-all", "pypi", hosted, proxy)
+	if r := twine(t, env, "acme", "1.0", "acme-1.0.tar.gz", "ours"); r.Status != http.StatusOK {
+		t.Fatalf("upload = %d", r.Status)
+	}
+	group := "/repository/default/py-all/"
+	page := env.Do(t, http.MethodGet, group+"simple/acme/", nil, nil).Body
+	host := strings.TrimPrefix(remote.URL, "http://")
+	for _, want := range []string{`href="../../packages/acme/1.0/acme-1.0.tar.gz#sha256=` + sha("ours") + `"`, `href="../../packages/` + host + `/files/acme-0.9.tar.gz#sha256=` + sha("old") + `"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("group page = %s, want %s", page, want)
+		}
+	}
+	if n := strings.Count(page, ">acme-1.0.tar.gz<"); n != 1 {
+		t.Errorf("acme-1.0.tar.gz listed %d times, want once, from the first member", n)
+	}
+	for file, want := range map[string]string{"packages/acme/1.0/acme-1.0.tar.gz": "ours", "packages/" + host + "/files/acme-0.9.tar.gz": "old"} {
+		if r := env.Do(t, http.MethodGet, group+file, nil, nil); r.Status != http.StatusOK || r.Body != want {
+			t.Errorf("%s through the group = %d %q, want %q", file, r.Status, r.Body, want)
+		}
+	}
+	asJSON := http.Header{"Accept": {jsonType}}
+	if body := env.Do(t, http.MethodGet, group+"simple/acme/", nil, asJSON).Body; strings.Count(body, `"filename"`) != 2 {
+		t.Errorf("JSON group page = %s, want two files", body)
+	}
+	if r := env.Do(t, http.MethodGet, group+"simple/missing/", nil, nil); r.Status != http.StatusNotFound {
+		t.Errorf("a project no member knows = %d, want 404", r.Status)
+	}
+}

@@ -231,12 +231,16 @@ func serveDistTags(
 	tag string,
 ) {
 	if r.Method == http.MethodGet && tag == "" {
-		p, err := loadPackage(r.Context(), repo, svc, pkg, false)
+		doc, err := readPackument(r.Context(), repo, svc, pkg)
+		var tags map[string]json.RawMessage
+		if err == nil {
+			tags, err = doc.object("dist-tags")
+		}
 		if err != nil {
 			svc.WriteError(w, r, err)
 			return
 		}
-		core.WriteJSON(w, r, p.tags)
+		core.WriteJSON(w, r, tags)
 		return
 	}
 	if tag == "" || (r.Method != http.MethodPut && r.Method != http.MethodDelete) {

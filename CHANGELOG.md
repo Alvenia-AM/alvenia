@@ -10,6 +10,7 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 - PyPI: the Simple API in JSON (PEP 691) beside HTML, as the client's `Accept` asks; the list of projects at `/simple/`, a group merging its repositories'; the core metadata of an uploaded wheel served at `<file>.metadata` and announced on its project's page (PEP 658, 714), so pip resolves without downloading wheels; the Python versions a file installs on, from twine's `requires_python`; the deletion of a file by `DELETE`. A wheel holding no core metadata is refused, as on PyPI.
 - Proxies: credentials sent to the remote, Basic or Bearer, sealed and never returned, only to the remote's host and, for Docker, to the token service it names; a not-found cache, an hour by default, during which a path the remote lacks is not asked again; a remote failing 3 times in a row is blocked for every instance, its cached files still served, and tried again after a wait doubling from 30 seconds up to 15 minutes. Each outage is kept and listed by the API and on the repository's page.
 - Proxies: a client certificate for a remote asking for mutual TLS, its private key sealed and never returned, presented to the remote's host only; its subject, expiry and fingerprint are shown, and an expired certificate or one not for client authentication is refused.
+- Groups merge the version lists of Maven, npm and PyPI instead of serving the first repository's: a `maven-metadata.xml` gets every version in Maven's order, the highest `latest` and `release`, every plugin prefix and the newest snapshot, with checksums computed from the merged file; an npm packument gets every version, date and dist-tag, the first repository winning each; a PyPI project page gets every file, the first repository winning a file name.
 
 ### Changed
 
@@ -17,6 +18,7 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 
 ### Fixed
 
+- npm: a package unpublished from a group's hosted repository hid the versions its proxy serves, the group answering 404.
 - npm: two publications of one package sent at once could lose one of their versions; the changes of a package now run one after the other, on every instance.
 - The orphan purge could delete the content of a blob that an upload of the same content was recording, leaving its new asset pointing at nothing. An upload now reserves the blob before storing its content, and the purge deletes a blob only under a lock that the upload also takes: an upload of content being purged waits, then stores it again. An upload that outlasts the purge's grace (an hour) is refused rather than recorded without its content.
 - Content refused because its digest differs from the one announced is no longer stored.
