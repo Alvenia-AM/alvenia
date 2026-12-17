@@ -367,24 +367,57 @@ func newAgeField(
 func formAge(
 	r *http.Request,
 ) (*time.Duration, error) {
-	if strings.TrimSpace(r.PostFormValue("metadata_max_age")) == "" {
+	return formDuration(r, "metadata_max_age", "the index max age", admin.MetadataMaxAge)
+}
+
+// formNotFoundCache reads how long a proxy remembers a missing path, as formAge reads the index max age.
+func formNotFoundCache(
+	r *http.Request,
+) (*time.Duration, error) {
+	return formDuration(r, "not_found_cache", "the not-found cache", admin.NotFoundCache)
+}
+
+// formDuration reads field and field_unit through convert, which bounds them; an empty field is nil.
+func formDuration(
+	r *http.Request,
+	field string,
+	what string,
+	convert func(n int, unit time.Duration) (time.Duration, error),
+) (*time.Duration, error) {
+	if strings.TrimSpace(r.PostFormValue(field)) == "" {
 		return nil, nil
 	}
-	n, err := formInt(r, "metadata_max_age", "the index max age")
+	n, err := formInt(r, field, what)
 	if err != nil {
 		return nil, err
 	}
-	unit := r.PostFormValue("metadata_max_age_unit")
+	unit := r.PostFormValue(field + "_unit")
 	for _, u := range ageUnits {
 		if u.Name == unit {
-			age, err := admin.MetadataMaxAge(n, u.Unit)
+			d, err := convert(n, u.Unit)
 			if err != nil {
 				return nil, err
 			}
-			return &age, nil
+			return &d, nil
 		}
 	}
-	return nil, admin.Invalid("the index max age unit %q is unknown", unit)
+	return nil, admin.Invalid("the unit %q of %s is unknown", unit, what)
+}
+
+// formRemoteAuth reads the credentials a proxy sends its remote: nil to keep them, as when the form shows none.
+func formRemoteAuth(
+	r *http.Request,
+) *meta.RemoteCredentials {
+	switch kind := r.PostFormValue("remote_auth"); kind {
+	case "", "keep":
+		return nil
+	case meta.RemoteBasic:
+		return &meta.RemoteCredentials{Type: kind, Username: strings.TrimSpace(r.PostFormValue("remote_username")), Password: r.PostFormValue("remote_password")}
+	case meta.RemoteBearer:
+		return &meta.RemoteCredentials{Type: kind, Token: strings.TrimSpace(r.PostFormValue("remote_token"))}
+	default:
+		return &meta.RemoteCredentials{Type: kind}
+	}
 }
 
 // formList reads a comma-separated list, in order, without blanks.

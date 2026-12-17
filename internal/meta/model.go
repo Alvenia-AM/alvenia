@@ -85,6 +85,10 @@ type Repository struct {
 	// RemoteURL is set for a proxy only.
 	RemoteURL      string
 	MetadataMaxAge time.Duration
+	// NotFoundCache is how long a proxy remembers a path its remote lacks; zero asks the remote every time.
+	NotFoundCache time.Duration
+	// RemoteAuth is the type of the credentials a proxy sends its remote, empty for none; read, never written.
+	RemoteAuth string
 	// AnonymousRead lets unauthenticated clients read the repository.
 	AnonymousRead bool
 	// CleanupUnusedDays deletes the assets unused for that many days; zero keeps them.

@@ -90,6 +90,15 @@ SPDX-License-Identifier: EUPL-1.2
 				</div>
 				<div class="form-hint">How long an index fetched from the remote is trusted before it is fetched again.</div>
 			</div>
+			<div class="col-md-6">
+				<label class="form-label" for="not_found_cache">Not-found cache</label>
+				<div class="input-group">
+					<input class="form-control" id="not_found_cache" name="not_found_cache" type="number" min="0" value="{{with .Form.Get "not_found_cache"}}{{.}}{{else}}{{$.Data.NotFound.Value}}{{end}}">
+					<select class="form-select" name="not_found_cache_unit" aria-label="Unit">{{template "age-units" (or (.Form.Get "not_found_cache_unit") .NotFound.Unit)}}</select>
+				</div>
+				<div class="form-hint">How long a path the remote lacks is remembered before it is asked again; 0 asks every time.</div>
+			</div>
+			{{template "remote-credentials" ""}}
 			{{end}}
 			{{if eq .Type "hosted"}}
 			<div class="col-md-6"><label class="form-label">Maximum upload size <input class="form-control" name="max_upload" value="{{.Form.Get "max_upload"}}" autocomplete="off" placeholder="{{size .UploadLimit}}"></label><div class="form-hint">Such as 500MiB or 2GiB; empty keeps the default of {{.Format}}, {{size .UploadLimit}}.</div></div>

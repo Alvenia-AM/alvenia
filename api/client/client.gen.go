@@ -287,6 +287,45 @@ func (e ProxyRepositoryUpdateType) Valid() bool {
 	}
 }
 
+// Defines values for RemoteAuthType.
+const (
+	RemoteAuthTypeBasic  RemoteAuthType = "basic"
+	RemoteAuthTypeBearer RemoteAuthType = "bearer"
+	RemoteAuthTypeNone   RemoteAuthType = "none"
+)
+
+// Valid indicates whether the value is a known member of the RemoteAuthType enum.
+func (e RemoteAuthType) Valid() bool {
+	switch e {
+	case RemoteAuthTypeBasic:
+		return true
+	case RemoteAuthTypeBearer:
+		return true
+	case RemoteAuthTypeNone:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RepositoryRemoteAuthType.
+const (
+	RepositoryRemoteAuthTypeBasic  RepositoryRemoteAuthType = "basic"
+	RepositoryRemoteAuthTypeBearer RepositoryRemoteAuthType = "bearer"
+)
+
+// Valid indicates whether the value is a known member of the RepositoryRemoteAuthType enum.
+func (e RepositoryRemoteAuthType) Valid() bool {
+	switch e {
+	case RepositoryRemoteAuthTypeBasic:
+		return true
+	case RepositoryRemoteAuthTypeBearer:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RepositoryType.
 const (
 	RepositoryTypeGroup  RepositoryType = "group"
@@ -555,6 +594,9 @@ type MetadataMaxAgeSeconds = int
 // Name A repository, user, blob store or token name, safe in a URL path segment.
 type Name = string
 
+// NotFoundCacheSeconds How long a proxy remembers a path its remote lacks without asking it again, a year at most, an index no longer than its max age; 0 asks every time.
+type NotFoundCacheSeconds = int
+
 // Organization defines model for Organization.
 type Organization struct {
 	Name string `json:"name"`
@@ -575,6 +617,20 @@ type OrganizationCreate struct {
 
 	// Slug A repository, user, blob store or token name, safe in a URL path segment.
 	Slug Name `json:"slug"`
+}
+
+// Outage defines model for Outage.
+type Outage struct {
+	// EndedAt When the remote answered again; absent while the outage lasts.
+	EndedAt *time.Time `json:"ended_at,omitempty"`
+
+	// Failures The failures in a row that blocked the remote, and its failed retries.
+	Failures  int    `json:"failures"`
+	LastError string `json:"last_error"`
+
+	// RetryAt When the remote is, or was last, tried again.
+	RetryAt   time.Time `json:"retry_at"`
+	StartedAt time.Time `json:"started_at"`
 }
 
 // Permission defines model for Permission.
@@ -619,6 +675,12 @@ type ProxyRepositoryCreate struct {
 	// Name A repository, user, blob store or token name, safe in a URL path segment.
 	Name Name `json:"name"`
 
+	// NotFoundCacheSeconds How long a proxy remembers a path its remote lacks without asking it again, a year at most, an index no longer than its max age; 0 asks every time.
+	NotFoundCacheSeconds *NotFoundCacheSeconds `json:"not_found_cache_seconds,omitempty"`
+
+	// RemoteAuth The credentials a proxy sends its remote, sealed and never returned; only to the remote's host, and for Docker to the token service it names. Absent from an update, they are kept; of type none, removed.
+	RemoteAuth *RemoteAuth `json:"remote_auth,omitempty"`
+
 	// RemoteUrl The remote a proxy serves, over HTTP or HTTPS.
 	RemoteUrl RemoteUrl                 `json:"remote_url"`
 	Type      ProxyRepositoryCreateType `json:"type"`
@@ -638,6 +700,12 @@ type ProxyRepositoryUpdate struct {
 	// MetadataMaxAgeSeconds How long a proxy trusts a cached index before asking its remote again, a year at most.
 	MetadataMaxAgeSeconds *MetadataMaxAgeSeconds `json:"metadata_max_age_seconds,omitempty"`
 
+	// NotFoundCacheSeconds How long a proxy remembers a path its remote lacks without asking it again, a year at most, an index no longer than its max age; 0 asks every time.
+	NotFoundCacheSeconds *NotFoundCacheSeconds `json:"not_found_cache_seconds,omitempty"`
+
+	// RemoteAuth The credentials a proxy sends its remote, sealed and never returned; only to the remote's host, and for Docker to the token service it names. Absent from an update, they are kept; of type none, removed.
+	RemoteAuth *RemoteAuth `json:"remote_auth,omitempty"`
+
 	// RemoteUrl The remote a proxy serves, over HTTP or HTTPS.
 	RemoteUrl RemoteUrl                 `json:"remote_url"`
 	Type      ProxyRepositoryUpdateType `json:"type"`
@@ -645,6 +713,22 @@ type ProxyRepositoryUpdate struct {
 
 // ProxyRepositoryUpdateType defines model for ProxyRepositoryUpdate.Type.
 type ProxyRepositoryUpdateType string
+
+// RemoteAuth The credentials a proxy sends its remote, sealed and never returned; only to the remote's host, and for Docker to the token service it names. Absent from an update, they are kept; of type none, removed.
+type RemoteAuth struct {
+	// Password For basic.
+	Password *string `json:"password,omitempty"`
+
+	// Token For bearer.
+	Token *string        `json:"token,omitempty"`
+	Type  RemoteAuthType `json:"type"`
+
+	// Username For basic, without a colon.
+	Username *string `json:"username,omitempty"`
+}
+
+// RemoteAuthType defines model for RemoteAuth.Type.
+type RemoteAuthType string
 
 // RemoteUrl The remote a proxy serves, over HTTP or HTTPS.
 type RemoteUrl = string
@@ -673,6 +757,12 @@ type Repository struct {
 	// Name A repository, user, blob store or token name, safe in a URL path segment.
 	Name Name `json:"name"`
 
+	// NotFoundCacheSeconds How long a proxy remembers a path its remote lacks without asking it again, a year at most, an index no longer than its max age; 0 asks every time.
+	NotFoundCacheSeconds *NotFoundCacheSeconds `json:"not_found_cache_seconds,omitempty"`
+
+	// RemoteAuthType The type of the credentials a proxy sends its remote; absent when it sends none.
+	RemoteAuthType *RepositoryRemoteAuthType `json:"remote_auth_type,omitempty"`
+
 	// RemoteUrl The remote a proxy serves, over HTTP or HTTPS.
 	RemoteUrl *RemoteUrl `json:"remote_url,omitempty"`
 
@@ -689,6 +779,9 @@ type Repository struct {
 	// Usage The files a repository holds and their size as clients see it; absent for a group, which holds none.
 	Usage *RepositoryUsage `json:"usage,omitempty"`
 }
+
+// RepositoryRemoteAuthType The type of the credentials a proxy sends its remote; absent when it sends none.
+type RepositoryRemoteAuthType string
 
 // RepositoryCreate A repository to create; the fields it takes depend on its type.
 type RepositoryCreate struct {
@@ -1631,6 +1724,13 @@ type ClientInterface interface {
 	// Corresponds with PUT /organizations/{org}/repositories/{name}/members (the `SetGroupMembers` operationId).
 	SetGroupMembers(ctx context.Context, org OrganizationSlug, name RepositoryName, body SetGroupMembersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListOutages List the outages of a proxy's remote, the latest first.
+	//
+	// A proxy stops asking a remote that failed several requests in a row (unreachable, 5xx or 429), serves its cached copies meanwhile, and tries it again after a wait that doubles up to 15 minutes; the outage ends at the first answer. The last 100 are listed, the one that lasts first.
+	//
+	// Corresponds with GET /organizations/{org}/repositories/{name}/outages (the `ListOutages` operationId).
+	ListOutages(ctx context.Context, org OrganizationSlug, name RepositoryName, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListPermissions List the users with a permission on a repository.
 	//
 	// Corresponds with GET /organizations/{org}/repositories/{name}/permissions (the `ListPermissions` operationId).
@@ -2293,6 +2393,23 @@ func (c *Client) SetGroupMembersWithBody(ctx context.Context, org OrganizationSl
 // Corresponds with PUT /organizations/{org}/repositories/{name}/members (the `SetGroupMembers` operationId).
 func (c *Client) SetGroupMembers(ctx context.Context, org OrganizationSlug, name RepositoryName, body SetGroupMembersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetGroupMembersRequest(c.Server, org, name, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListOutages List the outages of a proxy's remote, the latest first.
+//
+// A proxy stops asking a remote that failed several requests in a row (unreachable, 5xx or 429), serves its cached copies meanwhile, and tries it again after a wait that doubles up to 15 minutes; the outage ends at the first answer. The last 100 are listed, the one that lasts first.
+//
+// Corresponds with GET /organizations/{org}/repositories/{name}/outages (the `ListOutages` operationId).
+func (c *Client) ListOutages(ctx context.Context, org OrganizationSlug, name RepositoryName, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListOutagesRequest(c.Server, org, name)
 	if err != nil {
 		return nil, err
 	}
@@ -3514,6 +3631,47 @@ func NewSetGroupMembersRequestWithBody(server string, org OrganizationSlug, name
 	return req, nil
 }
 
+// NewListOutagesRequest constructs an http.Request for the ListOutages method
+func NewListOutagesRequest(server string, org OrganizationSlug, name RepositoryName) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "org", org, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/organizations/" + pathParam0 + "/repositories/" + pathParam1 + "/outages"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListPermissionsRequest constructs an http.Request for the ListPermissions method
 func NewListPermissionsRequest(server string, org OrganizationSlug, name RepositoryName) (*http.Request, error) {
 	var err error
@@ -4266,6 +4424,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /organizations/{org}/repositories/{name}/members (the `SetGroupMembers` operationId).
 	SetGroupMembersWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, body SetGroupMembersJSONRequestBody, reqEditors ...RequestEditorFn) (*SetGroupMembersResponse, error)
+
+	// ListOutagesWithResponse List the outages of a proxy's remote, the latest first.
+	//
+	// A proxy stops asking a remote that failed several requests in a row (unreachable, 5xx or 429), serves its cached copies meanwhile, and tries it again after a wait that doubles up to 15 minutes; the outage ends at the first answer. The last 100 are listed, the one that lasts first.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /organizations/{org}/repositories/{name}/outages (the `ListOutages` operationId).
+	ListOutagesWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, reqEditors ...RequestEditorFn) (*ListOutagesResponse, error)
 
 	// ListPermissionsWithResponse List the users with a permission on a repository.
 	//
@@ -6074,6 +6241,68 @@ func (r SetGroupMembersResponse) ContentType() string {
 	return ""
 }
 
+// ListOutagesResponse401Headers the declared response headers of an HTTP 401 response for ListOutages
+type ListOutagesResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type ListOutagesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *[]Outage
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthenticated
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *ListOutagesResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListOutagesResponse) GetJSON200() *[]Outage {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r ListOutagesResponse) GetApplicationproblemJSON401() *Unauthenticated {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r ListOutagesResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListOutagesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListOutagesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListOutagesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListOutagesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // ListPermissionsResponse401Headers the declared response headers of an HTTP 401 response for ListPermissions
 type ListPermissionsResponse401Headers struct {
 	WWWAuthenticate *string
@@ -7277,6 +7506,21 @@ func (c *ClientWithResponses) SetGroupMembersWithResponse(ctx context.Context, o
 		return nil, err
 	}
 	return ParseSetGroupMembersResponse(rsp)
+}
+
+// ListOutagesWithResponse List the outages of a proxy's remote, the latest first.
+//
+// A proxy stops asking a remote that failed several requests in a row (unreachable, 5xx or 429), serves its cached copies meanwhile, and tries it again after a wait that doubles up to 15 minutes; the outage ends at the first answer. The last 100 are listed, the one that lasts first.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /organizations/{org}/repositories/{name}/outages (the `ListOutages` operationId).
+func (c *ClientWithResponses) ListOutagesWithResponse(ctx context.Context, org OrganizationSlug, name RepositoryName, reqEditors ...RequestEditorFn) (*ListOutagesResponse, error) {
+	rsp, err := c.ListOutages(ctx, org, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListOutagesResponse(rsp)
 }
 
 // ListPermissionsWithResponse List the users with a permission on a repository.
@@ -8958,6 +9202,59 @@ func ParseSetGroupMembersResponse(rsp *http.Response) (*SetGroupMembersResponse,
 	switch {
 	case rsp.StatusCode == 401:
 		var headers SetGroupMembersResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseListOutagesResponse parses an HTTP response from a ListOutagesWithResponse call
+func ParseListOutagesResponse(rsp *http.Response) (*ListOutagesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListOutagesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []Outage
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers ListOutagesResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {

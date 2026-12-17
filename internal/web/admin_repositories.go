@@ -112,6 +112,7 @@ type newRepositoryData struct {
 	// Candidates are the repositories of the format a group may take as members.
 	Candidates []string
 	Age        ageField
+	NotFound   ageField
 	// UploadLimit is the default limit of an upload in the chosen format.
 	UploadLimit int64
 	// Signs is true when the repository to create signs its indexes, so takes a signing key of KeyFields.
@@ -158,6 +159,7 @@ func (a *Admin) loadNewRepository(
 		}
 	}
 	data.Age = newAgeField(admin.DefaultMetadataMaxAge)
+	data.NotFound = newAgeField(admin.DefaultNotFoundCache)
 	data.UploadLimit = a.rules.UploadLimit(meta.Repository{Format: format})
 	data.Signs = data.Type != "" && a.rules.Signs(meta.Repository{Format: format, Type: data.Type})
 	data.KeyFields = keyFields{Algorithms: a.rules.SigningAlgorithms(format)}
@@ -204,7 +206,10 @@ func (a *Admin) createRepository(
 		spec.Members = formList(r, "members")
 	case meta.Proxy:
 		spec.RemoteURL = strings.TrimSpace(r.PostFormValue("remote_url"))
-		spec.MetadataMaxAge, err = formAge(r)
+		spec.RemoteAuth = formRemoteAuth(r)
+		if spec.MetadataMaxAge, err = formAge(r); err == nil {
+			spec.NotFoundCache, err = formNotFoundCache(r)
+		}
 		fallthrough
 	default:
 		spec.BlobStore = r.PostFormValue("blob_store")
@@ -272,8 +277,11 @@ type repositoryData struct {
 	Members    []string
 	Candidates []string
 	// Groups are those the repository belongs to, which it leaves when deleted.
-	Groups      []string
-	Age         ageField
+	Groups   []string
+	Age      ageField
+	NotFound ageField
+	// Outages are the last of a proxy's remote, the one that lasts first.
+	Outages     []meta.Outage
 	Permissions []auth.UserPermission
 	// Levels are the permissions that may be granted.
 	Levels []auth.Permission
@@ -287,6 +295,9 @@ type repositoryData struct {
 	SigningKeys []meta.SigningKey
 	KeyFields   keyFields
 }
+
+// shownOutages is how many outages of a proxy's remote its page lists.
+const shownOutages = 10
 
 // CleanupDays returns the cleanup set through the API as an int64, the type the count template function takes.
 func (d repositoryData) CleanupDays() int64 {
@@ -308,8 +319,14 @@ func (a *Admin) loadRepository(
 		repositoryRow: repositoryRow{Repository: repo},
 		URL:           core.BaseURL(r) + core.Address(o.Slug, name),
 		Age:           newAgeField(repo.MetadataMaxAge),
+		NotFound:      newAgeField(repo.NotFoundCache),
 		Levels:        auth.Permissions,
 		UploadLimit:   a.rules.UploadLimit(repo),
+	}
+	if repo.Type == meta.Proxy {
+		if data.Outages, err = a.ui.db.Outages(ctx, repo.ID, shownOutages); err != nil {
+			return nil, err
+		}
 	}
 	if repo.Type == meta.Group {
 		members, err := a.ui.db.GroupMembers(ctx, repo.ID)
@@ -386,7 +403,10 @@ func (a *Admin) updateRepository(
 	}
 	switch repo.Type {
 	case meta.Proxy:
-		settings.MetadataMaxAge, err = formAge(r)
+		settings.RemoteAuth = formRemoteAuth(r)
+		if settings.MetadataMaxAge, err = formAge(r); err == nil {
+			settings.NotFoundCache, err = formNotFoundCache(r)
+		}
 	case meta.Hosted:
 		// Only a form that shows the field changes the limit; one without it keeps the limit set.
 		if r.PostForm.Has("max_upload") {

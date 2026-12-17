@@ -8,6 +8,7 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 
 - npm: `npm dist-tag` lists, adds and removes the tags of a package (latest cannot be removed, a tag must not read as a version); `npm deprecate` sets or clears a version's message, and nothing else of it; `npm unpublish` removes a version, its tarball deleted and latest moved to the highest version left, or the whole package, which no install then finds. A version number is never reused, even unpublished. `npm audit` asks the remote of the first proxy a repository stands for.
 - PyPI: the Simple API in JSON (PEP 691) beside HTML, as the client's `Accept` asks; the list of projects at `/simple/`, a group merging its repositories'; the core metadata of an uploaded wheel served at `<file>.metadata` and announced on its project's page (PEP 658, 714), so pip resolves without downloading wheels; the Python versions a file installs on, from twine's `requires_python`; the deletion of a file by `DELETE`. A wheel holding no core metadata is refused, as on PyPI.
+- Proxies: credentials sent to the remote, Basic or Bearer, sealed and never returned, only to the remote's host and, for Docker, to the token service it names; a not-found cache, an hour by default, during which a path the remote lacks is not asked again; a remote failing 3 times in a row is blocked for every instance, its cached files still served, and tried again after a wait doubling from 30 seconds up to 15 minutes. Each outage is kept and listed by the API and on the repository's page.
 
 ### Changed
 

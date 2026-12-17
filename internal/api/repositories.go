@@ -45,8 +45,12 @@ func view(
 		Url:           core.Address(repo.Organization, repo.Name),
 	}
 	if repo.Type == meta.Proxy {
-		age := int(repo.MetadataMaxAge / time.Second)
-		v.MetadataMaxAgeSeconds = &age
+		age, notFound := int(repo.MetadataMaxAge/time.Second), int(repo.NotFoundCache/time.Second)
+		v.MetadataMaxAgeSeconds, v.NotFoundCacheSeconds = &age, &notFound
+		if repo.RemoteAuth != "" {
+			auth := RepositoryRemoteAuthType(repo.RemoteAuth)
+			v.RemoteAuthType = &auth
+		}
 	}
 	if name, ok := stores[repo.BlobStoreID]; ok {
 		v.BlobStore = &name
@@ -232,6 +236,11 @@ func repositorySpec(
 			RemoteURL:         r.RemoteUrl,
 			AnonymousRead:     value(r.AnonymousRead),
 			CleanupUnusedDays: value(r.CleanupUnusedDays),
+			RemoteAuth:        remoteAuth(r.RemoteAuth),
+		}
+		var err error
+		if spec.NotFoundCache, err = notFoundCache(r.NotFoundCacheSeconds); err != nil {
+			return admin.RepositorySpec{}, err
 		}
 		if r.MetadataMaxAgeSeconds != nil {
 			age, err := admin.MetadataMaxAge(*r.MetadataMaxAgeSeconds, time.Second)
@@ -303,6 +312,11 @@ func repositorySettings(
 			RemoteURL:         r.RemoteUrl,
 			AnonymousRead:     value(r.AnonymousRead),
 			CleanupUnusedDays: &days,
+			RemoteAuth:        remoteAuth(r.RemoteAuth),
+		}
+		var err error
+		if settings.NotFoundCache, err = notFoundCache(r.NotFoundCacheSeconds); err != nil {
+			return admin.RepositorySettings{}, err
 		}
 		if r.MetadataMaxAgeSeconds != nil {
 			age, err := admin.MetadataMaxAge(*r.MetadataMaxAgeSeconds, time.Second)
@@ -320,6 +334,52 @@ func repositorySettings(
 	default:
 		return admin.RepositorySettings{}, admin.Invalid("type must be hosted, proxy or group")
 	}
+}
+
+// notFoundCache reads the not-found cache a request may leave out, nil then for the default.
+func notFoundCache(
+	n *int,
+) (*time.Duration, error) {
+	if n == nil {
+		return nil, nil
+	}
+	d, err := admin.NotFoundCache(*n, time.Second)
+	return &d, err
+}
+
+func remoteAuth(
+	r *RemoteAuth,
+) *meta.RemoteCredentials {
+	if r == nil {
+		return nil
+	}
+	return &meta.RemoteCredentials{Type: string(r.Type), Username: value(r.Username), Password: value(r.Password), Token: value(r.Token)}
+}
+
+// maxOutages is how many outages of a remote the API lists.
+const maxOutages = 100
+
+func (a *API) ListOutages(
+	ctx context.Context,
+	req ListOutagesRequestObject,
+) (ListOutagesResponseObject, error) {
+	o, err := a.administered(ctx, req.Org)
+	if err != nil {
+		return nil, err
+	}
+	repo, err := a.db.RepositoryByName(ctx, o.ID, req.Name)
+	if err != nil {
+		return nil, err
+	}
+	outages, err := a.db.Outages(ctx, repo.ID, maxOutages)
+	if err != nil {
+		return nil, err
+	}
+	list := make(ListOutages200JSONResponse, len(outages))
+	for i, out := range outages {
+		list[i] = Outage{StartedAt: out.StartedAt, EndedAt: out.EndedAt, Failures: out.Failures, LastError: out.LastError, RetryAt: out.RetryAt}
+	}
+	return list, nil
 }
 
 func (a *API) ListPermissions(

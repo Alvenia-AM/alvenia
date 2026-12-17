@@ -50,6 +50,14 @@ SPDX-License-Identifier: EUPL-1.2
 
 {{define "age-units"}}{{$chosen := .}}{{range ageUnits}}<option{{if eq .Name $chosen}} selected{{end}}>{{.Name}}</option>{{end}}{{end}}
 
+{{/* The credentials a proxy sends its remote, given the type it already has, empty for none or a new proxy. */}}
+{{define "remote-credentials"}}
+<div class="col-md-6"><label class="form-label">Remote credentials <select class="form-select" name="remote_auth">{{if .}}<option value="keep" selected>Keep the current ones ({{.}})</option>{{end}}<option value="none">None</option><option value="basic">Username and password</option><option value="bearer">Token</option></select></label><div class="form-hint">Sent to the remote's host only, sealed and never shown again.</div></div>
+<div class="col-md-6"><label class="form-label">Username <input class="form-control" name="remote_username" autocomplete="off"></label></div>
+<div class="col-md-6"><label class="form-label">Password <input class="form-control" name="remote_password" type="password" autocomplete="new-password"></label></div>
+<div class="col-md-6"><label class="form-label">Token <input class="form-control" name="remote_token" type="password" autocomplete="new-password"></label><div class="form-hint">For token credentials, instead of a username and a password.</div></div>
+{{end}}
+
 {{define "signing-key-fields"}}
 <div class="col-md-6"><label class="form-label">Key algorithm <select class="form-select" name="signing_algorithm">{{$chosen := .Chosen}}{{range .Algorithms}}<option value="{{.}}"{{if eq (print .) $chosen}} selected{{end}}>{{.Label}}</option>{{end}}</select></label><div class="form-hint">For a key Alvenia generates: choose one the clients of the repository read.</div></div>
 <div class="col-12"><label class="form-label">Or your own private key <textarea class="form-control font-monospace" name="signing_key" rows="3" autocomplete="off" spellcheck="false" placeholder="-----BEGIN PGP PRIVATE KEY BLOCK-----"></textarea></label><div class="form-hint">An armored OpenPGP private key without a passphrase, such as your organization's; it is sealed and never shown again. Empty, Alvenia generates one.</div></div>

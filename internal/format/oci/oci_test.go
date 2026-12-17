@@ -237,3 +237,36 @@ func TestAProxyAuthenticatesToItsRemote(t *testing.T) {
 		t.Errorf("a tag the remote lacks = %d, want 404", r.Status)
 	}
 }
+
+func TestAProxyGetsItsTokenForItsAccountFromTheServiceItsRemoteNames(t *testing.T) {
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, password, ok := r.BasicAuth(); !ok || user != "ci" || password != "s3cret" {
+			http.Error(w, "anonymous pulls are limited", http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"token":"account-token"}`))
+	}))
+	t.Cleanup(tokens.Close)
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer account-token" {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="`+tokens.URL+`/token",service="hub"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.oci.image.index.v1+json")
+		_, _ = w.Write([]byte(`{"schemaVersion":2}`))
+	}))
+	t.Cleanup(remote.Close)
+	env := newEnv(t)
+	proxy := env.Repository(t, meta.Repository{Name: "hub", Format: Name, Type: meta.Proxy, RemoteURL: remote.URL})
+	path := "/v2/default/hub/library/alpine/manifests/3.20"
+	if r := env.Do(t, http.MethodGet, path, nil, nil); r.Status != http.StatusBadGateway {
+		t.Errorf("manifest without the proxy's account = %d, want 502", r.Status)
+	}
+	if err := env.DB.SetRemoteCredentials(t.Context(), proxy, &meta.RemoteCredentials{Type: meta.RemoteBasic, Username: "ci", Password: "s3cret"}); err != nil {
+		t.Fatal(err)
+	}
+	if r := env.Do(t, http.MethodGet, path, nil, nil); r.Status != http.StatusOK || r.Body != `{"schemaVersion":2}` {
+		t.Errorf("manifest with the proxy's account = %d %q", r.Status, r.Body)
+	}
+}

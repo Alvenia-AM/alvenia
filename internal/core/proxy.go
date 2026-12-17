@@ -23,8 +23,12 @@ func (s *Service) remoteGet(
 	path string,
 	url string,
 ) (*http.Response, error) {
+	client, err := s.remoteClient(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
 	if f, ok := s.formats[repo.Format].(Fetcher); ok {
-		return f.Fetch(ctx, s.client, repo, path)
+		return f.Fetch(ctx, client, repo, path)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -32,7 +36,7 @@ func (s *Service) remoteGet(
 	}
 	// Maven Central, behind Cloudflare, answers 429 to the default Go user agent.
 	req.Header.Set("User-Agent", UserAgent)
-	return s.client.Do(req)
+	return client.Do(req)
 }
 
 func (s *Service) proxied(
@@ -74,39 +78,63 @@ func (s *Service) fresh(
 	return s.now().Sub(asset.VerifiedAt) < repo.MetadataMaxAge
 }
 
-// fetch downloads path from the remote into the cache; concurrent calls for one path share one download.
+// fetch downloads path from the remote into the cache; concurrent calls for one path share one download. A
+// path the remote lacked is not asked again for the proxy's not-found cache, nor a remote blocked after failures
+// in a row before its retry.
 func (s *Service) fetch(
 	ctx context.Context,
 	repo meta.Repository,
 	path string,
 ) (meta.Asset, error) {
+	if s.remotes.lacks(repo, path, s.notFoundTTL(repo, path), s.now()) {
+		return meta.Asset{}, fmt.Errorf("%s on remote of %s, remembered: %w", path, repo.Name, ErrNotFound)
+	}
 	key := fmt.Sprintf("%d/%s", repo.ID, path)
 	v, err, _ := s.fetches.Do(key, func() (any, error) {
 		// Detached from the first caller, so its disconnect does not fail the others waiting on the same fetch.
 		ctx := context.WithoutCancel(ctx)
-		url := strings.TrimSuffix(repo.RemoteURL, "/") + "/" + path
-		resp, err := s.remoteGet(ctx, repo, path, url)
-		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrRemote) {
+		outage, err := s.gate(ctx, repo)
+		if err != nil {
 			return nil, err
 		}
-		if err != nil {
-			return nil, fmt.Errorf("%w: fetch %s: %v", ErrRemote, url, err)
+		asset, err := s.download(ctx, repo, path)
+		s.record(ctx, repo, outage, err)
+		if errors.Is(err, ErrNotFound) {
+			s.remotes.remember(repo, path, s.now())
 		}
-		defer func() {
-			_ = resp.Body.Close()
-		}()
-		switch {
-		case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
-			return nil, fmt.Errorf("%s on remote of %s: %w", path, repo.Name, ErrNotFound)
-		case resp.StatusCode != http.StatusOK:
-			return nil, fmt.Errorf("%w: fetch %s: remote answered %s", ErrRemote, url, resp.Status)
-		}
-		return s.save(ctx, repo, Upload{Path: path, ContentType: resp.Header.Get("Content-Type")}, resp.Body)
+		return asset, err
 	})
 	if err != nil {
 		return meta.Asset{}, err
 	}
 	return v.(meta.Asset), nil
+}
+
+func (s *Service) download(
+	ctx context.Context,
+	repo meta.Repository,
+	path string,
+) (meta.Asset, error) {
+	url := strings.TrimSuffix(repo.RemoteURL, "/") + "/" + path
+	resp, err := s.remoteGet(ctx, repo, path, url)
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrRemote) {
+		return meta.Asset{}, err
+	}
+	if err != nil {
+		return meta.Asset{}, fmt.Errorf("%w: %w: fetch %s: %v", ErrRemote, errUnavailable, url, err)
+	}
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+	switch {
+	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
+		return meta.Asset{}, fmt.Errorf("%s on remote of %s: %w", path, repo.Name, ErrNotFound)
+	case resp.StatusCode >= http.StatusInternalServerError || resp.StatusCode == http.StatusTooManyRequests:
+		return meta.Asset{}, fmt.Errorf("%w: %w: fetch %s: remote answered %s", ErrRemote, errUnavailable, url, resp.Status)
+	case resp.StatusCode != http.StatusOK:
+		return meta.Asset{}, fmt.Errorf("%w: fetch %s: remote answered %s", ErrRemote, url, resp.Status)
+	}
+	return s.save(ctx, repo, Upload{Path: path, ContentType: resp.Header.Get("Content-Type")}, resp.Body)
 }
 
 // Forward sends a request the remote of a proxy answers without anything to cache, such as an audit of
@@ -133,7 +161,11 @@ func (s *Service) Forward(
 		}
 	}
 	req.Header.Set("User-Agent", UserAgent)
-	resp, err := s.client.Do(req)
+	client, err := s.remoteClient(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s %s: %v", ErrRemote, method, url, err)
 	}
