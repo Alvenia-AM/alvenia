@@ -681,6 +681,9 @@ type ProxyRepositoryCreate struct {
 	// RemoteAuth The credentials a proxy sends its remote, sealed and never returned; only to the remote's host, and for Docker to the token service it names. Absent from an update, they are kept; of type none, removed.
 	RemoteAuth *RemoteAuth `json:"remote_auth,omitempty"`
 
+	// RemoteCertificate The client certificate a proxy presents to its remote over TLS, to the remote's host only; its private key is sealed and never returned. Absent from an update, it is kept; with remove, removed. A certificate expired, or whose extended key usage leaves out client authentication, is refused.
+	RemoteCertificate *RemoteCertificate `json:"remote_certificate,omitempty"`
+
 	// RemoteUrl The remote a proxy serves, over HTTP or HTTPS.
 	RemoteUrl RemoteUrl                 `json:"remote_url"`
 	Type      ProxyRepositoryCreateType `json:"type"`
@@ -706,6 +709,9 @@ type ProxyRepositoryUpdate struct {
 	// RemoteAuth The credentials a proxy sends its remote, sealed and never returned; only to the remote's host, and for Docker to the token service it names. Absent from an update, they are kept; of type none, removed.
 	RemoteAuth *RemoteAuth `json:"remote_auth,omitempty"`
 
+	// RemoteCertificate The client certificate a proxy presents to its remote over TLS, to the remote's host only; its private key is sealed and never returned. Absent from an update, it is kept; with remove, removed. A certificate expired, or whose extended key usage leaves out client authentication, is refused.
+	RemoteCertificate *RemoteCertificate `json:"remote_certificate,omitempty"`
+
 	// RemoteUrl The remote a proxy serves, over HTTP or HTTPS.
 	RemoteUrl RemoteUrl                 `json:"remote_url"`
 	Type      ProxyRepositoryUpdateType `json:"type"`
@@ -729,6 +735,24 @@ type RemoteAuth struct {
 
 // RemoteAuthType defines model for RemoteAuth.Type.
 type RemoteAuthType string
+
+// RemoteCertificate The client certificate a proxy presents to its remote over TLS, to the remote's host only; its private key is sealed and never returned. Absent from an update, it is kept; with remove, removed. A certificate expired, or whose extended key usage leaves out client authentication, is refused.
+type RemoteCertificate struct {
+	// Certificate The PEM chain, the leaf first.
+	Certificate *string `json:"certificate,omitempty"`
+
+	// PrivateKey The unencrypted PEM private key of the leaf.
+	PrivateKey *string `json:"private_key,omitempty"`
+	Remove     *bool   `json:"remove,omitempty"`
+}
+
+// RemoteCertificateInfo The client certificate a proxy presents to its remote; absent when it presents none.
+type RemoteCertificateInfo struct {
+	// Fingerprint The SHA-256 of the leaf, in lowercase hex.
+	Fingerprint string    `json:"fingerprint"`
+	NotAfter    time.Time `json:"not_after"`
+	Subject     string    `json:"subject"`
+}
 
 // RemoteUrl The remote a proxy serves, over HTTP or HTTPS.
 type RemoteUrl = string
@@ -762,6 +786,9 @@ type Repository struct {
 
 	// RemoteAuthType The type of the credentials a proxy sends its remote; absent when it sends none.
 	RemoteAuthType *RepositoryRemoteAuthType `json:"remote_auth_type,omitempty"`
+
+	// RemoteCertificate The client certificate a proxy presents to its remote; absent when it presents none.
+	RemoteCertificate *RemoteCertificateInfo `json:"remote_certificate,omitempty"`
 
 	// RemoteUrl The remote a proxy serves, over HTTP or HTTPS.
 	RemoteUrl *RemoteUrl `json:"remote_url,omitempty"`

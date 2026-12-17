@@ -51,6 +51,9 @@ func view(
 			auth := RepositoryRemoteAuthType(repo.RemoteAuth)
 			v.RemoteAuthType = &auth
 		}
+		if c := repo.RemoteCertificate; c != nil {
+			v.RemoteCertificate = &RemoteCertificateInfo{Subject: c.Subject, NotAfter: c.NotAfter, Fingerprint: c.Fingerprint}
+		}
 	}
 	if name, ok := stores[repo.BlobStoreID]; ok {
 		v.BlobStore = &name
@@ -237,6 +240,7 @@ func repositorySpec(
 			AnonymousRead:     value(r.AnonymousRead),
 			CleanupUnusedDays: value(r.CleanupUnusedDays),
 			RemoteAuth:        remoteAuth(r.RemoteAuth),
+			RemoteCertificate: remoteCertificate(r.RemoteCertificate),
 		}
 		var err error
 		if spec.NotFoundCache, err = notFoundCache(r.NotFoundCacheSeconds); err != nil {
@@ -313,6 +317,7 @@ func repositorySettings(
 			AnonymousRead:     value(r.AnonymousRead),
 			CleanupUnusedDays: &days,
 			RemoteAuth:        remoteAuth(r.RemoteAuth),
+			RemoteCertificate: remoteCertificate(r.RemoteCertificate),
 		}
 		var err error
 		if settings.NotFoundCache, err = notFoundCache(r.NotFoundCacheSeconds); err != nil {
@@ -354,6 +359,15 @@ func remoteAuth(
 		return nil
 	}
 	return &meta.RemoteCredentials{Type: string(r.Type), Username: value(r.Username), Password: value(r.Password), Token: value(r.Token)}
+}
+
+func remoteCertificate(
+	r *RemoteCertificate,
+) *admin.CertificateChange {
+	if r == nil {
+		return nil
+	}
+	return &admin.CertificateChange{Chain: value(r.Certificate), PrivateKey: value(r.PrivateKey), Remove: value(r.Remove)}
 }
 
 // maxOutages is how many outages of a remote the API lists.

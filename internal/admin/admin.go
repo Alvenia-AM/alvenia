@@ -156,7 +156,9 @@ type RepositorySpec struct {
 	MetadataMaxAge *time.Duration
 	NotFoundCache  *time.Duration
 	// RemoteAuth is what a proxy sends its remote, nil for nothing; it is sealed and never read back.
-	RemoteAuth        *meta.RemoteCredentials
+	RemoteAuth *meta.RemoteCredentials
+	// RemoteCertificate is the client certificate a proxy presents to its remote, nil for none.
+	RemoteCertificate *CertificateChange
 	AnonymousRead     bool
 	CleanupUnusedDays int
 	// MaxUploadBytes bounds an upload to a hosted repository; zero leaves the format's default.
@@ -182,8 +184,10 @@ type RepositorySettings struct {
 	NotFoundCache  *time.Duration
 	// RemoteAuth is nil to keep a proxy's credentials, which are never read back, and of type RemoteNone to
 	// remove them.
-	RemoteAuth    *meta.RemoteCredentials
-	AnonymousRead bool
+	RemoteAuth *meta.RemoteCredentials
+	// RemoteCertificate is nil to keep a proxy's client certificate.
+	RemoteCertificate *CertificateChange
+	AnonymousRead     bool
 	// CleanupUnusedDays is nil to keep the stored cleanup.
 	CleanupUnusedDays *int
 	// MaxUploadBytes is nil to keep the stored upload limit, and zero for the format's default.
@@ -214,6 +218,7 @@ func (a *Admin) UpdateRepository(
 		MetadataMaxAge:    settings.MetadataMaxAge,
 		NotFoundCache:     settings.NotFoundCache,
 		RemoteAuth:        settings.RemoteAuth,
+		RemoteCertificate: settings.RemoteCertificate,
 		AnonymousRead:     settings.AnonymousRead,
 		CleanupUnusedDays: current.CleanupUnusedDays,
 		MaxUploadBytes:    current.MaxUploadBytes,
@@ -230,17 +235,44 @@ func (a *Admin) UpdateRepository(
 	if err != nil {
 		return meta.Repository{}, err
 	}
+	cert, err := spec.certificate()
+	if err != nil {
+		return meta.Repository{}, err
+	}
 	repo.ID = current.ID
 	if err := a.db.UpdateRepository(ctx, repo); err != nil {
 		return meta.Repository{}, err
 	}
-	repo.RemoteAuth = current.RemoteAuth
-	if settings.RemoteAuth != nil {
-		if repo.RemoteAuth, err = a.setRemoteAuth(ctx, repo, settings.RemoteAuth); err != nil {
-			return meta.Repository{}, err
+	repo.RemoteAuth, repo.RemoteCertificate = current.RemoteAuth, current.RemoteCertificate
+	return a.setRemote(ctx, repo, spec, cert)
+}
+
+// certificate reads the client certificate spec sets, nil when it sets or keeps none.
+func (spec RepositorySpec) certificate() (*meta.ClientCertificate, error) {
+	if spec.RemoteCertificate == nil {
+		return nil, nil
+	}
+	return clientCertificate(spec.RemoteCertificate, time.Now())
+}
+
+// setRemote stores the credentials and the client certificate spec gives repo, cert being the one it read, and
+// returns repo as it then is.
+func (a *Admin) setRemote(
+	ctx context.Context,
+	repo meta.Repository,
+	spec RepositorySpec,
+	cert *meta.ClientCertificate,
+) (meta.Repository, error) {
+	var err error
+	if spec.RemoteAuth != nil {
+		if repo.RemoteAuth, err = a.setRemoteAuth(ctx, repo, spec.RemoteAuth); err != nil {
+			return repo, err
 		}
 	}
-	return repo, nil
+	if spec.RemoteCertificate != nil {
+		repo.RemoteCertificate, err = a.setClientCertificate(ctx, repo, cert)
+	}
+	return repo, err
 }
 
 // setRemoteAuth stores the credentials repo sends its remote, or removes them for RemoteNone, and returns the
@@ -305,6 +337,10 @@ func (a *Admin) CreateRepository(
 			return meta.Repository{}, err
 		}
 	}
+	cert, err := spec.certificate()
+	if err != nil {
+		return meta.Repository{}, err
+	}
 	// The key is checked, or generated, before anything is created.
 	var key *signing.Key
 	switch {
@@ -319,14 +355,12 @@ func (a *Admin) CreateRepository(
 	if err != nil {
 		return meta.Repository{}, err
 	}
-	if spec.RemoteAuth != nil {
-		if created.RemoteAuth, err = a.setRemoteAuth(ctx, created, spec.RemoteAuth); err != nil {
-			// Undone as a failed signing key is, below.
-			if undo := a.db.DeleteRepository(context.WithoutCancel(ctx), created.ID); undo != nil {
-				return meta.Repository{}, errors.Join(err, undo)
-			}
-			return meta.Repository{}, err
+	if created, err = a.setRemote(ctx, created, spec, cert); err != nil {
+		// Undone as a failed signing key is, below.
+		if undo := a.db.DeleteRepository(context.WithoutCancel(ctx), created.ID); undo != nil {
+			return meta.Repository{}, errors.Join(err, undo)
 		}
+		return meta.Repository{}, err
 	}
 	if created.Type == meta.Group {
 		if err := a.db.SetGroupMembers(ctx, created.ID, memberIDs); err != nil {
@@ -443,8 +477,8 @@ func checkShape(
 	if spec.MaxUploadBytes > 0 && meta.RepositoryType(spec.Type) != meta.Hosted {
 		return Invalid("max_upload_bytes is only allowed on a hosted repository, the only one taking uploads")
 	}
-	if (spec.NotFoundCache != nil || spec.RemoteAuth != nil) && meta.RepositoryType(spec.Type) != meta.Proxy {
-		return Invalid("only a proxy remembers its remote's missing paths and sends it credentials")
+	if (spec.NotFoundCache != nil || spec.RemoteAuth != nil || spec.RemoteCertificate != nil) && meta.RepositoryType(spec.Type) != meta.Proxy {
+		return Invalid("only a proxy remembers its remote's missing paths and sends it credentials or a certificate")
 	}
 	if err := checkRemoteAuth(spec.RemoteAuth); err != nil {
 		return err

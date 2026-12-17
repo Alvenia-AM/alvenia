@@ -1193,6 +1193,8 @@ components:
           enum: [basic, bearer]
           readOnly: true
           description: The type of the credentials a proxy sends its remote; absent when it sends none.
+        remote_certificate:
+          $ref: "#/components/schemas/RemoteCertificateInfo"
         anonymous_read:
           $ref: "#/components/schemas/AnonymousRead"
         cleanup_unused_days:
@@ -1342,6 +1344,8 @@ components:
           $ref: "#/components/schemas/NotFoundCacheSeconds"
         remote_auth:
           $ref: "#/components/schemas/RemoteAuth"
+        remote_certificate:
+          $ref: "#/components/schemas/RemoteCertificate"
         anonymous_read:
           $ref: "#/components/schemas/AnonymousRead"
         cleanup_unused_days:
@@ -1418,6 +1422,8 @@ components:
           $ref: "#/components/schemas/NotFoundCacheSeconds"
         remote_auth:
           $ref: "#/components/schemas/RemoteAuth"
+        remote_certificate:
+          $ref: "#/components/schemas/RemoteCertificate"
         anonymous_read:
           $ref: "#/components/schemas/AnonymousRead"
         cleanup_unused_days:
@@ -1484,6 +1490,38 @@ components:
           type: string
           format: password
           description: For bearer.
+    RemoteCertificate:
+      type: object
+      writeOnly: true
+      additionalProperties: false
+      description: The client certificate a proxy presents to its remote over TLS, to the remote's host only; its private key is sealed and never returned. Absent from an update, it is kept; with remove, removed. A certificate expired, or whose extended key usage leaves out client authentication, is refused.
+      properties:
+        certificate:
+          type: string
+          maxLength: 65536
+          description: The PEM chain, the leaf first.
+        private_key:
+          type: string
+          format: password
+          maxLength: 65536
+          description: The unencrypted PEM private key of the leaf.
+        remove:
+          type: boolean
+    RemoteCertificateInfo:
+      type: object
+      readOnly: true
+      additionalProperties: false
+      required: [subject, not_after, fingerprint]
+      description: The client certificate a proxy presents to its remote; absent when it presents none.
+      properties:
+        subject:
+          type: string
+        not_after:
+          type: string
+          format: date-time
+        fingerprint:
+          type: string
+          description: The SHA-256 of the leaf, in lowercase hex.
     Outage:
       type: object
       readOnly: true

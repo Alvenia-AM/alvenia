@@ -4,15 +4,20 @@ package core
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/alvenia-am/alvenia/internal/meta"
+	"github.com/alvenia-am/alvenia/internal/tlstest"
 )
 
 func TestAProxyRemembersAPathItsRemoteLacksForItsNotFoundCache(t *testing.T) {
@@ -179,5 +184,69 @@ func TestAProxySendsItsCredentialsToItsRemoteAndNoOtherHost(t *testing.T) {
 		if seen[path] != auth {
 			t.Errorf("Authorization sent to %s = %q, want %q", path, seen[path], auth)
 		}
+	}
+}
+
+func TestAProxyPresentsItsClientCertificateToItsRemoteAndNoOtherHost(t *testing.T) {
+	f := newFixture(t)
+	ca := tlstest.NewAuthority(t)
+	var presented atomic.Int32
+	var seen atomic.Value
+	other := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(r.TLS.PeerCertificates) > 0 {
+			presented.Add(1)
+		}
+		_, _ = w.Write([]byte("elsewhere"))
+	}))
+	other.TLS = &tls.Config{ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: ca.Pool(), MinVersion: tls.VersionTLS12}
+	other.StartTLS()
+	t.Cleanup(other.Close)
+	remote := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/moved.jar" {
+			http.Redirect(w, r, other.URL+"/moved.jar", http.StatusFound)
+			return
+		}
+		seen.Store(r.TLS.PeerCertificates[0].Subject.CommonName)
+		_, _ = w.Write([]byte("remote"))
+	}))
+	remote.TLS = &tls.Config{ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: ca.Pool(), MinVersion: tls.VersionTLS12}
+	remote.StartTLS()
+	t.Cleanup(remote.Close)
+	// The client of the test servers trusts their certificate, as the proxy's trusts the system's.
+	svc := NewService(f.db, &f.authz, remote.Client(), f.svc.logger, testFormat{})
+	ctx := context.Background()
+	proxy := f.repo(t, meta.Repository{Name: "mtls", Type: meta.Proxy, RemoteURL: remote.URL})
+	if _, err := svc.Get(ctx, proxy, "lib.jar"); !errors.Is(err, ErrRemote) {
+		t.Fatalf("Get without a certificate = %v, want the remote refusing the handshake", err)
+	}
+	chain, key := ca.Issue(t, "ci", x509.ExtKeyUsageClientAuth, time.Now().Add(time.Hour))
+	pair, err := tls.X509KeyPair([]byte(chain), []byte(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, _ := x509.ParseCertificate(pair.Certificate[0])
+	cert := meta.ClientCertificate{CertificateInfo: meta.CertificateInfo{Subject: leaf.Subject.String(), NotAfter: leaf.NotAfter, Fingerprint: "f1"}, Chain: chain, PrivateKey: key}
+	if err := f.db.SetClientCertificate(ctx, proxy, &cert); err != nil {
+		t.Fatal(err)
+	}
+	if proxy, err = f.db.RepositoryByName(ctx, f.org, "mtls"); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{"lib.jar": "remote", "moved.jar": "elsewhere"} {
+		c, err := svc.Get(ctx, proxy, path)
+		if err != nil {
+			t.Fatalf("Get %s = %v", path, err)
+		}
+		body, _ := io.ReadAll(c.Body)
+		_ = c.Body.Close()
+		if string(body) != want {
+			t.Errorf("%s = %q, want %q", path, body, want)
+		}
+	}
+	if name, _ := seen.Load().(string); name != "ci" {
+		t.Errorf("the remote saw the certificate of %q, want the proxy's, ci", name)
+	}
+	if n := presented.Load(); n != 0 {
+		t.Errorf("the certificate was presented %d times to a host other than the remote", n)
 	}
 }

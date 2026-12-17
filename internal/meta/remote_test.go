@@ -112,3 +112,37 @@ func TestAnOutageIsOpenedOnceRetriedByOneCallerAndKept(t *testing.T) {
 		t.Errorf("history = %+v, %v; want the open outage first, then the ended one", history, err)
 	}
 }
+
+func TestAClientCertificateKeepsItsKeySealedAndIsDescribedWithItsRepository(t *testing.T) {
+	db, bs, orgID := newDB(t)
+	ctx := context.Background()
+	repo, err := db.CreateRepository(ctx, Repository{OrganizationID: orgID, Name: "mtls", Format: "maven2", Type: Proxy, BlobStoreID: bs.ID, RemoteURL: "https://repo.example.org/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ClientCertificate(ctx, repo); !errors.Is(err, ErrNotFound) {
+		t.Errorf("certificate of a proxy without one = %v, want ErrNotFound", err)
+	}
+	expires := time.Now().Add(24 * time.Hour).Truncate(time.Second)
+	cert := ClientCertificate{CertificateInfo: CertificateInfo{Subject: "CN=ci", NotAfter: expires, Fingerprint: "0f"}, Chain: "-----BEGIN CERTIFICATE-----", PrivateKey: "-----BEGIN PRIVATE KEY-----"}
+	if err := db.SetClientCertificate(ctx, repo, &cert); err != nil {
+		t.Fatal(err)
+	}
+	var sealed []byte
+	if err := db.pool.QueryRow(ctx, `SELECT key_sealed FROM remote_certificates`).Scan(&sealed); err != nil || bytes.Contains(sealed, []byte("PRIVATE KEY")) {
+		t.Errorf("the private key is stored in clear: %v", err)
+	}
+	if c, err := db.ClientCertificate(ctx, repo); err != nil || c.Chain != cert.Chain || c.PrivateKey != cert.PrivateKey || !c.NotAfter.Equal(expires) {
+		t.Errorf("certificate = %+v, %v", c, err)
+	}
+	read, err := db.RepositoryByName(ctx, orgID, "mtls")
+	if err != nil || read.RemoteCertificate == nil || read.RemoteCertificate.Subject != "CN=ci" || read.RemoteCertificate.Fingerprint != "0f" || !read.RemoteCertificate.NotAfter.Equal(expires) {
+		t.Errorf("repository read = %+v, %v; want its certificate described", read.RemoteCertificate, err)
+	}
+	if err := db.SetClientCertificate(ctx, repo, nil); err != nil {
+		t.Fatal(err)
+	}
+	if read, err := db.RepositoryByName(ctx, orgID, "mtls"); err != nil || read.RemoteCertificate != nil {
+		t.Errorf("repository after its certificate is removed = %+v, %v", read.RemoteCertificate, err)
+	}
+}
