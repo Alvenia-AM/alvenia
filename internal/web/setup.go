@@ -16,7 +16,8 @@ import (
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
 
-// typeInfo explains a repository type; every page that names a type shows these words.
+// typeInfo explains a repository type; every page that names a type shows these words, Summary, Detail and
+// Empty being the ids of their messages.
 type typeInfo struct {
 	Name    meta.RepositoryType
 	Icon    string
@@ -32,24 +33,24 @@ var repositoryTypes = []typeInfo{
 		Name:    meta.Hosted,
 		Icon:    "server",
 		Color:   "green",
-		Summary: "Stores what your teams publish: releases, internal libraries, images.",
-		Detail:  "The only kind of repository that accepts uploads, from users granted write on it.",
-		Empty:   "Publish a package and it appears here.",
+		Summary: "type.hosted.summary",
+		Detail:  "type.hosted.detail",
+		Empty:   "type.hosted.empty",
 	},
 	{
 		Name:    meta.Proxy,
 		Icon:    "cloud-download",
 		Color:   "orange",
-		Summary: "Caches a public registry such as Maven Central, npmjs or Docker Hub.",
-		Detail:  "Fetches a package from the remote the first time it is asked for, then serves its own copy.",
-		Empty:   "A proxy fills itself as clients download through it.",
+		Summary: "type.proxy.summary",
+		Detail:  "type.proxy.detail",
+		Empty:   "type.proxy.empty",
 	},
 	{
 		Name:    meta.Group,
 		Icon:    "stack-2",
 		Color:   "purple",
-		Summary: "Puts several repositories behind one URL, tried in order.",
-		Detail:  "The URL to give your clients: your hosted packages and the public ones, resolved in one place.",
+		Summary: "type.group.summary",
+		Detail:  "type.group.detail",
 	},
 }
 
@@ -140,8 +141,10 @@ const terraformModule = `module "vpc" {
 
 // snippet is one piece of client configuration, shown with a copy button.
 type snippet struct {
-	Title string
-	Code  string
+	// Title names the file the code goes in, as it is; TitleID is the message that says where it goes otherwise.
+	Title   string
+	TitleID string
+	Code    string
 }
 
 // setup is how a client installs from a repository and, when it is hosted, publishes to it.
@@ -202,46 +205,46 @@ func clientSetup(
 				Title: "pom.xml",
 				Code:  "<distributionManagement>\n  <repository>\n    <id>alvenia</id>\n    <url>" + xmlURL + "</url>\n  </repository>\n</distributionManagement>",
 			},
-			{Title: "Shell", Code: "mvn deploy"},
+			{TitleID: "setup.title.shell", Code: "mvn deploy"},
 		}
 	case "npm":
 		s.Install = []snippet{{
 			Title: ".npmrc",
 			Code:  "registry=" + url + "\n//" + host + address + ":_authToken=alv_...",
 		}}
-		s.Publish = []snippet{{Title: "Shell", Code: "npm publish --registry " + shellArg(url)}}
+		s.Publish = []snippet{{TitleID: "setup.title.shell", Code: "npm publish --registry " + shellArg(url)}}
 	case "pypi":
 		s.Install = []snippet{{
 			Title: "pip.conf",
 			Code:  "[global]\nindex-url = " + url + "simple/",
 		}}
 		// twine asks for the username and the token, which then stay out of the shell history.
-		s.Publish = []snippet{{Title: "Shell", Code: "twine upload --repository-url " + shellArg(url) + " dist/*"}}
+		s.Publish = []snippet{{TitleID: "setup.title.shell", Code: "twine upload --repository-url " + shellArg(url) + " dist/*"}}
 	case "docker":
 		image := imagePrefix(host, repo)
 		s.Install = []snippet{{
-			Title: "Shell",
-			Code:  "docker login " + shellArg(host) + "\ndocker pull " + shellArg(image+"/library/alpine:3.20"),
+			TitleID: "setup.title.shell",
+			Code:    "docker login " + shellArg(host) + "\ndocker pull " + shellArg(image+"/library/alpine:3.20"),
 		}}
 		s.Publish = []snippet{{
-			Title: "Shell",
-			Code:  "docker tag my-app:1.0 " + shellArg(image+"/my-app:1.0") + "\ndocker push " + shellArg(image+"/my-app:1.0"),
+			TitleID: "setup.title.shell",
+			Code:    "docker tag my-app:1.0 " + shellArg(image+"/my-app:1.0") + "\ndocker push " + shellArg(image+"/my-app:1.0"),
 		}}
 	case "helm":
 		s.Install = []snippet{{
-			Title: "Shell",
-			Code:  "echo \"$ALVENIA_TOKEN\" | helm repo add alvenia " + shellArg(url) + " --username me --password-stdin\nhelm install my-release alvenia/my-chart",
+			TitleID: "setup.title.shell",
+			Code:    "echo \"$ALVENIA_TOKEN\" | helm repo add alvenia " + shellArg(url) + " --username me --password-stdin\nhelm install my-release alvenia/my-chart",
 		}}
-		s.Publish = []snippet{{Title: "Shell", Code: "helm package my-chart\ncurl -u me --upload-file my-chart-1.0.0.tgz " + shellArg(url)}}
+		s.Publish = []snippet{{TitleID: "setup.title.shell", Code: "helm package my-chart\ncurl -u me --upload-file my-chart-1.0.0.tgz " + shellArg(url)}}
 	case "go":
 		const private, module = "example.com/private", "example.com/private/lib"
 		s.Install = []snippet{
 			{Title: "~/.netrc", Code: "machine " + hostName(host) + " login me password alv_..."},
-			{Title: "Shell", Code: "go env -w GOPROXY=" + shellArg(url) + " GONOSUMDB=" + private},
+			{TitleID: "setup.title.shell", Code: "go env -w GOPROXY=" + shellArg(url) + " GONOSUMDB=" + private},
 		}
 		// The go command has no publish verb: a version's three files are the ones go mod download caches.
 		s.Publish = []snippet{{
-			Title: "Shell",
+			TitleID: "setup.title.shell",
 			Code: "cd \"$(go env GOMODCACHE)/cache/download/" + module + "/@v\"\n" +
 				"for f in v1.0.0.info v1.0.0.mod v1.0.0.zip; do curl -u me --upload-file \"$f\" " + shellArg(url+module+"/@v/") + "; done",
 		}}
@@ -249,20 +252,20 @@ func clientSetup(
 		// A group serves downloads only: a project names the hosted repository to push its objects to.
 		lfsConfig := snippet{Title: ".lfsconfig", Code: "[lfs]\n\turl = " + url + "info/lfs"}
 		s.Install = []snippet{lfsConfig}
-		s.Publish = []snippet{lfsConfig, {Title: "Shell", Code: "git lfs install\ngit lfs track '*.psd'\ngit add .gitattributes .lfsconfig\ngit push"}}
+		s.Publish = []snippet{lfsConfig, {TitleID: "setup.title.shell", Code: "git lfs install\ngit lfs track '*.psd'\ngit add .gitattributes .lfsconfig\ngit push"}}
 	case "r":
 		s.Install = []snippet{{Title: "~/.Rprofile", Code: "options(repos = c(alvenia = " + strconv.Quote(url) + "))"}}
-		s.Publish = []snippet{{Title: "Shell", Code: "R CMD build mypkg\ncurl -u me --upload-file mypkg_1.0.0.tar.gz " + shellArg(url+"src/contrib/")}}
+		s.Publish = []snippet{{TitleID: "setup.title.shell", Code: "R CMD build mypkg\ncurl -u me --upload-file mypkg_1.0.0.tar.gz " + shellArg(url+"src/contrib/")}}
 	case "conda":
 		s.Install = []snippet{{Title: "~/.condarc", Code: "channels:\n  - " + url + "\nchannel_priority: strict"}}
-		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file mypkg-1.0.0-0.conda " + shellArg(url+"noarch/")}}
+		s.Publish = []snippet{{TitleID: "setup.title.shell", Code: "curl -u me --upload-file mypkg-1.0.0-0.conda " + shellArg(url+"noarch/")}}
 	case "composer":
 		s.Install = []snippet{
 			{Title: "composer.json", Code: "\"repositories\": [{\"type\": \"composer\", \"url\": " + strconv.Quote(url) + "}]"},
 			// Composer names a server by host, and port when not the scheme's.
-			{Title: "Shell", Code: "composer config --global " + shellArg("http-basic."+host) + " me alv_..."},
+			{TitleID: "setup.title.shell", Code: "composer config --global " + shellArg("http-basic."+host) + " me alv_..."},
 		}
-		s.Publish = []snippet{{Title: "Shell", Code: "git archive --format=zip -o lib.zip v1.0.0\ncurl -u me --upload-file lib.zip " + shellArg(url+"packages/acme/lib/1.0.0.zip")}}
+		s.Publish = []snippet{{TitleID: "setup.title.shell", Code: "git archive --format=zip -o lib.zip v1.0.0\ncurl -u me --upload-file lib.zip " + shellArg(url+"packages/acme/lib/1.0.0.zip")}}
 	case "cargo":
 		// The token goes with cargo login, which a registry asking for it needs a credential provider for.
 		index := strconv.Quote("sparse+" + url)
@@ -271,25 +274,25 @@ func clientSetup(
 		if repo.Type == meta.Group {
 			config += "\n\n[source.crates-io]\nreplace-with = \"alvenia\"\n\n[source.alvenia]\nregistry = " + index
 		}
-		s.Install = []snippet{{Title: "~/.cargo/config.toml", Code: config}, {Title: "Shell", Code: "cargo login --registry alvenia"}}
-		s.Publish = []snippet{{Title: "Shell", Code: "cargo publish --registry alvenia"}}
+		s.Install = []snippet{{Title: "~/.cargo/config.toml", Code: config}, {TitleID: "setup.title.shell", Code: "cargo login --registry alvenia"}}
+		s.Publish = []snippet{{TitleID: "setup.title.shell", Code: "cargo publish --registry alvenia"}}
 	case "nuget":
-		s.Install = []snippet{{Title: "Shell", Code: "dotnet nuget add source " + shellArg(url+"index.json") + " --name alvenia --username me --password alv_... --store-password-in-clear-text"}}
-		s.Publish = []snippet{{Title: "Shell", Code: "dotnet nuget push MyLib.1.0.0.nupkg --source alvenia --api-key alv_..."}}
+		s.Install = []snippet{{TitleID: "setup.title.shell", Code: "dotnet nuget add source " + shellArg(url+"index.json") + " --name alvenia --username me --password alv_... --store-password-in-clear-text"}}
+		s.Publish = []snippet{{TitleID: "setup.title.shell", Code: "dotnet nuget push MyLib.1.0.0.nupkg --source alvenia --api-key alv_..."}}
 	case "conan":
 		// Conan logs in once and sends back the token it gets: Alvenia hands back the token given as password.
-		s.Install = []snippet{{Title: "Shell", Code: "conan remote add alvenia " + shellArg(url) + "\nconan remote login alvenia me -p alv_..."}}
-		s.Publish = []snippet{{Title: "Shell", Code: "conan upload 'mylib/1.0' -r alvenia"}}
+		s.Install = []snippet{{TitleID: "setup.title.shell", Code: "conan remote add alvenia " + shellArg(url) + "\nconan remote login alvenia me -p alv_..."}}
+		s.Publish = []snippet{{TitleID: "setup.title.shell", Code: "conan upload 'mylib/1.0' -r alvenia"}}
 	case "rubygems":
 		s.Install = []snippet{
 			{Title: "Gemfile", Code: "source " + strconv.Quote(url)},
-			{Title: "Shell", Code: "bundle config set --global " + shellArg(url) + " me:alv_..."},
+			{TitleID: "setup.title.shell", Code: "bundle config set --global " + shellArg(url) + " me:alv_..."},
 		}
-		s.Publish = []snippet{{Title: "Shell", Code: "GEM_HOST_API_KEY=alv_... gem push mygem-1.0.0.gem --host " + shellArg(url)}}
+		s.Publish = []snippet{{TitleID: "setup.title.shell", Code: "GEM_HOST_API_KEY=alv_... gem push mygem-1.0.0.gem --host " + shellArg(url)}}
 	case "apt":
 		// A hosted repository signs with its own key; a proxy passes the remote's signatures, checked with its key.
 		signedBy := "Signed-By: /usr/share/keyrings/alvenia.gpg"
-		key := []snippet{{Title: "Shell", Code: "curl -fsSL -u me " + shellArg(url+"public.key") + " | sudo gpg --dearmor -o /usr/share/keyrings/alvenia.gpg"}}
+		key := []snippet{{TitleID: "setup.title.shell", Code: "curl -fsSL -u me " + shellArg(url+"public.key") + " | sudo gpg --dearmor -o /usr/share/keyrings/alvenia.gpg"}}
 		if repo.Type == meta.Proxy {
 			signedBy = "# The keyring of the remote's distribution, Debian's for the quick start's proxy.\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg"
 			key = nil
@@ -299,9 +302,9 @@ func clientSetup(
 			// Without its scheme, a machine line matches https only.
 			snippet{Title: "/etc/apt/auth.conf.d/alvenia.conf", Code: "machine " + url + " login me password alv_..."},
 			// The file holds a token: only root reads it.
-			snippet{Title: "Shell", Code: "sudo chmod 600 /etc/apt/auth.conf.d/alvenia.conf"},
+			snippet{TitleID: "setup.title.shell", Code: "sudo chmod 600 /etc/apt/auth.conf.d/alvenia.conf"},
 		)
-		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file mypkg_1.0.0_amd64.deb " + shellArg(url+"mypkg_1.0.0_amd64.deb?distribution=bookworm")}}
+		s.Publish = []snippet{{TitleID: "setup.title.shell", Code: "curl -u me --upload-file mypkg_1.0.0_amd64.deb " + shellArg(url+"mypkg_1.0.0_amd64.deb?distribution=bookworm")}}
 	case "yum":
 		// A hosted repository signs its repomd.xml; a proxy's packages keep their distribution's signatures, whose
 		// key the system has already.
@@ -312,15 +315,15 @@ func clientSetup(
 		s.Install = []snippet{
 			{Title: "/etc/yum.repos.d/alvenia.repo", Code: "[alvenia]\nname=Alvenia\nbaseurl=" + url + "\nusername=me\npassword=alv_...\n" + check},
 			// The file holds a token: only root reads it.
-			{Title: "Shell", Code: "sudo chmod 600 /etc/yum.repos.d/alvenia.repo"},
+			{TitleID: "setup.title.shell", Code: "sudo chmod 600 /etc/yum.repos.d/alvenia.repo"},
 		}
-		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file mypkg-1.0-1.x86_64.rpm " + shellArg(url+"mypkg-1.0-1.x86_64.rpm")}}
+		s.Publish = []snippet{{TitleID: "setup.title.shell", Code: "curl -u me --upload-file mypkg-1.0-1.x86_64.rpm " + shellArg(url+"mypkg-1.0-1.x86_64.rpm")}}
 	case "swift":
 		s.Install = []snippet{
-			{Title: "Shell", Code: "swift package-registry set " + shellArg(url) + "\nswift package-registry login " + shellArg(url) + " --username me --token alv_..."},
+			{TitleID: "setup.title.shell", Code: "swift package-registry set " + shellArg(url) + "\nswift package-registry login " + shellArg(url) + " --username me --token alv_..."},
 			{Title: "Package.swift", Code: `dependencies: [.package(id: "acme.LinkedList", from: "1.0.0")]`},
 		}
-		s.Publish = []snippet{{Title: "Shell", Code: "swift package-registry publish acme.LinkedList 1.0.0 --url " + shellArg(url)}}
+		s.Publish = []snippet{{TitleID: "setup.title.shell", Code: "swift package-registry publish acme.LinkedList 1.0.0 --url " + shellArg(url)}}
 	case "alpine":
 		// apk takes credentials in a repository's address only; it reads <folder>/<architecture>/APKINDEX.tar.gz.
 		credentialed := strings.Replace(url, "://", "://me:alv_...@", 1)
@@ -328,9 +331,9 @@ func clientSetup(
 		if repo.Type == meta.Hosted {
 			// Each key keys/ lists, a retiring one too, goes under the name its signatures give.
 			keys := shellArg(credentialed + "keys/")
-			s.Install = append(s.Install, snippet{Title: "Shell", Code: "wget -qO- " + keys + " | while read k; do wget -qO /etc/apk/keys/\"$k\" " + keys + "\"$k\"; done"})
+			s.Install = append(s.Install, snippet{TitleID: "setup.title.shell", Code: "wget -qO- " + keys + " | while read k; do wget -qO /etc/apk/keys/\"$k\" " + keys + "\"$k\"; done"})
 		}
-		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file tree-2.1.1-r0.apk " + shellArg(url+"v3.21/main/x86_64/tree-2.1.1-r0.apk")}}
+		s.Publish = []snippet{{TitleID: "setup.title.shell", Code: "curl -u me --upload-file tree-2.1.1-r0.apk " + shellArg(url+"v3.21/main/x86_64/tree-2.1.1-r0.apk")}}
 	case "terraform":
 		// The host block names the repository as a registry of its own; the server's discovery document reaches it
 		// too, its namespace carrying the organization and the repository.
@@ -345,19 +348,19 @@ func clientSetup(
 		}
 		s.Install = []snippet{
 			{Title: "~/.terraformrc", Code: config},
-			{Title: "main.tf, with the host block", Code: strings.NewReplacer("{source}", alias+"/acme/vpc/aws").Replace(terraformModule)},
+			{TitleID: "setup.title.main-tf-host", Code: strings.NewReplacer("{source}", alias+"/acme/vpc/aws").Replace(terraformModule)},
 		}
 		// Names that would not split back, or not make a namespace, leave the host block alone.
 		if namespace, ok := tfaddress.Join(repo.Organization, repo.Name, "acme"); ok {
-			s.Install = append(s.Install, snippet{Title: "main.tf, with no configuration", Code: strings.NewReplacer("{source}", host+"/"+namespace+"/vpc/aws").Replace(terraformModule)})
+			s.Install = append(s.Install, snippet{TitleID: "setup.title.main-tf-plain", Code: strings.NewReplacer("{source}", host+"/"+namespace+"/vpc/aws").Replace(terraformModule)})
 		}
-		s.Publish = []snippet{{Title: "Shell", Code: strings.NewReplacer(
+		s.Publish = []snippet{{TitleID: "setup.title.shell", Code: strings.NewReplacer(
 			"{module}", shellArg(url+"modules/acme/vpc/aws/1.0.0.tar.gz"),
 			"{provider}", shellArg(url+"providers/acme/tool/1.0.0/terraform-provider-tool_1.0.0_linux_amd64.zip"),
 		).Replace(terraformPublish)}}
 	default:
-		s.Install = []snippet{{Title: "Shell", Code: "curl -u me -O " + shellArg(url+"path/to/file.tar.gz")}}
-		s.Publish = []snippet{{Title: "Shell", Code: "curl -u me --upload-file file.tar.gz " + shellArg(url+"path/to/file.tar.gz")}}
+		s.Install = []snippet{{TitleID: "setup.title.shell", Code: "curl -u me -O " + shellArg(url+"path/to/file.tar.gz")}}
+		s.Publish = []snippet{{TitleID: "setup.title.shell", Code: "curl -u me --upload-file file.tar.gz " + shellArg(url+"path/to/file.tar.gz")}}
 	}
 	if repo.Type != meta.Hosted {
 		s.Publish = nil
@@ -397,13 +400,13 @@ func versionSetup(
 			out = appendCommand(out, "docker pull", imagePrefix(hostOf(base), repo)+"/"+c.Name+ref)
 		case "helm":
 			// The version is the value of --version, never read as an option of its own.
-			out = append(out, snippet{Title: "Shell", Code: "helm pull " + shellArg("alvenia/"+c.Name) + " --version " + shellArg(c.Version)})
+			out = append(out, snippet{TitleID: "setup.title.shell", Code: "helm pull " + shellArg("alvenia/"+c.Name) + " --version " + shellArg(c.Version)})
 		case "go":
 			out = appendCommand(out, "go get", c.Name+"@"+c.Version)
 		case "r":
 			// install.packages takes the newest version a repository lists; the name is quoted twice, for R then
 			// for the shell.
-			out = append(out, snippet{Title: "Shell, newest version", Code: "Rscript -e " + shellArg("install.packages("+strconv.Quote(c.Name)+")")})
+			out = append(out, snippet{TitleID: "setup.title.shell-newest", Code: "Rscript -e " + shellArg("install.packages("+strconv.Quote(c.Name)+")")})
 		case "conda":
 			// The version is <version>-<build>: conda pins both with name=version=build.
 			out = appendCommand(out, "conda install", c.Name+"="+strings.Replace(c.Version, "-", "=", 1))
@@ -430,7 +433,7 @@ func versionSetup(
 			out = appendCommand(out, "apk add", c.Name+"="+c.Version)
 		}
 	}
-	return append(out, snippet{Title: "This file", Code: "curl -u me -O " + shellArg(download)})
+	return append(out, snippet{TitleID: "setup.title.this-file", Code: "curl -u me -O " + shellArg(download)})
 }
 
 // imagePrefix is what an image of the Docker repository is named under, the registry's host first.
@@ -460,7 +463,7 @@ func appendCommand(
 	if readsAsOption(operand) {
 		return snippets
 	}
-	return append(snippets, snippet{Title: "Shell", Code: command + " " + shellArg(operand)})
+	return append(snippets, snippet{TitleID: "setup.title.shell", Code: command + " " + shellArg(operand)})
 }
 
 // appendVersioned adds "command name --version version" to snippets, unless either would read as an option, as
@@ -474,7 +477,7 @@ func appendVersioned(
 	if readsAsOption(name, version) {
 		return snippets
 	}
-	return append(snippets, snippet{Title: "Shell", Code: command + " " + shellArg(name) + " --version " + shellArg(version)})
+	return append(snippets, snippet{TitleID: "setup.title.shell", Code: command + " " + shellArg(name) + " --version " + shellArg(version)})
 }
 
 // guideFormat is one tab of the guide: the setup of a format, on example repository names.

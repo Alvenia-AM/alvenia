@@ -23,7 +23,7 @@ func (a *Admin) loadUsers(
 	}
 	kept := named(users, queryOf(r), func(u auth.Principal) []string { return []string{u.Username} })
 	page := meta.Slice(kept, windowOf(r))
-	return newListData(r, page, page.Rows, "users", platformBase+"users"), nil
+	return newListData(r, page, page.Rows, "count.users", platformBase+"users"), nil
 }
 
 func (a *Admin) users(

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/alvenia-am/alvenia/internal/admin"
+	"github.com/alvenia-am/alvenia/internal/i18n"
 )
 
 // MaxAge is the longest index max age the rules accept.
@@ -70,10 +71,13 @@ func TestAPageBelongsToItsSection(t *testing.T) {
 	}
 }
 
-func TestACountIsSingularForOne(t *testing.T) {
-	for n, want := range map[int64]string{0: "0 files", 1: "1 file", 2: "2 files"} {
-		if got := count(n, "file"); got != want {
-			t.Errorf("count(%d) = %q, want %q", n, got, want)
+func TestACountTakesThePluralFormOfTheLanguage(t *testing.T) {
+	en, fr := localizers(t)
+	for n, want := range map[int64][2]string{0: {"0 repositories", "0 dépôt"}, 1: {"1 repository", "1 dépôt"}, 2: {"2 repositories", "2 dépôts"}} {
+		for i, loc := range []*i18n.Localizer{en, fr} {
+			if got, err := loc.T("count.repositories", "Count", n); err != nil || got != want[i] {
+				t.Errorf("%s, %d = %q, %v; want %q", loc.Lang, n, got, err, want[i])
+			}
 		}
 	}
 }

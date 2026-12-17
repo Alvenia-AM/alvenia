@@ -12,6 +12,7 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 - Proxies: a client certificate for a remote asking for mutual TLS, its private key sealed and never returned, presented to the remote's host only; its subject, expiry and fingerprint are shown, and an expired certificate or one not for client authentication is refused.
 - Groups merge the version lists of Maven, npm and PyPI instead of serving the first repository's: a `maven-metadata.xml` gets every version in Maven's order, the highest `latest` and `release`, every plugin prefix and the newest snapshot, with checksums computed from the merged file; an npm packument gets every version, date and dist-tag, the first repository winning each; a PyPI project page gets every file, the first repository winning a file name.
 - Accounts: a platform administrator disables and enables an account, through the API or from its page, never their own; a disabled account can neither sign in nor use a web session it opened, and keeps its memberships and permissions. The last active platform administrator can be neither disabled, demoted nor deleted.
+- The web interface in English and French: a language selector, the choice kept on the account and in a cookie, else the browser's language; dates, sizes and decimal separators of each language; the refusals of the forms translated. Messages are go-i18n catalogs embedded in the binary, one file per language. The API adds to a refusal the stable id of its message, `code`, beside its English `detail`.
 
 ### Changed
 

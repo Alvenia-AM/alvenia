@@ -1,12 +1,12 @@
 {{/*
 SPDX-License-Identifier: EUPL-1.2
 */ -}}
-{{define "title"}}My tokens - Alvenia{{end}}
+{{define "title"}}{{t "tokens.title"}} - Alvenia{{end}}
 {{define "content"}}
 <div class="page-header d-print-none">
 	<div class="container-xl">
 		<div class="page-pretitle">{{.User.Username}}</div>
-		<h2 class="page-title">My tokens</h2>
+		<h2 class="page-title">{{t "tokens.title"}}</h2>
 	</div>
 </div>
 <div class="page-body">
@@ -17,8 +17,8 @@ SPDX-License-Identifier: EUPL-1.2
 		{{if .Issued}}
 		<div class="alert alert-important alert-success snippet-block" role="alert">
 			<div class="d-flex align-items-center mb-2">
-				<span class="fw-bold">Token {{.IssuedName}}: copy it now, it will not be shown again.</span>
-				<button type="button" class="btn btn-sm ms-auto" data-copy>{{template "icon" "copy"}} Copy<span class="visually-hidden"> the token</span></button>
+				<span class="fw-bold">{{t "tokens.issued" "Name" .IssuedName}}</span>
+				<button type="button" class="btn btn-sm ms-auto" data-copy>{{template "icon" "copy"}} {{t "common.copy"}}<span class="visually-hidden"> {{t "tokens.copy-what"}}</span></button>
 			</div>
 			<pre class="snippet">{{.Issued}}</pre>
 		</div>
@@ -27,13 +27,13 @@ SPDX-License-Identifier: EUPL-1.2
 			<div class="col-lg-7">
 				<div class="card">
 					<div class="card-header">
-						<h3 class="card-title">{{template "icon" "key"}} Tokens</h3>
+						<h3 class="card-title">{{template "icon" "key"}} {{t "tokens.tokens"}}</h3>
 					</div>
 					{{if .Tokens}}
 					<div class="table-responsive">
 						<table class="table card-table table-vcenter">
 							<thead>
-								<tr><th>Name</th><th>Organization</th><th>Created</th><th>Expires</th><th class="w-1"><span class="visually-hidden">Revoke</span></th></tr>
+								<tr><th>{{t "common.name"}}</th><th>{{t "common.organization"}}</th><th>{{t "tokens.created"}}</th><th>{{t "tokens.expires"}}</th><th class="w-1"><span class="visually-hidden">{{t "tokens.revoke"}}</span></th></tr>
 							</thead>
 							<tbody>
 								{{range .Tokens}}
@@ -41,10 +41,10 @@ SPDX-License-Identifier: EUPL-1.2
 									<td class="fw-bold">{{.Name}}</td>
 									<td class="text-secondary">{{.Organization}}</td>
 									<td class="text-secondary">{{template "when" .CreatedAt}}</td>
-									<td class="text-secondary">{{with .ExpiresAt}}{{.Format "2 Jan 2006"}}{{else}}never{{end}}</td>
+									<td class="text-secondary">{{with .ExpiresAt}}{{.Format (t "format.date")}}{{else}}{{t "tokens.never"}}{{end}}</td>
 									<td>
-										<form method="post" action="/tokens/{{.Name}}/revoke" data-confirm="Revoke the token {{.Name}}? Clients using it will be refused at once.">
-											<button type="submit" class="btn btn-ghost-danger btn-sm">{{template "icon" "trash"}} Revoke<span class="visually-hidden"> {{.Name}}</span></button>
+										<form method="post" action="/tokens/{{.Name}}/revoke" data-confirm="{{t "tokens.revoke-confirm" "Name" .Name}}">
+											<button type="submit" class="btn btn-ghost-danger btn-sm">{{template "icon" "trash"}} {{t "tokens.revoke"}}<span class="visually-hidden"> {{.Name}}</span></button>
 										</form>
 									</td>
 								</tr>
@@ -55,8 +55,8 @@ SPDX-License-Identifier: EUPL-1.2
 					{{else}}
 					<div class="empty">
 						<div class="empty-icon">{{template "icon" "key"}}</div>
-						<p class="empty-title">No token yet</p>
-						<p class="empty-subtitle text-secondary">Create one for each machine or CI job, so you can revoke it alone.</p>
+						<p class="empty-title">{{t "tokens.empty-title"}}</p>
+						<p class="empty-subtitle text-secondary">{{t "tokens.empty-subtitle"}}</p>
 					</div>
 					{{end}}
 				</div>
@@ -67,24 +67,24 @@ SPDX-License-Identifier: EUPL-1.2
 					<div class="card-body">
 						<div class="empty">
 							<div class="empty-icon">{{template "icon" "key"}}</div>
-							<p class="empty-title">No organization yet</p>
-							<p class="empty-subtitle text-secondary">A token reaches an organization: once an administrator adds you to one, you can create it here.</p>
+							<p class="empty-title">{{t "tokens.no-organization-title"}}</p>
+							<p class="empty-subtitle text-secondary">{{t "tokens.no-organization-subtitle"}}</p>
 						</div>
 					</div>
 				</div>
 				{{else}}
 				<form class="card" method="post" action="/tokens">
 					<div class="card-header">
-						<h3 class="card-title">New token</h3>
+						<h3 class="card-title">{{t "tokens.new"}}</h3>
 					</div>
 					<div class="card-body">
-						<div class="mb-3"><label class="form-label">Name <input class="form-control" name="name" required placeholder="laptop, ci-main" autocomplete="off"></label></div>
-						<div class="mb-3"><label class="form-label">Organization <select class="form-select" name="organization" required>{{range .Organizations}}<option value="{{.Slug}}">{{.Name}}</option>{{end}}</select></label><div class="form-hint">The token reaches this organization and those below it, nothing else.</div></div>
-						<div class="mb-3"><label class="form-label">Lifetime in days, empty for no expiry <input class="form-control" name="expires_days" type="number" min="1" placeholder="90"></label></div>
-						<p class="text-secondary small mb-0">Build tools send it where they expect a password; see <a href="/guide">How it works</a>.</p>
+						<div class="mb-3"><label class="form-label">{{t "common.name"}} <input class="form-control" name="name" required placeholder="laptop, ci-main" autocomplete="off"></label></div>
+						<div class="mb-3"><label class="form-label">{{t "common.organization"}} <select class="form-select" name="organization" required>{{range .Organizations}}<option value="{{.Slug}}">{{.Name}}</option>{{end}}</select></label><div class="form-hint">{{t "tokens.organization-hint"}}</div></div>
+						<div class="mb-3"><label class="form-label">{{t "tokens.lifetime"}} <input class="form-control" name="expires_days" type="number" min="1" placeholder="90"></label></div>
+						<p class="text-secondary small mb-0">{{t "tokens.usage"}} <a href="/guide">{{t "nav.guide"}}</a>.</p>
 					</div>
 					<div class="card-footer text-end">
-						<button type="submit" class="btn btn-primary">{{template "icon" "plus"}} Create</button>
+						<button type="submit" class="btn btn-primary">{{template "icon" "plus"}} {{t "common.create"}}</button>
 					</div>
 				</form>
 				{{end}}

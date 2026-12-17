@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html/template"
 	"net/http"
 	"strconv"
 	"strings"
@@ -24,10 +23,11 @@ type Admin struct {
 	ui      *UI
 	rules   *admin.Admin
 	formats []string
-	pages   map[string]*template.Template
+	pages   pageSet
 }
 
-// adminEntry is an entry of an administration menu; URL is relative to the base of its administration.
+// adminEntry is an entry of an administration menu; URL is relative to the base of its administration, and
+// Label the id of its message.
 type adminEntry struct {
 	Key   string
 	URL   string
@@ -37,15 +37,15 @@ type adminEntry struct {
 
 // orgMenu is the menu of an organization's administration, under /admin/<org>/.
 var orgMenu = []adminEntry{
-	{Key: "repositories", URL: "repositories", Icon: "server", Label: "Repositories"},
-	{Key: "members", URL: "members", Icon: "users", Label: "Members"},
-	{Key: "blob-stores", URL: "blob-stores", Icon: "database", Label: "Blob stores"},
+	{Key: "repositories", URL: "repositories", Icon: "server", Label: "menu.repositories"},
+	{Key: "members", URL: "members", Icon: "users", Label: "menu.members"},
+	{Key: "blob-stores", URL: "blob-stores", Icon: "database", Label: "menu.blob-stores"},
 }
 
 // platformMenu is the menu of the platform's administration, under /platform/.
 var platformMenu = []adminEntry{
-	{Key: "organizations", URL: "organizations", Icon: "sitemap", Label: "Organizations"},
-	{Key: "users", URL: "users", Icon: "users", Label: "Users"},
+	{Key: "organizations", URL: "organizations", Icon: "sitemap", Label: "menu.organizations"},
+	{Key: "users", URL: "users", Icon: "users", Label: "menu.users"},
 }
 
 // adminSection places an administration page: its administration and its entry of that menu.
@@ -75,13 +75,13 @@ func NewAdmin(
 	rules *admin.Admin,
 	formats []string,
 ) (*Admin, error) {
-	pages := map[string]*template.Template{}
+	names := make([]string, 0, len(adminSections))
 	for name := range adminSections {
-		t, err := parsePage(name, "admin-frame")
-		if err != nil {
-			return nil, err
-		}
-		pages[name] = t
+		names = append(names, name)
+	}
+	pages, err := parsePages(ui.catalog, names, "admin-frame")
+	if err != nil {
+		return nil, err
 	}
 	return &Admin{ui: ui, rules: rules, formats: formats, pages: pages}, nil
 }
@@ -132,19 +132,19 @@ func (a *Admin) Mount(
 	mux.Handle("POST /platform/users/{name}/delete", a.platformAdmins(a.deleteUser))
 }
 
-// doneMessages are the confirmations a successful form leaves for the next page; the cookie carries a key, and
-// any other value shows none, so a forged cookie can only pick one of these texts.
+// doneMessages are the confirmations a successful form leaves for the next page, by the id of their message; the
+// cookie carries a key, and any other value shows none, so a forged cookie can only pick one of these texts.
 var doneMessages = map[string]string{
-	"created":    "Created.",
-	"saved":      "Saved.",
-	"deleted":    "Deleted.",
-	"members":    "Members saved.",
-	"signing":    "Signing key replaced.",
-	"permission": "Permission saved.",
-	"stranded":   "Sharing saved. Some repositories still store here without leave: see below.",
-	"starter":    "Hosted, proxy and group repositories created.",
-	"pair":       "Hosted and proxy repositories created.",
-	"revoked":    "Token revoked.",
+	"created":    "done.created",
+	"saved":      "done.saved",
+	"deleted":    "done.deleted",
+	"members":    "done.members",
+	"signing":    "done.signing",
+	"permission": "done.permission",
+	"stranded":   "done.stranded",
+	"starter":    "done.starter",
+	"pair":       "done.pair",
+	"revoked":    "done.revoked",
 }
 
 // home opens the administration of the first organization the caller administers, else the platform's for its
@@ -272,7 +272,7 @@ func (a *Admin) show(
 	p.Org = org(r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	if err := a.pages[name].Execute(w, p); err != nil {
+	if err := a.pages[p.Lang][name].Execute(w, p); err != nil {
 		a.ui.logger.Warn("page rendering interrupted", "page", name, "error", err)
 	}
 }
@@ -292,33 +292,28 @@ func (a *Admin) answer(
 	case err == nil:
 		redirectDone(w, r, next, done)
 	case errors.Is(err, admin.ErrInvalid):
-		a.show(w, r, http.StatusBadRequest, name, load, reason(err))
+		a.show(w, r, http.StatusBadRequest, name, load, a.ui.reason(r, err))
 	// A missing member or user named in a form is a conflict with what exists, not a missing page.
 	case errors.Is(err, meta.ErrConflict), errors.Is(err, meta.ErrNotFound):
-		a.show(w, r, http.StatusConflict, name, load, reason(err))
+		a.show(w, r, http.StatusConflict, name, load, a.ui.reason(r, err))
 	default:
 		a.ui.fail(w, r, err)
 	}
 }
 
-// reason is what a refusal says after the mark of its kind, such as "invalid request: ".
-func reason(
+// reason is what a refusal says in the language of the page, without the mark of its kind.
+func (u *UI) reason(
+	r *http.Request,
 	err error,
 ) string {
-	msg := err.Error()
-	for _, kind := range []error{admin.ErrInvalid, meta.ErrConflict} {
-		if _, after, ok := strings.Cut(msg, kind.Error()+": "); ok {
-			return after
-		}
-	}
-	return msg
+	return u.catalog.In(u.language(r, u.caller(r))).Reason(err, admin.ErrInvalid, meta.ErrConflict)
 }
 
-// formInt reads an optional whole number; an empty field is zero.
+// formInt reads an optional whole number; an empty field is zero, another than a number the refusal notNumber.
 func formInt(
 	r *http.Request,
 	field string,
-	label string,
+	notNumber string,
 ) (int, error) {
 	v := strings.TrimSpace(r.PostFormValue(field))
 	if v == "" {
@@ -326,7 +321,7 @@ func formInt(
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil {
-		return 0, admin.Invalid("%s must be a whole number", label)
+		return 0, admin.Invalid(notNumber)
 	}
 	return n, nil
 }
@@ -367,27 +362,29 @@ func newAgeField(
 func formAge(
 	r *http.Request,
 ) (*time.Duration, error) {
-	return formDuration(r, "metadata_max_age", "the index max age", admin.MetadataMaxAge)
+	return formDuration(r, "metadata_max_age", "refusal.form.index-max-age-number", "refusal.form.index-max-age-unit", admin.MetadataMaxAge)
 }
 
 // formNotFoundCache reads how long a proxy remembers a missing path, as formAge reads the index max age.
 func formNotFoundCache(
 	r *http.Request,
 ) (*time.Duration, error) {
-	return formDuration(r, "not_found_cache", "the not-found cache", admin.NotFoundCache)
+	return formDuration(r, "not_found_cache", "refusal.form.not-found-cache-number", "refusal.form.not-found-cache-unit", admin.NotFoundCache)
 }
 
-// formDuration reads field and field_unit through convert, which bounds them; an empty field is nil.
+// formDuration reads field and field_unit through convert, which bounds them; an empty field is nil. notNumber
+// and unknownUnit are the refusals of a value other than a number and of a unit not among ageUnits.
 func formDuration(
 	r *http.Request,
 	field string,
-	what string,
+	notNumber string,
+	unknownUnit string,
 	convert func(n int, unit time.Duration) (time.Duration, error),
 ) (*time.Duration, error) {
 	if strings.TrimSpace(r.PostFormValue(field)) == "" {
 		return nil, nil
 	}
-	n, err := formInt(r, field, what)
+	n, err := formInt(r, field, notNumber)
 	if err != nil {
 		return nil, err
 	}
@@ -401,7 +398,7 @@ func formDuration(
 			return &d, nil
 		}
 	}
-	return nil, admin.Invalid("the unit %q of %s is unknown", unit, what)
+	return nil, admin.Invalid(unknownUnit, "Unit", unit)
 }
 
 // formCertificate reads the client certificate a proxy presents: nil to keep it, as when nothing is pasted.

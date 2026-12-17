@@ -35,13 +35,14 @@ func Algorithms() []Algorithm {
 	return []Algorithm{Ed25519, RSA4096}
 }
 
-// Label names the algorithm as people read it, with the clients it suits.
+// Label is the id of the message that names the algorithm, with the clients it suits; an unknown algorithm is
+// named as it is.
 func (a Algorithm) Label() string {
 	switch a {
 	case Ed25519:
-		return "Ed25519, for GnuPG 2.1 or later"
+		return "signing.ed25519"
 	case RSA4096:
-		return "RSA 4096, for older clients too"
+		return "signing.rsa4096"
 	default:
 		return string(a)
 	}

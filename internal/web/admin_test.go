@@ -148,9 +148,9 @@ func TestTheRepositoryListFiltersAndTellsWhatEachHolds(t *testing.T) {
 		t.Errorf("the list misses repositories or what they hold: %s", page)
 	}
 	for query, want := range map[string]string{
-		"q=pri":                  "Showing 1 to 1 of 1 repositories.",
-		"q=PRI":                  "Showing 1 to 1 of 1 repositories.",
-		"type=group":             "Showing 1 to 1 of 1 repositories.",
+		"q=pri":                  "Showing 1 to 1 of 1 repository.",
+		"q=PRI":                  "Showing 1 to 1 of 1 repository.",
+		"type=group":             "Showing 1 to 1 of 1 repository.",
 		"format=raw&type=hosted": "Showing 1 to 2 of 2 repositories.",
 		"q=nothing":              "No repository matches",
 	} {
@@ -187,12 +187,13 @@ func TestEveryListIsPagedAndItsFilterReachesPastThePage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// noun is the singular, as a filter finding one row counts it.
 	for _, list := range []struct{ path, noun, last string }{
-		{"/admin/default/repositories", "repositories", "repo-26"},
-		{"/admin/default/blob-stores", "blob stores", "store-26"},
-		{"/admin/default/members", "members", "user-26"},
-		{"/platform/organizations", "organizations", "org-26"},
-		{"/platform/users", "users", "user-26"},
+		{"/admin/default/repositories", "repository", "repo-26"},
+		{"/admin/default/blob-stores", "blob store", "store-26"},
+		{"/admin/default/members", "member", "user-26"},
+		{"/platform/organizations", "organization", "org-26"},
+		{"/platform/users", "user", "user-26"},
 	} {
 		first := get(t, env, list.path)
 		if !strings.Contains(first, "Showing 1 to 25 of ") || strings.Contains(first, list.last+"<") || !strings.Contains(first, `href="?page=2"`) {
@@ -220,7 +221,7 @@ func TestARepositoryIsCreatedStepByStep(t *testing.T) {
 		t.Error("a quick start is offered without a format to set up")
 	}
 	// The default index max age, a day, comes in days.
-	if page := get(t, env, "/admin/default/create/repository?format=raw&type=proxy"); !strings.Contains(page, `name="remote_url"`) || !strings.Contains(page, `name="metadata_max_age" type="number" min="0" value="1"`) || !strings.Contains(page, "<option selected>days</option>") {
+	if page := get(t, env, "/admin/default/create/repository?format=raw&type=proxy"); !strings.Contains(page, `name="remote_url"`) || !strings.Contains(page, `name="metadata_max_age" type="number" min="0" value="1"`) || !strings.Contains(page, `<option value="days" selected>days</option>`) {
 		t.Error("the proxy step does not ask for the remote and the index max age, a day by default")
 	}
 	if page := get(t, env, "/admin/default/create/repository?format=nope&type=proxy"); strings.Contains(page, `name="remote_url"`) {
@@ -285,7 +286,7 @@ func TestARepositoryIsChangedFromItsPage(t *testing.T) {
 	created := redirected(t, post(t, env, "/admin/default/repositories", url.Values{"name": {"mirror"}, "format": {"raw"}, "type": {"proxy"}, "blob_store": {"default"}, "remote_url": {"https://example.org/"}, "metadata_max_age": {"90"}, "metadata_max_age_unit": {"minutes"}}), "/admin/default/repositories/mirror", "created")
 	page := getWith(t, env, "/admin/default/repositories/mirror", created)
 	// Shown in the largest unit holding it whole, so saving the page unchanged keeps it.
-	if !strings.Contains(page, `value="90"`) || !strings.Contains(page, "<option selected>minutes</option>") || !strings.Contains(page, "Created.") {
+	if !strings.Contains(page, `value="90"`) || !strings.Contains(page, `<option value="minutes" selected>minutes</option>`) || !strings.Contains(page, "Created.") {
 		t.Errorf("the page does not show 90 minutes and the confirmation: %s", page)
 	}
 	// A cleanup set through the API is shown, and kept by a page that does not set it.

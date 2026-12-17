@@ -1,10 +1,10 @@
 {{/*
 SPDX-License-Identifier: EUPL-1.2
 */ -}}
-{{define "title"}}Users - Platform - Alvenia{{end}}
-{{define "admin-title"}}Users{{end}}
-{{define "admin-subtitle"}}Who may sign in, publish and administer. Permissions are granted on each repository.{{end}}
-{{define "admin-actions"}}<a class="btn btn-primary" href="/platform/create/user">{{template "icon" "plus"}} Create user</a>{{end}}
+{{define "title"}}{{t "menu.users"}} - {{t "admin.platform"}} - Alvenia{{end}}
+{{define "admin-title"}}{{t "menu.users"}}{{end}}
+{{define "admin-subtitle"}}{{t "admin-users.subtitle"}}{{end}}
+{{define "admin-actions"}}<a class="btn btn-primary" href="/platform/create/user">{{template "icon" "plus"}} {{t "admin-users.create"}}</a>{{end}}
 {{define "admin-body"}}
 <div class="card">
 	{{template "name-filter" .Data.Filter}}
@@ -12,14 +12,14 @@ SPDX-License-Identifier: EUPL-1.2
 	<div class="table-responsive">
 		<table class="table card-table table-vcenter">
 			<thead>
-				<tr><th>Username</th><th>Role</th><th class="w-1"><span class="visually-hidden">Open</span></th></tr>
+				<tr><th>{{t "common.username"}}</th><th>{{t "common.role"}}</th><th class="w-1"><span class="visually-hidden">{{t "common.open"}}</span></th></tr>
 			</thead>
 			<tbody>
 				{{range .Data.Rows}}
 				<tr>
 					<td><span class="avatar avatar-xs me-2">{{initial .Username}}</span><a class="fw-bold" href="/platform/users/{{.Username}}">{{.Username}}</a></td>
-					<td>{{if .PlatformAdmin}}<span class="badge bg-red-lt">platform administrator</span>{{else}}user{{end}}{{if .Disabled}} <span class="badge bg-secondary-lt">disabled</span>{{end}}</td>
-					<td><a class="btn btn-ghost-secondary btn-icon btn-sm" href="/platform/users/{{.Username}}" aria-label="Open {{.Username}}">{{template "icon" "chevron-right"}}</a></td>
+					<td>{{if .PlatformAdmin}}<span class="badge bg-red-lt">{{t "role.platform-administrator"}}</span>{{else}}{{t "role.user"}}{{end}}{{if .Disabled}} <span class="badge bg-secondary-lt">{{t "admin-users.disabled"}}</span>{{end}}</td>
+					<td><a class="btn btn-ghost-secondary btn-icon btn-sm" href="/platform/users/{{.Username}}" aria-label="{{t "common.open-named" "Name" .Username}}">{{template "icon" "chevron-right"}}</a></td>
 				</tr>
 				{{end}}
 			</tbody>
@@ -27,9 +27,9 @@ SPDX-License-Identifier: EUPL-1.2
 	</div>
 	{{template "pager" .Data.Pager}}
 	{{else if .Data.Filter.Query}}
-	<div class="card-body text-secondary">No user matches. <a href="{{.Data.Filter.Action}}">Reset the filter</a> to see them all.</div>
+	<div class="card-body text-secondary">{{t "admin-users.no-match"}} <a href="{{.Data.Filter.Action}}">{{t "filter.reset-all"}}</a> {{t "filter.see-all"}}</div>
 	{{else}}
-	<div class="card-body text-secondary">No user yet.</div>
+	<div class="card-body text-secondary">{{t "admin-users.empty"}}</div>
 	{{end}}
 </div>
 {{end}}

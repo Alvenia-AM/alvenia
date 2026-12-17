@@ -30,6 +30,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/admin"
 	"github.com/alvenia-am/alvenia/internal/auth"
 	"github.com/alvenia-am/alvenia/internal/core"
+	"github.com/alvenia-am/alvenia/internal/i18n"
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
 
@@ -213,7 +214,7 @@ func (a *API) badRequest(
 		a.problem(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("the body exceeds %d bytes", tooLarge.Limit))
 		return
 	}
-	a.fail(w, r, admin.Invalid("%s", validationDetail(err)))
+	a.fail(w, r, admin.Invalid("refusal.request", "Detail", validationDetail(err)))
 }
 
 // validationDetail keeps the reason of a refused request and drops the schema dump kin-openapi appends.
@@ -236,11 +237,11 @@ func (a *API) fail(
 ) {
 	switch {
 	case errors.Is(err, admin.ErrInvalid):
-		a.problem(w, http.StatusBadRequest, err.Error())
+		a.refusal(w, http.StatusBadRequest, err)
 	case errors.Is(err, meta.ErrNotFound):
 		a.problem(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, meta.ErrConflict):
-		a.problem(w, http.StatusConflict, err.Error())
+		a.refusal(w, http.StatusConflict, err)
 	case errors.Is(err, core.ErrUnauthenticated):
 		w.Header().Set("WWW-Authenticate", `Basic realm="alvenia"`)
 		a.problem(w, http.StatusUnauthorized, "")
@@ -252,15 +253,41 @@ func (a *API) fail(
 	}
 }
 
+// refusal writes a refused request as a problem, with the code of its message when it has one.
+func (a *API) refusal(
+	w http.ResponseWriter,
+	status int,
+	err error,
+) {
+	var coded *i18n.Error
+	code := ""
+	if errors.As(err, &coded) {
+		code = coded.Code()
+	}
+	a.write(w, status, err.Error(), code)
+}
+
 // problem writes an RFC 9457 problem; detail is left out when empty.
 func (a *API) problem(
 	w http.ResponseWriter,
 	status int,
 	detail string,
 ) {
+	a.write(w, status, detail, "")
+}
+
+func (a *API) write(
+	w http.ResponseWriter,
+	status int,
+	detail string,
+	code string,
+) {
 	body := Problem{Type: "about:blank", Title: http.StatusText(status), Status: status}
 	if detail != "" {
 		body.Detail = &detail
+	}
+	if code != "" {
+		body.Code = &code
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(status)

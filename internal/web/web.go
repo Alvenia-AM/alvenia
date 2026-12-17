@@ -12,15 +12,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/alvenia-am/alvenia/internal/admin"
 	"github.com/alvenia-am/alvenia/internal/auth"
 	"github.com/alvenia-am/alvenia/internal/bytesize"
 	"github.com/alvenia-am/alvenia/internal/core"
+	"github.com/alvenia-am/alvenia/internal/i18n"
 	"github.com/alvenia-am/alvenia/internal/live"
 	"github.com/alvenia-am/alvenia/internal/meta"
 )
@@ -37,7 +36,9 @@ type UI struct {
 	auth   *auth.Service
 	hub    *live.Hub
 	logger *slog.Logger
-	pages  map[string]*template.Template
+	// catalog says the pages in every language; pages holds each page in each of them.
+	catalog *i18n.Catalog
+	pages   pageSet
 	// groups reports whether a format offers groups.
 	groups func(string) bool
 }
@@ -51,20 +52,23 @@ func New(
 	logger *slog.Logger,
 	groups func(string) bool,
 ) (*UI, error) {
-	pages := map[string]*template.Template{}
-	for _, name := range []string{"repositories", "browse", "asset", "search", "guide", "login", "error"} {
-		t, err := parsePage(name)
-		if err != nil {
-			return nil, err
-		}
-		pages[name] = t
+	catalog, err := i18n.Load()
+	if err != nil {
+		return nil, err
 	}
-	return &UI{db: db, auth: authn, hub: hub, logger: logger, pages: pages, groups: groups}, nil
+	pages, err := parsePages(catalog, []string{"repositories", "browse", "asset", "search", "guide", "login", "error"})
+	if err != nil {
+		return nil, err
+	}
+	return &UI{db: db, auth: authn, hub: hub, logger: logger, catalog: catalog, pages: pages, groups: groups}, nil
 }
 
-// parsePage parses one page over the shared layout and partials, and the frames it is drawn in.
+// parsePage parses one page over the shared layout and partials, and the frames it is drawn in, its texts said by
+// loc.
 func parsePage(
 	name string,
+	catalog *i18n.Catalog,
+	loc *i18n.Localizer,
 	frames ...string,
 ) (*template.Template, error) {
 	patterns := []string{"templates/layout.html", "templates/partials.html"}
@@ -73,9 +77,9 @@ func parsePage(
 	}
 	patterns = append(patterns, "templates/"+name+".html")
 	return template.New("layout.html").Funcs(template.FuncMap{
-		"size":       humanSize,
-		"done":       doneNotice,
-		"failed":     failedNotice,
+		"failed": failedNotice,
+		// notice shows a text already said in the page's language, as a live update brings.
+		"notice":     doneNotice,
 		"byteSize":   bytesize.Format,
 		"formatIcon": formatIcon,
 		"typeInfo":   describeType,
@@ -85,9 +89,6 @@ func parsePage(
 		"initial": initial,
 		"inc": func(i int) int {
 			return i + 1
-		},
-		"ago": func(t time.Time) string {
-			return ago(t, time.Now())
 		},
 		"stat": func(iconName string, color string, value any, label string) statCard {
 			return statCard{Icon: iconName, Color: color, Value: value, Label: label}
@@ -116,19 +117,7 @@ func parsePage(
 		"minPassword": func() int {
 			return admin.MinPassword
 		},
-		"count": count,
-	}).ParseFS(files, patterns...)
-}
-
-// count says how many of a thing there are, the noun in the plural but for one.
-func count(
-	n int64,
-	noun string,
-) string {
-	if n == 1 {
-		return "1 " + noun
-	}
-	return strconv.FormatInt(n, 10) + " " + noun + "s"
+	}).Funcs(localFuncs(catalog, loc)).ParseFS(files, patterns...)
 }
 
 // statCard is one figure of the home page.
@@ -137,30 +126,6 @@ type statCard struct {
 	Color string
 	Value any
 	Label string
-}
-
-// ago tells how long before now t was, for reading; the page shows the exact time on hover.
-func ago(
-	t time.Time,
-	now time.Time,
-) string {
-	d := now.Sub(t)
-	switch {
-	case d < time.Minute:
-		return "just now"
-	case d < time.Hour:
-		return strconv.Itoa(int(d/time.Minute)) + " min ago"
-	case d < 24*time.Hour:
-		return strconv.Itoa(int(d/time.Hour)) + " h ago"
-	case d < 30*24*time.Hour:
-		days := int(d / (24 * time.Hour))
-		if days == 1 {
-			return "yesterday"
-		}
-		return strconv.Itoa(days) + " days ago"
-	default:
-		return t.Format("2 Jan 2006")
-	}
 }
 
 // initial is the first letter of a name, for an avatar.
@@ -219,6 +184,7 @@ func (u *UI) Handler(
 	mux.HandleFunc("GET /login", u.loginPage)
 	mux.HandleFunc("POST /login", u.login)
 	mux.HandleFunc("POST /logout", u.logout)
+	mux.HandleFunc("POST /language", u.setLanguage)
 	for _, e := range extras {
 		e.Mount(mux)
 	}
@@ -258,6 +224,9 @@ type page struct {
 	Administered []auth.OrganizationRole
 	// Org is the organization an administration page is about; zero elsewhere.
 	Org meta.Organization
+	// Lang is the language the page speaks; Here is its address, where choosing another language comes back to.
+	Lang string
+	Here string
 }
 
 // newPage describes the page name for the caller of r; a failure to read what they administer only hides the
@@ -278,7 +247,7 @@ func (u *UI) newPage(
 			administered = append(administered, o)
 		}
 	}
-	return page{User: p, Page: name, Data: data, Administered: administered}
+	return page{User: p, Page: name, Data: data, Administered: administered, Lang: u.language(r, p), Here: r.URL.RequestURI()}
 }
 
 func (u *UI) render(
@@ -290,12 +259,14 @@ func (u *UI) render(
 ) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	if err := u.pages[name].Execute(w, u.newPage(r, name, data)); err != nil {
+	p := u.newPage(r, name, data)
+	if err := u.pages[p.Lang][name].Execute(w, p); err != nil {
 		u.logger.Warn("page rendering interrupted", "page", name, "error", err)
 	}
 }
 
-// fail renders the error page, or sends an anonymous caller to the login page.
+// fail renders the error page, its data the id of the message it says, or sends an anonymous caller to the login
+// page.
 func (u *UI) fail(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -305,12 +276,12 @@ func (u *UI) fail(
 	case errors.Is(err, core.ErrUnauthenticated):
 		http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
 	case errors.Is(err, core.ErrForbidden):
-		u.render(w, r, http.StatusForbidden, "error", "You may not see this page.")
+		u.render(w, r, http.StatusForbidden, "error", "error.forbidden")
 	case errors.Is(err, meta.ErrNotFound):
-		u.render(w, r, http.StatusNotFound, "error", "Nothing here.")
+		u.render(w, r, http.StatusNotFound, "error", "error.not-found")
 	default:
 		u.logger.Error("page failed", "path", r.URL.Path, "error", err)
-		u.render(w, r, http.StatusInternalServerError, "error", "Something went wrong.")
+		u.render(w, r, http.StatusInternalServerError, "error", "error.failed")
 	}
 }
 
@@ -347,24 +318,6 @@ func failedNotice(
 	text string,
 ) notice {
 	return notice{Text: text, Tone: "danger", Icon: "alert-triangle", Delay: 30000, Live: "assertive"}
-}
-
-// humanSize renders a byte count for reading, never for storage.
-func humanSize(
-	n int64,
-) string {
-	units := []string{"B", "KiB", "MiB", "GiB", "TiB"}
-	v := float64(n)
-	i := 0
-	for v >= 1024 && i < len(units)-1 {
-		v /= 1024
-		i++
-	}
-	// A non-breaking space, so a size never wraps between its number and its unit.
-	if i == 0 {
-		return strconv.FormatInt(n, 10) + "\u00a0B"
-	}
-	return strconv.FormatFloat(v, 'f', 1, 64) + "\u00a0" + units[i]
 }
 
 // safeNext keeps a post-login redirect on this site.

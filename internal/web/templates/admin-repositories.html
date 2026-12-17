@@ -1,36 +1,36 @@
 {{/*
 SPDX-License-Identifier: EUPL-1.2
 */ -}}
-{{define "title"}}Repositories - Administration - Alvenia{{end}}
-{{define "admin-title"}}Repositories{{end}}
-{{define "admin-subtitle"}}Hosted, proxy and group repositories, one format each.{{end}}
-{{define "admin-actions"}}<a class="btn btn-primary" href="/admin/{{$.Org.Slug}}/create/repository">{{template "icon" "plus"}} Create repository</a>{{end}}
+{{define "title"}}{{t "menu.repositories"}} - {{t "nav.administration"}} - Alvenia{{end}}
+{{define "admin-title"}}{{t "menu.repositories"}}{{end}}
+{{define "admin-subtitle"}}{{t "admin-repositories.subtitle"}}{{end}}
+{{define "admin-actions"}}<a class="btn btn-primary" href="/admin/{{$.Org.Slug}}/create/repository">{{template "icon" "plus"}} {{t "admin-repositories.create"}}</a>{{end}}
 {{define "admin-body"}}
 {{with .Data}}
 <div class="card">
 	<div class="card-header">
 		<form class="row g-2 align-items-center w-100" method="get" action="/admin/{{$.Org.Slug}}/repositories" role="search">
 			<div class="col-md">
-				<label class="visually-hidden" for="filter-q">Name</label>
-				<input class="form-control" id="filter-q" name="q" value="{{.Query}}" placeholder="Filter by name" autocomplete="off">
+				<label class="visually-hidden" for="filter-q">{{t "filter.name"}}</label>
+				<input class="form-control" id="filter-q" name="q" value="{{.Query}}" placeholder="{{t "filter.placeholder"}}" autocomplete="off">
 			</div>
 			<div class="col-md-auto">
-				<label class="visually-hidden" for="filter-type">Type</label>
+				<label class="visually-hidden" for="filter-type">{{t "common.type"}}</label>
 				<select class="form-select" id="filter-type" name="type">
-					<option value="">All types</option>
+					<option value="">{{t "admin-repositories.all-types"}}</option>
 					{{range types}}<option value="{{.Name}}"{{if eq (print .Name) $.Data.Type}} selected{{end}}>{{.Name}}</option>{{end}}
 				</select>
 			</div>
 			<div class="col-md-auto">
-				<label class="visually-hidden" for="filter-format">Format</label>
+				<label class="visually-hidden" for="filter-format">{{t "common.format"}}</label>
 				<select class="form-select" id="filter-format" name="format">
-					<option value="">All formats</option>
+					<option value="">{{t "admin-repositories.all-formats"}}</option>
 					{{range .Formats}}<option{{if eq . $.Data.Format}} selected{{end}}>{{.}}</option>{{end}}
 				</select>
 			</div>
 			<div class="col-md-auto">
-				<button type="submit" class="btn btn-outline-primary">{{template "icon" "search"}} Filter</button>
-				{{if or .Query .Type .Format}}<a class="btn btn-ghost-secondary" href="/admin/{{$.Org.Slug}}/repositories">Reset</a>{{end}}
+				<button type="submit" class="btn btn-outline-primary">{{template "icon" "search"}} {{t "filter.submit"}}</button>
+				{{if or .Query .Type .Format}}<a class="btn btn-ghost-secondary" href="/admin/{{$.Org.Slug}}/repositories">{{t "filter.reset"}}</a>{{end}}
 			</div>
 		</form>
 	</div>
@@ -38,7 +38,7 @@ SPDX-License-Identifier: EUPL-1.2
 	<div class="table-responsive">
 		<table class="table card-table table-vcenter">
 			<thead>
-				<tr><th>Name</th><th>Type</th><th>Format</th><th>Blob store</th><th class="text-end">Files</th><th class="text-end">Size</th><th class="w-1"><span class="visually-hidden">Open</span></th></tr>
+				<tr><th>{{t "common.name"}}</th><th>{{t "common.type"}}</th><th>{{t "common.format"}}</th><th>{{t "common.blob-store"}}</th><th class="text-end">{{t "common.files"}}</th><th class="text-end">{{t "common.size"}}</th><th class="w-1"><span class="visually-hidden">{{t "common.open"}}</span></th></tr>
 			</thead>
 			<tbody>
 				{{range .Rows}}
@@ -49,7 +49,7 @@ SPDX-License-Identifier: EUPL-1.2
 					<td class="text-secondary">{{.BlobStore}}</td>
 					<td class="text-end">{{with .Usage}}{{.Count}}{{end}}</td>
 					<td class="text-end">{{with .Usage}}{{size .Bytes}}{{end}}</td>
-					<td><a class="btn btn-ghost-secondary btn-icon btn-sm" href="/admin/{{$.Org.Slug}}/repositories/{{.Name}}" aria-label="Open {{.Name}}">{{template "icon" "chevron-right"}}</a></td>
+					<td><a class="btn btn-ghost-secondary btn-icon btn-sm" href="/admin/{{$.Org.Slug}}/repositories/{{.Name}}" aria-label="{{t "admin-repositories.open" "Name" .Name}}">{{template "icon" "chevron-right"}}</a></td>
 				</tr>
 				{{end}}
 			</tbody>
@@ -60,12 +60,12 @@ SPDX-License-Identifier: EUPL-1.2
 	<div class="empty">
 		<div class="empty-icon">{{template "icon" "server"}}</div>
 		{{if .Filtered}}
-		<p class="empty-title">No repository matches</p>
-		<p class="empty-subtitle text-secondary"><a href="/admin/{{$.Org.Slug}}/repositories">Reset the filters</a> to see them all.</p>
+		<p class="empty-title">{{t "admin-repositories.no-match"}}</p>
+		<p class="empty-subtitle text-secondary"><a href="/admin/{{$.Org.Slug}}/repositories">{{t "filter.reset-filters"}}</a> {{t "filter.see-all"}}</p>
 		{{else}}
-		<p class="empty-title">No repository yet</p>
-		<p class="empty-subtitle text-secondary">Create one; for an ecosystem such as Maven, the creation also offers its hosted, proxy and group repositories at once.</p>
-		<div class="empty-action"><a class="btn btn-primary" href="/admin/{{$.Org.Slug}}/create/repository">{{template "icon" "plus"}} Create repository</a></div>
+		<p class="empty-title">{{t "admin-repositories.empty-title"}}</p>
+		<p class="empty-subtitle text-secondary">{{t "admin-repositories.empty-text"}}</p>
+		<div class="empty-action"><a class="btn btn-primary" href="/admin/{{$.Org.Slug}}/create/repository">{{template "icon" "plus"}} {{t "admin-repositories.create"}}</a></div>
 		{{end}}
 	</div>
 	{{end}}

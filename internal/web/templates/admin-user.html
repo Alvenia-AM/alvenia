@@ -1,33 +1,33 @@
 {{/*
 SPDX-License-Identifier: EUPL-1.2
 */ -}}
-{{define "title"}}{{.Data.Username}} - Users - Platform - Alvenia{{end}}
-{{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="Breadcrumb"><li class="breadcrumb-item">Platform</li><li class="breadcrumb-item"><a href="/platform/users">Users</a></li></ol>{{end}}
-{{define "admin-title"}}{{.Data.Username}}{{if .Data.PlatformAdmin}} <span class="badge bg-red-lt">platform administrator</span>{{end}}{{if .Data.Disabled}} <span class="badge bg-secondary-lt">disabled</span>{{end}}{{end}}
+{{define "title"}}{{.Data.Username}} - {{t "menu.users"}} - {{t "admin.platform"}} - Alvenia{{end}}
+{{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="{{t "common.breadcrumb"}}"><li class="breadcrumb-item">{{t "admin.platform"}}</li><li class="breadcrumb-item"><a href="/platform/users">{{t "menu.users"}}</a></li></ol>{{end}}
+{{define "admin-title"}}{{.Data.Username}}{{if .Data.PlatformAdmin}} <span class="badge bg-red-lt">{{t "role.platform-administrator"}}</span>{{end}}{{if .Data.Disabled}} <span class="badge bg-secondary-lt">{{t "admin-users.disabled"}}</span>{{end}}{{end}}
 {{define "admin-body"}}
 {{with .Data}}
 <div class="row row-cards">
 	<div class="col-lg-8">
 		<form class="card" method="post" action="/platform/users/{{.Username}}">
-			<div class="card-header"><h3 class="card-title">Settings</h3></div>
+			<div class="card-header"><h3 class="card-title">{{t "common.settings"}}</h3></div>
 			<div class="card-body">
-				<div class="mb-3"><label class="form-check"><input class="form-check-input" name="admin" type="checkbox"{{if .PlatformAdmin}} checked{{end}}> <span class="form-check-label">Platform administrator</span></label><div class="form-hint">Manages organizations and accounts; sees an organization's repositories and blob stores only as its member.</div></div>
-				<div class="mb-3"><label class="form-check"><input class="form-check-input" name="disabled" type="checkbox"{{if .Disabled}} checked{{end}}> <span class="form-check-label">Account disabled</span></label><div class="form-hint">A disabled account can neither sign in nor use a web session it opened; its memberships and permissions are kept for when it is enabled again. You cannot disable your own account, nor the last active platform administrator.</div></div>
-				<label class="form-label">New password <input class="form-control" name="password" type="password" minlength="{{minPassword}}" autocomplete="new-password" placeholder="Unchanged"></label>
-				<div class="form-hint">Left empty, the password is kept. A new one signs the user out of the web interface; their tokens keep working.</div>
+				<div class="mb-3"><label class="form-check"><input class="form-check-input" name="admin" type="checkbox"{{if .PlatformAdmin}} checked{{end}}> <span class="form-check-label">{{t "admin-user.platform-administrator"}}</span></label><div class="form-hint">{{t "admin-user.platform-administrator-hint"}}</div></div>
+				<div class="mb-3"><label class="form-check"><input class="form-check-input" name="disabled" type="checkbox"{{if .Disabled}} checked{{end}}> <span class="form-check-label">{{t "admin-user.disabled"}}</span></label><div class="form-hint">{{t "admin-user.disabled-hint"}}</div></div>
+				<label class="form-label">{{t "admin-user.new-password"}} <input class="form-control" name="password" type="password" minlength="{{minPassword}}" autocomplete="new-password" placeholder="{{t "common.unchanged"}}"></label>
+				<div class="form-hint">{{t "admin-user.new-password-hint"}}</div>
 			</div>
 			<div class="card-footer text-end">
-				<button type="submit" class="btn btn-primary">Save</button>
+				<button type="submit" class="btn btn-primary">{{t "common.save"}}</button>
 			</div>
 		</form>
 	</div>
 	<div class="col-lg-4">
 		<div class="card border-danger">
-			<div class="card-header"><h3 class="card-title text-danger">Delete the user</h3></div>
+			<div class="card-header"><h3 class="card-title text-danger">{{t "admin-user.delete-title"}}</h3></div>
 			<div class="card-body">
-				<p class="text-secondary">Their tokens and permissions go with them. The last platform administrator cannot be deleted.</p>
-				<form method="post" action="/platform/users/{{.Username}}/delete" data-confirm="Delete the user {{.Username}}, with their tokens and permissions? This cannot be undone.">
-					<button type="submit" class="btn btn-danger">{{template "icon" "trash"}} Delete {{.Username}}</button>
+				<p class="text-secondary">{{t "admin-user.delete-text"}}</p>
+				<form method="post" action="/platform/users/{{.Username}}/delete" data-confirm="{{t "admin-user.delete-confirm" "Username" .Username}}">
+					<button type="submit" class="btn btn-danger">{{template "icon" "trash"}} {{t "common.delete-named" "Name" .Username}}</button>
 				</form>
 			</div>
 		</div>

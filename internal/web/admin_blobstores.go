@@ -99,7 +99,7 @@ func (a *Admin) loadBlobStores(
 		}
 		rows = append(rows, row)
 	}
-	return newListData(r, page, rows, "blob stores", blobStoresOf(r)), nil
+	return newListData(r, page, rows, "count.blob-stores", blobStoresOf(r)), nil
 }
 
 func (a *Admin) blobStores(

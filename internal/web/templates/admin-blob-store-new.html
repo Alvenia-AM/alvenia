@@ -1,27 +1,27 @@
 {{/*
 SPDX-License-Identifier: EUPL-1.2
 */ -}}
-{{define "title"}}Create blob store - Administration - Alvenia{{end}}
-{{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="Breadcrumb"><li class="breadcrumb-item">{{template "admin-area" .}}</li><li class="breadcrumb-item"><a href="/admin/{{$.Org.Slug}}/blob-stores">Blob stores</a></li></ol>{{end}}
-{{define "admin-title"}}Create blob store{{end}}
-{{define "admin-actions"}}<a class="btn btn-ghost-secondary" href="/admin/{{$.Org.Slug}}/blob-stores">Cancel</a>{{end}}
+{{define "title"}}{{t "admin-blob-stores.create"}} - {{t "nav.administration"}} - Alvenia{{end}}
+{{define "admin-trail"}}<ol class="breadcrumb page-pretitle" aria-label="{{t "common.breadcrumb"}}"><li class="breadcrumb-item">{{template "admin-area" .}}</li><li class="breadcrumb-item"><a href="/admin/{{$.Org.Slug}}/blob-stores">{{t "menu.blob-stores"}}</a></li></ol>{{end}}
+{{define "admin-title"}}{{t "admin-blob-stores.create"}}{{end}}
+{{define "admin-actions"}}<a class="btn btn-ghost-secondary" href="/admin/{{$.Org.Slug}}/blob-stores">{{t "common.cancel"}}</a>{{end}}
 {{define "admin-body"}}
 {{with .Data}}
 <ul class="steps steps-counter mb-4">
-	<li class="step-item{{if not .Type}} active{{end}}">{{if .Type}}<a href="/admin/{{$.Org.Slug}}/create/blob-store">Type</a>{{else}}Type{{end}}</li>
-	<li class="step-item{{if .Type}} active{{end}}">Settings</li>
+	<li class="step-item{{if not .Type}} active{{end}}">{{if .Type}}<a href="/admin/{{$.Org.Slug}}/create/blob-store">{{t "common.type"}}</a>{{else}}{{t "common.type"}}{{end}}</li>
+	<li class="step-item{{if .Type}} active{{end}}">{{t "common.settings"}}</li>
 </ul>
 
 {{if not .Type}}
-<h3>Select the storage type</h3>
+<h3>{{t "admin-blob-store-new.choose-type"}}</h3>
 <div class="row row-cards">
 	{{if .FileStores}}
 	<div class="col-md-6">
 		<a class="card card-link card-link-pop h-100" href="/admin/{{$.Org.Slug}}/create/blob-store?type=file">
 			<div class="card-body">
 				<span class="avatar bg-blue-lt mb-2">{{template "icon" "folder"}}</span>
-				<div class="fw-bold">File</div>
-				<div class="text-secondary small">A directory inside <code>{{.Root}}</code>: simple and fast for a single node.</div>
+				<div class="fw-bold">{{t "store.file"}}</div>
+				<div class="text-secondary small">{{t "admin-blob-store-new.file-summary"}} <code>{{.Root}}</code>{{t "admin-blob-store-new.file-summary-after"}}</div>
 			</div>
 		</a>
 	</div>
@@ -31,7 +31,7 @@ SPDX-License-Identifier: EUPL-1.2
 			<div class="card-body">
 				<span class="avatar bg-orange-lt mb-2">{{template "icon" "cloud"}}</span>
 				<div class="fw-bold">S3</div>
-				<div class="text-secondary small">A bucket of any S3-compatible object storage.</div>
+				<div class="text-secondary small">{{t "admin-blob-store-new.s3-summary"}}</div>
 			</div>
 		</a>
 	</div>
@@ -43,24 +43,24 @@ SPDX-License-Identifier: EUPL-1.2
 	<div class="card-header"><h3 class="card-title">{{template "store-type" .Type}}</h3></div>
 	<div class="card-body">
 		<div class="row g-3">
-			<div class="col-md-6"><label class="form-label required">Name <input class="form-control" name="name" value="{{.Form.Get "name"}}" required autocomplete="off" placeholder="default"></label></div>
+			<div class="col-md-6"><label class="form-label required">{{t "common.name"}} <input class="form-control" name="name" value="{{.Form.Get "name"}}" required autocomplete="off" placeholder="default"></label></div>
 			{{if eq .Type "file"}}
-			<div class="col-md-6"><label class="form-label required">Path <input class="form-control" name="path" value="{{.Form.Get "path"}}" required placeholder="{{.Root}}/blobs"></label><div class="form-hint">The directory holding the blobs, inside <code>{{.Root}}</code> (a relative path starts there), created when missing. It cannot change later.</div></div>
+			<div class="col-md-6"><label class="form-label required">{{t "store.path"}} <input class="form-control" name="path" value="{{.Form.Get "path"}}" required placeholder="{{.Root}}/blobs"></label><div class="form-hint">{{t "admin-blob-store-new.path-hint"}} <code>{{.Root}}</code> {{t "admin-blob-store-new.path-hint-after"}}</div></div>
 			{{else}}
-			<div class="col-md-6"><label class="form-label required">Endpoint <input class="form-control" name="endpoint" value="{{.Form.Get "endpoint"}}" required placeholder="s3.example.com"></label><div class="form-hint">The host, and port if any, of the S3 service.</div></div>
-			<div class="col-md-6"><label class="form-label required">Bucket <input class="form-control" name="bucket" value="{{.Form.Get "bucket"}}" required></label></div>
-			<div class="col-md-6"><label class="form-label">Prefix <input class="form-control" name="prefix" value="{{.Form.Get "prefix"}}" placeholder="alvenia/"></label><div class="form-hint">Put before every object key. Endpoint, bucket and prefix cannot change later.</div></div>
-			<div class="col-md-6"><label class="form-label">Region <input class="form-control" name="region" value="{{.Form.Get "region"}}" placeholder="As the provider names it"></label></div>
-			<div class="col-md-6"><label class="form-label">Access key <input class="form-control" name="access_key" value="{{.Form.Get "access_key"}}" autocomplete="off"></label></div>
-			<div class="col-md-6"><label class="form-label">Secret key <input class="form-control" name="secret_key" type="password" autocomplete="new-password"></label><div class="form-hint">Never shown again once saved.</div></div>
-			<div class="col-md-6"><label class="form-label">Spool directory <input class="form-control" name="spool_dir" value="{{.Form.Get "spool_dir"}}" placeholder="System temporary directory"></label><div class="form-hint">Holds uploads while they are hashed.</div></div>
-			<div class="col-12"><label class="form-check"><input class="form-check-input" name="insecure" type="checkbox"{{if .Form.Get "insecure"}} checked{{end}}> <span class="form-check-label">Plain HTTP instead of HTTPS</span></label></div>
+			<div class="col-md-6"><label class="form-label required">{{t "store.endpoint"}} <input class="form-control" name="endpoint" value="{{.Form.Get "endpoint"}}" required placeholder="s3.example.com"></label><div class="form-hint">{{t "admin-blob-store-new.endpoint-hint"}}</div></div>
+			<div class="col-md-6"><label class="form-label required">{{t "store.bucket"}} <input class="form-control" name="bucket" value="{{.Form.Get "bucket"}}" required></label></div>
+			<div class="col-md-6"><label class="form-label">{{t "store.prefix"}} <input class="form-control" name="prefix" value="{{.Form.Get "prefix"}}" placeholder="alvenia/"></label><div class="form-hint">{{t "admin-blob-store-new.prefix-hint"}}</div></div>
+			<div class="col-md-6"><label class="form-label">{{t "store.region"}} <input class="form-control" name="region" value="{{.Form.Get "region"}}" placeholder="{{t "admin-blob-store-new.region-placeholder"}}"></label></div>
+			<div class="col-md-6"><label class="form-label">{{t "store.access-key"}} <input class="form-control" name="access_key" value="{{.Form.Get "access_key"}}" autocomplete="off"></label></div>
+			<div class="col-md-6"><label class="form-label">{{t "store.secret-key"}} <input class="form-control" name="secret_key" type="password" autocomplete="new-password"></label><div class="form-hint">{{t "admin-blob-store-new.secret-key-hint"}}</div></div>
+			<div class="col-md-6"><label class="form-label">{{t "store.spool-dir"}} <input class="form-control" name="spool_dir" value="{{.Form.Get "spool_dir"}}" placeholder="{{t "store.spool-dir-default"}}"></label><div class="form-hint">{{t "admin-blob-store-new.spool-dir-hint"}}</div></div>
+			<div class="col-12"><label class="form-check"><input class="form-check-input" name="insecure" type="checkbox"{{if .Form.Get "insecure"}} checked{{end}}> <span class="form-check-label">{{t "store.insecure"}}</span></label></div>
 			{{end}}
 		</div>
 	</div>
 	<div class="card-footer d-flex">
-		<a class="btn btn-ghost-secondary" href="/admin/{{$.Org.Slug}}/create/blob-store">{{template "icon" "arrow-left"}} Back</a>
-		<button type="submit" class="btn btn-primary ms-auto">{{template "icon" "plus"}} Create</button>
+		<a class="btn btn-ghost-secondary" href="/admin/{{$.Org.Slug}}/create/blob-store">{{template "icon" "arrow-left"}} {{t "common.back"}}</a>
+		<button type="submit" class="btn btn-primary ms-auto">{{template "icon" "plus"}} {{t "common.create"}}</button>
 	</div>
 </form>
 {{end}}

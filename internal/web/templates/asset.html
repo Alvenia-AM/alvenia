@@ -14,7 +14,7 @@ SPDX-License-Identifier: EUPL-1.2
 				<h2 class="page-title">{{.Name}}</h2>
 			</div>
 			<div class="col-auto ms-auto">
-				<a class="btn btn-primary" href="{{.Download}}">{{template "icon" "download"}} Download</a>
+				<a class="btn btn-primary" href="{{.Download}}">{{template "icon" "download"}} {{t "common.download"}}</a>
 			</div>
 		</div>
 	</div>
@@ -25,43 +25,43 @@ SPDX-License-Identifier: EUPL-1.2
 			<div class="col-lg-6">
 				<div class="card">
 					<div class="card-header">
-						<h3 class="card-title">Details</h3>
+						<h3 class="card-title">{{t "asset.details"}}</h3>
 					</div>
 					<div class="card-body">
 						<div class="datagrid">
 							{{with .Component}}
 							<div class="datagrid-item">
-								<div class="datagrid-title">Package</div>
+								<div class="datagrid-title">{{t "common.package"}}</div>
 								<div class="datagrid-content">{{if .Namespace}}{{.Namespace}} / {{end}}{{.Name}}</div>
 							</div>
 							<div class="datagrid-item">
-								<div class="datagrid-title">Version</div>
+								<div class="datagrid-title">{{t "common.version"}}</div>
 								<div class="datagrid-content">{{.Version}}</div>
 							</div>
 							{{end}}
 							<div class="datagrid-item">
-								<div class="datagrid-title">Repository</div>
+								<div class="datagrid-title">{{t "common.repository"}}</div>
 								<div class="datagrid-content"><a href="/browse/{{.Repository.Organization}}/{{.Repository.Name}}/"><span class="text-secondary">{{.Repository.Organization}}/</span>{{.Repository.Name}}</a> {{template "type-badge" .Repository.Type}}</div>
 							</div>
 							<div class="datagrid-item">
-								<div class="datagrid-title">Size</div>
+								<div class="datagrid-title">{{t "common.size"}}</div>
 								<div class="datagrid-content">{{size .Asset.Size}}</div>
 							</div>
 							<div class="datagrid-item">
-								<div class="datagrid-title">Content type</div>
+								<div class="datagrid-title">{{t "asset.content-type"}}</div>
 								<div class="datagrid-content"><code>{{.Asset.ContentType}}</code></div>
 							</div>
 							<div class="datagrid-item">
-								<div class="datagrid-title">Added</div>
+								<div class="datagrid-title">{{t "common.added"}}</div>
 								<div class="datagrid-content">{{template "when" .Asset.CreatedAt}}</div>
 							</div>
 							<div class="datagrid-item">
-								<div class="datagrid-title">Last downloaded</div>
-								<div class="datagrid-content">{{with .Asset.LastDownloadedAt}}{{template "when" .}}{{else}}never{{end}}</div>
+								<div class="datagrid-title">{{t "asset.last-downloaded"}}</div>
+								<div class="datagrid-content">{{with .Asset.LastDownloadedAt}}{{template "when" .}}{{else}}{{t "asset.never-downloaded"}}{{end}}</div>
 							</div>
 							{{if eq .Repository.Type "proxy"}}
 							<div class="datagrid-item">
-								<div class="datagrid-title">Checked against the remote</div>
+								<div class="datagrid-title">{{t "asset.verified"}}</div>
 								<div class="datagrid-content">{{template "when" .Asset.VerifiedAt}}</div>
 							</div>
 							{{end}}
@@ -69,7 +69,7 @@ SPDX-License-Identifier: EUPL-1.2
 						<div class="datagrid-title mt-3">SHA-256</div>
 						<div class="d-flex align-items-center">
 							<code class="text-break">{{.Asset.Digest}}</code>
-							<button type="button" class="btn btn-ghost-secondary btn-sm ms-2" data-copy="{{.Asset.Digest}}" title="Copy">{{template "icon" "copy"}}<span class="visually-hidden">Copy the SHA-256</span></button>
+							<button type="button" class="btn btn-ghost-secondary btn-sm ms-2" data-copy="{{.Asset.Digest}}" title="{{t "common.copy"}}">{{template "icon" "copy"}}<span class="visually-hidden">{{t "asset.copy-digest"}}</span></button>
 						</div>
 					</div>
 				</div>
@@ -77,7 +77,7 @@ SPDX-License-Identifier: EUPL-1.2
 			<div class="col-lg-6">
 				<div class="card">
 					<div class="card-header">
-						<h3 class="card-title">Use this version</h3>
+						<h3 class="card-title">{{t "asset.use"}}</h3>
 					</div>
 					<div class="card-body">
 						{{template "snippets" .Use}}

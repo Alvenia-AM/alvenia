@@ -643,6 +643,9 @@ type PermissionGrant struct {
 
 // Problem An error, as RFC 9457 describes it.
 type Problem struct {
+	// Code The stable id of a refusal, such as refusal.repository.name-pattern, which the web interface translates; detail is its English text. Absent for an error without one.
+	Code *string `json:"code,omitempty"`
+
 	// Detail What to correct; absent when the server hides the cause.
 	Detail *string `json:"detail,omitempty"`
 	Status int     `json:"status"`
