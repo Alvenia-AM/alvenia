@@ -51,3 +51,17 @@ path = ".github/CLA.md"
 precedence = "override"
 SPDX-FileCopyrightText = "2026 SOBER-IT"
 SPDX-License-Identifier = "CC-BY-4.0"
+
+# The reference files of the Xet specification (https://huggingface.co/datasets/xet-team/xet-spec-reference-files).
+[[annotations]]
+path = "internal/xet/testdata/Electric_Vehicle_Population_Data_20250917.csv.*"
+precedence = "override"
+SPDX-FileCopyrightText = "2025 Hugging Face"
+SPDX-License-Identifier = "Apache-2.0"
+
+# Three chunks of a xorb of model.safetensors, as the Hub serves them (https://huggingface.co/openai-community/gpt2).
+[[annotations]]
+path = "internal/xet/testdata/gpt2-model.safetensors.*"
+precedence = "override"
+SPDX-FileCopyrightText = "2019 OpenAI"
+SPDX-License-Identifier = "MIT"
