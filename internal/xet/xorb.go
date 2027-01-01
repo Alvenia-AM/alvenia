@@ -144,14 +144,14 @@ func WriteXorb(
 	scheme Scheme,
 ) (Hash, []XorbChunk, error) {
 	if scheme > SchemeByteGrouping4LZ4 {
-		return Hash{}, nil, fmt.Errorf("compression scheme %d", scheme)
+		return Hash{}, nil, fmt.Errorf("%w: compression scheme %d", ErrMalformed, scheme)
 	}
 	var xorb []byte
 	total := 0
 	for i, c := range chunks {
 		total += len(c)
 		if len(c) > MaxChunkSize || total > maxXorbData {
-			return Hash{}, nil, fmt.Errorf("chunk %d: a chunk holds at most %d bytes, a xorb %d", i, MaxChunkSize, maxXorbData)
+			return Hash{}, nil, fmt.Errorf("%w: chunk %d: a chunk holds at most %d bytes, a xorb %d", ErrMalformed, i, MaxChunkSize, maxXorbData)
 		}
 		payload, used, err := compress(c, scheme)
 		if err != nil {
@@ -164,7 +164,7 @@ func WriteXorb(
 		return Hash{}, nil, fmt.Errorf("xorb to write: %w", err)
 	}
 	if _, err := w.Write(xorb); err != nil {
-		return Hash{}, nil, err
+		return Hash{}, nil, fmt.Errorf("write xorb %s: %w", hash, err)
 	}
 	return hash, written, nil
 }

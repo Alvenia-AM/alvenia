@@ -40,6 +40,7 @@ func readShard(
 func referenceXorbInfo(
 	t *testing.T,
 ) XorbInfo {
+	t.Helper()
 	x := XorbInfo{Hash: mustParseHash(t, referenceXorbHash)}
 	var offset uint32
 	for _, c := range referenceChunkList(t) {
@@ -74,12 +75,12 @@ func TestTheReferenceUploadShardDescribesTheReferenceFile(t *testing.T) {
 		Xorbs: []XorbInfo{referenceXorbInfo(t)},
 	}
 	if got := readShard(t, referenceUploadShard); !reflect.DeepEqual(got, want) {
-		t.Errorf("ReadShard = %+v, want %+v", got.Files, want.Files)
+		t.Errorf("ReadShard = %+v, want %+v", got, want)
 	}
 	withFooter := readShard(t, referenceShard)
 	want.Expiry = time.Unix(1760478341, 0).UTC()
 	if !reflect.DeepEqual(withFooter, want) {
-		t.Errorf("ReadShard with its footer = %+v, want the same shard expiring at %s", withFooter.Files, want.Expiry)
+		t.Errorf("ReadShard with its footer = %+v, want %+v", withFooter, want)
 	}
 }
 
@@ -142,8 +143,8 @@ func TestWriteShardRefusesWhatReadShardRefuses(t *testing.T) {
 		"a compressed chunk offset": {Xorbs: []XorbInfo{{Hash: Hash{2}, Chunks: []XorbChunkInfo{{Hash: Hash{8}, Size: 10}, {Hash: Hash{9}, Offset: 4, Size: 20}}}}},
 		"a file without term":       {Files: []FileInfo{{Hash: Hash{1}}}},
 	} {
-		if err := WriteShard(&bytes.Buffer{}, s); err == nil {
-			t.Errorf("WriteShard of a shard with %s succeeded", name)
+		if err := WriteShard(&bytes.Buffer{}, s); !errors.Is(err, ErrMalformed) {
+			t.Errorf("WriteShard of a shard with %s = %v, want ErrMalformed", name, err)
 		}
 	}
 }
@@ -151,7 +152,28 @@ func TestWriteShardRefusesWhatReadShardRefuses(t *testing.T) {
 func TestMalformedShardsAreRefused(t *testing.T) {
 	upload := readTestdata(t, referenceUploadShard)
 	withFooter := readTestdata(t, referenceShard)
-	// In the upload shard: the file header at 48, its term at 96, the CAS header at 288, the second chunk at 384.
+	// The entries of the upload shard: its file, its term, its verification, its metadata and a bookend, then the
+	// CAS header and the chunks of the xorb. The four 32-bit fields of an entry follow its hash, as appendEntry
+	// writes them.
+	const (
+		fileHeader     = shardHeaderSize
+		fileTerm       = fileHeader + shardEntrySize
+		casHeader      = fileTerm + 4*shardEntrySize
+		secondChunk    = casHeader + 2*shardEntrySize
+		field1         = len(Hash{})
+		field2         = field1 + 4
+		field3         = field1 + 8
+		field4         = field1 + 12
+		fileTermCount  = fileHeader + field2
+		termStart      = fileTerm + field3
+		termEnd        = fileTerm + field4
+		chunkOffset    = secondChunk + field1
+		casChunkBytes  = casHeader + field3
+		versionAt      = 32
+		footerSizeAt   = 40
+		footerCASAt    = 16
+		footerItselfAt = 192
+	)
 	put32 := func(data []byte, at int, v uint32) []byte {
 		b := bytes.Clone(data)
 		binary.LittleEndian.PutUint32(b[at:], v)
@@ -161,20 +183,20 @@ func TestMalformedShardsAreRefused(t *testing.T) {
 	for name, data := range map[string][]byte{
 		"empty":                             nil,
 		"with another tag":                  put32(upload, 0, 0),
-		"of header version 3":               put32(upload, 32, 3),
-		"with a footer of 100 bytes":        put32(upload, 40, 100),
-		"announcing a footer it has not":    put32(upload, 40, shardFooterSize),
+		"of header version 3":               put32(upload, versionAt, 3),
+		"with a footer of 100 bytes":        put32(upload, footerSizeAt, 100),
+		"announcing a footer it has not":    put32(upload, footerSizeAt, shardFooterSize),
 		"without its last bookend":          upload[:len(upload)-shardEntrySize],
 		"with a trailing byte":              append(bytes.Clone(upload), 0),
-		"with more terms than bytes":        put32(upload, 48+36, 1<<30),
-		"with a file without term":          put32(upload, 48+36, 0),
-		"with an empty term":                put32(upload, 96+40, 796),
-		"with a term past 8192 chunks":      put32(upload, 96+44, MaxXorbChunks+1),
-		"with a compressed chunk offset":    put32(upload, 384+32, 1),
-		"with a wrong total of chunk bytes": put32(upload, 288+40, 1),
+		"with more terms than bytes":        put32(upload, fileTermCount, 1<<30),
+		"with a file without term":          put32(upload, fileTermCount, 0),
+		"with an empty term":                put32(upload, termStart, 796),
+		"with a term past 8192 chunks":      put32(upload, termEnd, MaxXorbChunks+1),
+		"with a compressed chunk offset":    put32(upload, chunkOffset, 1),
+		"with a wrong total of chunk bytes": put32(upload, casChunkBytes, 1),
 		"of footer version 2":               put32(withFooter, footer, 2),
-		"whose footer misplaces the CAS":    put32(withFooter, footer+16, 48),
-		"whose footer misplaces itself":     put32(withFooter, footer+192, 0),
+		"whose footer misplaces the CAS":    put32(withFooter, footer+footerCASAt, shardHeaderSize),
+		"whose footer misplaces itself":     put32(withFooter, footer+footerItselfAt, 0),
 	} {
 		if _, err := ReadShard(data); !errors.Is(err, ErrMalformed) {
 			t.Errorf("ReadShard of a shard %s = %v, want ErrMalformed", name, err)

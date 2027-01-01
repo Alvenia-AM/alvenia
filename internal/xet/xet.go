@@ -30,9 +30,19 @@ type Hash [32]byte
 
 // String gives the hash as the API and the Hub write it: its four words in hexadecimal, each on 16 digits.
 func (h Hash) String() string {
-	r := h.wordSwapped()
-	return hex.EncodeToString(r[:])
+	return string(h.appendString(nil))
 }
+
+// appendString appends the hash as String writes it to b.
+func (h Hash) appendString(
+	b []byte,
+) []byte {
+	r := h.wordSwapped()
+	return hex.AppendEncode(b, r[:])
+}
+
+// hashForm is the only form ParseHash reads, as String writes it.
+const hashForm = "a hash is 64 lowercase hexadecimal characters"
 
 // ParseHash reads a hash written as String writes it.
 func ParseHash(
@@ -40,10 +50,10 @@ func ParseHash(
 ) (Hash, error) {
 	var h Hash
 	if len(s) != 2*len(h) || strings.ToLower(s) != s {
-		return Hash{}, fmt.Errorf("%w: a hash is 64 lowercase hexadecimal characters", ErrMalformed)
+		return Hash{}, fmt.Errorf("%w: %s", ErrMalformed, hashForm)
 	}
 	if _, err := hex.Decode(h[:], []byte(s)); err != nil {
-		return Hash{}, fmt.Errorf("%w: a hash is 64 lowercase hexadecimal characters", ErrMalformed)
+		return Hash{}, fmt.Errorf("%w: %s: %w", ErrMalformed, hashForm, err)
 	}
 	return h.wordSwapped(), nil
 }

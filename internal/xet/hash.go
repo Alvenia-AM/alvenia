@@ -107,6 +107,7 @@ func merkleRoot(
 	}
 	nodes := append([]Chunk(nil), chunks...)
 	for len(nodes) > 1 {
+		// In place: the node a group merges into is written at or behind the first node of the group.
 		merged := nodes[:0]
 		for i := 0; i < len(nodes); {
 			n := groupSize(nodes[i:])
@@ -137,9 +138,10 @@ func mergeNodes(
 	nodes []Chunk,
 ) Chunk {
 	var above Chunk
-	var buf []byte
+	// A line holds a hash's 64 digits, the separator, a size of at most 20 digits and the newline.
+	buf := make([]byte, 0, len(nodes)*88)
 	for _, n := range nodes {
-		buf = append(buf, n.Hash.String()...)
+		buf = n.Hash.appendString(buf)
 		buf = append(buf, " : "...)
 		buf = strconv.AppendUint(buf, n.Size, 10)
 		buf = append(buf, '\n')
