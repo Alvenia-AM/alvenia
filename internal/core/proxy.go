@@ -155,6 +155,51 @@ func (s *Service) download(
 	return s.save(ctx, repo, Upload{Path: path, ContentType: resp.Header.Get("Content-Type")}, body)
 }
 
+// Remote sends a request to the remote of repo, a proxy, or to a host its remote names, such as a storage
+// service, with header: the proxy's credentials go to its remote's host only, a remote blocked after failures in
+// a row is not asked before its retry, and an unreachable remote, or one answering 5xx or 429, counts toward
+// blocking it. The caller closes the response, which is returned whatever its status.
+func (s *Service) Remote(
+	ctx context.Context,
+	repo meta.Repository,
+	method string,
+	address string,
+	header http.Header,
+) (*http.Response, error) {
+	if repo.Type != meta.Proxy {
+		return nil, fmt.Errorf("the remote of %s repository %s: %w", repo.Type, repo.Name, ErrNotFound)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, address, nil)
+	if err != nil {
+		return nil, err
+	}
+	for name, values := range header {
+		req.Header[name] = values
+	}
+	outage, err := s.gate(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	client, err := s.remoteClient(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", UserAgent)
+	resp, err := client.Do(req)
+	var answer error
+	switch {
+	case err != nil:
+		answer = fmt.Errorf("%w: %w: %s %s: %v", ErrRemote, errUnavailable, req.Method, req.URL.Redacted(), err)
+	case resp.StatusCode >= http.StatusInternalServerError || resp.StatusCode == http.StatusTooManyRequests:
+		answer = fmt.Errorf("%w: %w: %s %s: remote answered %s", ErrRemote, errUnavailable, req.Method, req.URL.Redacted(), resp.Status)
+	}
+	s.record(ctx, repo, outage, answer)
+	if err != nil {
+		return nil, answer
+	}
+	return resp, nil
+}
+
 // Forward sends a request the remote of a proxy answers without anything to cache, such as an audit of
 // dependencies, and returns its response for the caller to pass on and close.
 func (s *Service) Forward(

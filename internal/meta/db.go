@@ -753,7 +753,8 @@ func (db *DB) Component(
 	return c, nil
 }
 
-// Stats sums the assets of the given repositories; a blob shared by several assets of a blob store counts once in Stored.
+// Stats sums the assets of the given repositories; a blob shared by several assets of a blob store counts once in
+// Stored, and an asset kept as a Xet file counts the xorbs it reads, each once.
 func (db *DB) Stats(
 	ctx context.Context,
 	repositoryIDs []int64,
@@ -762,9 +763,16 @@ func (db *DB) Stats(
 	err := db.pool.QueryRow(ctx, `WITH held AS (
 			SELECT r.blob_store_id, a.blob_digest, a.size FROM assets a JOIN repositories r ON r.id = a.repository_id
 			WHERE a.repository_id = ANY($1)
+		), stored AS (
+			SELECT b.blob_store_id, b.digest, b.size FROM held h JOIN blobs b ON b.blob_store_id = h.blob_store_id AND b.digest = h.blob_digest
+			UNION
+			SELECT b.blob_store_id, b.digest, b.size FROM held h
+				JOIN xet_files f ON f.blob_store_id = h.blob_store_id AND f.digest = h.blob_digest
+				JOIN xet_file_xorbs fx ON fx.blob_store_id = f.blob_store_id AND fx.file_hash = f.hash
+				JOIN xet_xorbs x ON x.blob_store_id = fx.blob_store_id AND x.hash = fx.xorb_hash
+				JOIN blobs b ON b.blob_store_id = x.blob_store_id AND b.digest = x.blob_digest
 		)
-		SELECT count(*), coalesce(sum(size), 0),
-			(SELECT coalesce(sum(size), 0) FROM (SELECT DISTINCT blob_store_id, blob_digest, size FROM held) d)
+		SELECT count(*), coalesce(sum(size), 0), (SELECT coalesce(sum(size), 0) FROM stored)
 		FROM held`, repositoryIDs).Scan(&s.Assets, &s.Bytes, &s.Stored)
 	if err != nil {
 		return Stats{}, fmt.Errorf("sum assets: %w", err)
@@ -842,11 +850,14 @@ func blobLock(
 // lockBlob takes, until the end of the transaction, the lock on the blob of store $1 and digest $2.
 var lockBlob = `SELECT pg_advisory_xact_lock(` + blobLock("$1::bigint", "$2::text") + `)`
 
-// orphanBlob is, in SQL, a blob b of store $1 that no asset nor upload chunk references and that was not
-// written within grace, $2 seconds.
+// orphanBlob is, in SQL, a blob b of store $1 that no asset, revision, xorb nor upload chunk references and that
+// was not written within grace, $2 seconds.
 const orphanBlob = `b.blob_store_id = $1 AND b.written_at < now() - make_interval(secs => $2)
 	AND NOT EXISTS (SELECT 1 FROM assets a JOIN repositories r ON r.id = a.repository_id
 		WHERE r.blob_store_id = b.blob_store_id AND a.blob_digest = b.digest)
+	AND NOT EXISTS (SELECT 1 FROM revision_files rf JOIN revisions v ON v.id = rf.revision_id JOIN repositories r ON r.id = v.repository_id
+		WHERE r.blob_store_id = b.blob_store_id AND rf.digest = b.digest)
+	AND NOT EXISTS (SELECT 1 FROM xet_xorbs x WHERE x.blob_store_id = b.blob_store_id AND x.blob_digest = b.digest)
 	AND NOT EXISTS (SELECT 1 FROM upload_chunks c WHERE c.blob_store_id = b.blob_store_id AND c.digest = b.digest)`
 
 // ReserveBlob records a blob before its content is stored, so the orphan purge, which spares a blob written
@@ -1186,17 +1197,21 @@ func (db *DB) DeleteUnusedAssets(
 // purgeBatch bounds the blobs one round of the purge locks at once, within PostgreSQL's lock table.
 const purgeBatch = 500
 
-// PurgeOrphanBlobs deletes the blobs of a store that no asset references and that were not written within
+// PurgeOrphanBlobs deletes the blobs of a store that nothing references and that were not written within
 // grace: their content with del, then their record. It holds each blob's lock from the check that it is an
 // orphan until its record is gone, so an upload of the same content, which takes the lock to reserve the blob
 // and to record its asset, waits or stores it again afterwards, never pointing at deleted content. A blob an
 // upload holds is skipped until the next pass. A failure of del stops the purge and keeps that blob recorded.
+// The Xet files and xorbs nothing reads go first, so the blobs of those xorbs go in the same pass.
 func (db *DB) PurgeOrphanBlobs(
 	ctx context.Context,
 	storeID int64,
 	grace time.Duration,
 	del func(blob.Digest) error,
 ) (int, error) {
+	if err := db.purgeOrphanXet(ctx, storeID, grace); err != nil {
+		return 0, err
+	}
 	conn, err := db.pool.Acquire(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("acquire connection: %w", err)

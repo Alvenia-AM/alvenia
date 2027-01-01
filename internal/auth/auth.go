@@ -79,6 +79,8 @@ const (
 	BySession Credential = "session"
 	// ByToken is a token the user issued for a client.
 	ByToken Credential = "token"
+	// ByScopedToken is a short-lived token of one repository, which a client hands a storage service.
+	ByScopedToken Credential = "scoped token"
 )
 
 // Principal is the authenticated caller; the zero value is anonymous.
@@ -97,6 +99,9 @@ type Principal struct {
 	Disabled bool
 	// Locale is the language the user chose for the web interface, empty when they chose none.
 	Locale string
+	// Scope, for a scoped token, is the one repository it reaches, and whether it may write there.
+	Scope      int64
+	ScopeWrite bool
 }
 
 // Service authenticates requests against the users and tokens of the database.
@@ -506,6 +511,9 @@ func (s *Service) Authenticate(
 	}
 	header := r.Header.Get("Authorization")
 	if token, ok := strings.CutPrefix(header, "Bearer "); ok {
+		if strings.HasPrefix(token, ScopedPrefix) {
+			return s.byScopedToken(ctx, token)
+		}
 		return s.byToken(ctx, token)
 	}
 	// Cargo sends its token as the whole header, without a scheme.
@@ -663,13 +671,16 @@ func (s *Service) Authorize(
 	repo meta.Repository,
 	write bool,
 ) error {
-	// A signed path reads that path alone, without credentials.
-	if !write && s.signedRead(r) {
+	// A signed path reads, or takes an upload to, that path alone, without credentials.
+	if (!write && s.signedRead(r)) || (write && s.signedPut(r)) {
 		return nil
 	}
 	p, err := s.Authenticate(r)
 	if err != nil {
 		return err
+	}
+	if !p.reaches(repo.ID, write) {
+		return fmt.Errorf("a scoped token of another repository or mode on %s: %w", repo.Name, core.ErrForbidden)
 	}
 	var access string
 	err = s.pool.QueryRow(r.Context(), `SELECT access FROM (`+accessQuery+`) a WHERE a.id = $3`, p.UserID, p.OrganizationID, repo.ID).Scan(&access)
@@ -698,5 +709,7 @@ func (s *Service) Readable(
 	if err != nil {
 		return nil, fmt.Errorf("list repositories readable by user %d: %w", p.UserID, err)
 	}
-	return ids, nil
+	return slices.DeleteFunc(ids, func(id int64) bool {
+		return !p.reaches(id, false)
+	}), nil
 }
