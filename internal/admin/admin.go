@@ -724,6 +724,8 @@ var starters = map[string]starter{
 	"yum":       {prefix: "yum", remote: "https://dl.rockylinux.org/pub/rocky/9/BaseOS/x86_64/os"},
 	"terraform": {prefix: "terraform", remote: "https://registry.terraform.io"},
 	"alpine":    {prefix: "alpine", remote: "https://dl-cdn.alpinelinux.org/alpine"},
+	// The Hub: its API, the address of each file, and the Xet service it names, the chunks of large files.
+	"huggingface": {prefix: "huggingface", remote: "https://huggingface.co"},
 }
 
 // StarterNames are the repositories a starter set creates for a format.

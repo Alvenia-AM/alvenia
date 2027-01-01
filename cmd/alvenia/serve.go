@@ -23,6 +23,7 @@ import (
 	"github.com/alvenia-am/alvenia/internal/format/cran"
 	"github.com/alvenia-am/alvenia/internal/format/gomod"
 	"github.com/alvenia-am/alvenia/internal/format/helm"
+	"github.com/alvenia-am/alvenia/internal/format/huggingface"
 	"github.com/alvenia-am/alvenia/internal/format/lfs"
 	"github.com/alvenia-am/alvenia/internal/format/maven"
 	"github.com/alvenia-am/alvenia/internal/format/npm"
@@ -92,6 +93,7 @@ func serveListener(
 		helm.Format{},
 		gomod.Format{},
 		lfs.Format{},
+		huggingface.Format{},
 		cran.Format{},
 		conda.Format{},
 		composer.Format{},

@@ -95,7 +95,7 @@ func formatIcon(
 		return "diamond"
 	case "swift":
 		return "brand-swift"
-	case "conda", "conan", "apt", "yum", "terraform", "alpine":
+	case "conda", "conan", "apt", "yum", "terraform", "alpine", "huggingface":
 		return "package"
 	default:
 		return "file"
@@ -318,6 +318,14 @@ func clientSetup(
 			{TitleID: "setup.title.shell", Code: "sudo chmod 600 /etc/yum.repos.d/alvenia.repo"},
 		}
 		s.Publish = []snippet{{TitleID: "setup.title.shell", Code: "curl -u me --upload-file mypkg-1.0-1.x86_64.rpm " + shellArg(url+"mypkg-1.0-1.x86_64.rpm")}}
+	case "huggingface":
+		// huggingface_hub, and the libraries on it, read the endpoint and the token from the environment.
+		env := "export HF_ENDPOINT=" + shellArg(strings.TrimSuffix(url, "/")) + "\nexport HF_TOKEN=alv_...\n"
+		s.Install = []snippet{
+			{TitleID: "setup.title.shell", Code: env + "hf download acme/llm"},
+			{Title: "Python", Code: "from huggingface_hub import snapshot_download\nsnapshot_download(\"acme/llm\")"},
+		}
+		s.Publish = []snippet{{TitleID: "setup.title.shell", Code: env + "hf upload acme/llm ./model"}}
 	case "swift":
 		s.Install = []snippet{
 			{TitleID: "setup.title.shell", Code: "swift package-registry set " + shellArg(url) + "\nswift package-registry login " + shellArg(url) + " --username me --token alv_..."},
@@ -515,6 +523,7 @@ func guideFormats(
 		{"terraform", "Terraform and OpenTofu"},
 		{"alpine", "Alpine and apk"},
 		{"swift", "Swift Package Manager"},
+		{"huggingface", "Hugging Face"},
 		{"raw", "Raw files"},
 	}
 	// The repositories of the examples of a format without public registry, hence without quick start.
