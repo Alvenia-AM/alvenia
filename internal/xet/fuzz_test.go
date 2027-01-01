@@ -34,11 +34,18 @@ func FuzzReadXorb(f *testing.F) {
 		}
 		var end, pos int
 		for i, c := range chunks {
-			if int(c.Offset) != end || pos+int(c.Size) > out.Len() || ChunkHash(out.Bytes()[pos:pos+int(c.Size)]) != c.Hash {
-				t.Fatalf("chunk %d = %+v does not follow at %d or does not decode to its hash", i, c, end)
+			size := int(c.Size)
+			if int(c.Offset) != end {
+				t.Fatalf("chunk %d = %+v starts at %d, want %d", i, c, c.Offset, end)
+			}
+			if pos+size > out.Len() {
+				t.Fatalf("chunk %d = %+v ends past the %d bytes decoded", i, c, out.Len())
+			}
+			if ChunkHash(out.Bytes()[pos:pos+size]) != c.Hash {
+				t.Fatalf("chunk %d = %+v does not decode to its hash", i, c)
 			}
 			end += int(c.Length)
-			pos += int(c.Size)
+			pos += size
 		}
 		if end != len(data) || pos != out.Len() {
 			t.Fatalf("the chunks cover %d of %d bytes and decode to %d of %d", end, len(data), pos, out.Len())

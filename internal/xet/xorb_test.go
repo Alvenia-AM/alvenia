@@ -32,7 +32,7 @@ func TestTheChunksOfAHubXorbDecodeWhateverTheirScheme(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Decoded and hashed so, the 8564 chunks of the whole file made the X-Xet-Hash the Hub serves for it.
+	// Three chunks of a xorb the Hub serves, of the three schemes.
 	want := []struct {
 		hash   string
 		size   uint32
@@ -48,8 +48,18 @@ func TestTheChunksOfAHubXorbDecodeWhateverTheirScheme(t *testing.T) {
 	var tree []Chunk
 	var offset uint32
 	for i, c := range chunks {
-		if scheme := Scheme(data[c.Offset+4]); scheme != want[i].scheme || c.Hash.String() != want[i].hash || c.Size != want[i].size || c.Offset != offset {
-			t.Errorf("chunk %d = %s of %d bytes at %d with scheme %d, want %s of %d bytes at %d with scheme %d", i, c.Hash, c.Size, c.Offset, scheme, want[i].hash, want[i].size, offset, want[i].scheme)
+		if c.Offset != offset {
+			t.Fatalf("chunk %d at %d, want %d", i, c.Offset, offset)
+		}
+		// Its header within the xorb, to read its scheme.
+		if int(c.Offset)+chunkHeaderSize > len(data) {
+			t.Fatalf("chunk %d at %d: its header ends past the %d bytes of the xorb", i, c.Offset, len(data))
+		}
+		if scheme := Scheme(data[c.Offset+4]); scheme != want[i].scheme {
+			t.Errorf("chunk %d of scheme %d, want %d", i, scheme, want[i].scheme)
+		}
+		if c.Hash.String() != want[i].hash || c.Size != want[i].size {
+			t.Errorf("chunk %d = %s of %d bytes, want %s of %d bytes", i, c.Hash, c.Size, want[i].hash, want[i].size)
 		}
 		offset += c.Length
 		tree = append(tree, Chunk{Hash: mustParseHash(t, want[i].hash), Size: uint64(want[i].size)})
@@ -160,13 +170,13 @@ func TestWriteXorbRefusesWhatReadXorbRefuses(t *testing.T) {
 		"no chunk":                   nil,
 		"a chunk above 128 KiB":      {make([]byte, MaxChunkSize+1)},
 		"more chunks than allowed":   slices.Repeat([][]byte{nil}, MaxXorbChunks+1),
-		"more than 64 MiB of chunks": slices.Repeat([][]byte{chunk}, 64<<20/MaxChunkSize+1),
+		"more than 64 MiB of chunks": slices.Repeat([][]byte{chunk}, maxXorbData/MaxChunkSize+1),
 	} {
-		if _, _, err := WriteXorb(io.Discard, chunks, SchemeLZ4); err == nil {
-			t.Errorf("WriteXorb of %s succeeded", name)
+		if _, _, err := WriteXorb(io.Discard, chunks, SchemeLZ4); !errors.Is(err, ErrMalformed) {
+			t.Errorf("WriteXorb of %s = %v, want ErrMalformed", name, err)
 		}
 	}
-	if _, _, err := WriteXorb(io.Discard, [][]byte{chunk}, SchemeByteGrouping4LZ4+1); err == nil {
-		t.Error("WriteXorb with an unknown scheme succeeded")
+	if _, _, err := WriteXorb(io.Discard, [][]byte{chunk}, SchemeByteGrouping4LZ4+1); !errors.Is(err, ErrMalformed) {
+		t.Errorf("WriteXorb with an unknown scheme = %v, want ErrMalformed", err)
 	}
 }

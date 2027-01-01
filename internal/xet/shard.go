@@ -78,8 +78,14 @@ type XorbChunkInfo struct {
 func ReadShard(
 	data []byte,
 ) (Shard, error) {
-	if len(data) < shardHeaderSize || !bytes.Equal(data[:32], shardTag[:]) || binary.LittleEndian.Uint64(data[32:]) != shardHeaderVersion {
-		return Shard{}, fmt.Errorf("%w: not a shard of version %d", ErrMalformed, shardHeaderVersion)
+	if len(data) < shardHeaderSize {
+		return Shard{}, fmt.Errorf("%w: a shard of %d bytes, shorter than its header", ErrMalformed, len(data))
+	}
+	if !bytes.Equal(data[:32], shardTag[:]) {
+		return Shard{}, fmt.Errorf("%w: no shard tag", ErrMalformed)
+	}
+	if v := binary.LittleEndian.Uint64(data[32:]); v != shardHeaderVersion {
+		return Shard{}, fmt.Errorf("%w: a shard of version %d, not %d", ErrMalformed, v, shardHeaderVersion)
 	}
 	r := shardReader{data: data, offset: shardHeaderSize}
 	footer := binary.LittleEndian.Uint64(data[40:])
@@ -104,25 +110,40 @@ func ReadShard(
 		}
 		return s, nil
 	}
-	if err := s.readFooter(data[len(r.data):], casOffset, len(r.data)); err != nil {
+	if err = s.readFooter(data[len(r.data):], casOffset, len(r.data)); err != nil {
 		return Shard{}, err
 	}
 	return s, nil
 }
 
 // WriteShard writes s with its footer, as a shard that answers a global deduplication query, or as a fixture.
-// It refuses what ReadShard refuses.
+// It refuses what ReadShard refuses, with ErrMalformed.
 func WriteShard(
 	w io.Writer,
 	s Shard,
 ) error {
-	b := binary.LittleEndian.AppendUint64(append([]byte(nil), shardTag[:]...), shardHeaderVersion)
+	// Its entries, two bookends counted, between the header and the footer.
+	entries := 2
+	for _, f := range s.Files {
+		entries += 1 + len(f.Terms) + len(f.Verification)
+		if f.SHA256 != nil {
+			entries++
+		}
+	}
+	for _, x := range s.Xorbs {
+		entries += 1 + len(x.Chunks)
+	}
+	b := make([]byte, 0, shardHeaderSize+entries*shardEntrySize+shardFooterSize)
+	b = binary.LittleEndian.AppendUint64(append(b, shardTag[:]...), shardHeaderVersion)
 	b = binary.LittleEndian.AppendUint64(b, shardFooterSize)
 	var materialized, stored, storedOnDisk uint64
 	for _, f := range s.Files {
 		terms := len(f.Terms)
-		if terms > math.MaxUint32 || len(f.Verification) != 0 && len(f.Verification) != terms {
-			return fmt.Errorf("file %s: %d verification hashes for %d terms", f.Hash, len(f.Verification), terms)
+		if int64(terms) > math.MaxUint32 {
+			return fmt.Errorf("%w: file %s: %d terms, above %d", ErrMalformed, f.Hash, terms, uint32(math.MaxUint32))
+		}
+		if len(f.Verification) != 0 && len(f.Verification) != terms {
+			return fmt.Errorf("%w: file %s: %d verification hashes for %d terms", ErrMalformed, f.Hash, len(f.Verification), terms)
 		}
 		var flags uint32
 		if len(f.Verification) != 0 {
@@ -148,7 +169,7 @@ func WriteShard(
 	for _, x := range s.Xorbs {
 		n := len(x.Chunks)
 		if n > MaxXorbChunks {
-			return fmt.Errorf("xorb %s: %d chunks, above %d", x.Hash, n, MaxXorbChunks)
+			return fmt.Errorf("%w: xorb %s: %d chunks, above %d", ErrMalformed, x.Hash, n, MaxXorbChunks)
 		}
 		var inCAS uint32
 		for _, c := range x.Chunks {
