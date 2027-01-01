@@ -37,18 +37,18 @@ type scopedClaims struct {
 
 // ScopedToken returns, for the caller of r, a token that reaches repo alone, for writes when write is set, and
 // when it expires: what a client hands a storage service of this instance, as the Xet protocol has it. The
-// caller must have that access now; the token never opens more than the caller's rights when it is used. It
-// implements core.ScopedIssuer.
+// caller must have that access now; the token never opens more than the caller's rights when it is used. A
+// scoped token asking for another is refused, so none outlives its hour. It implements core.ScopedIssuer.
 func (s *Service) ScopedToken(
 	r *http.Request,
 	repo meta.Repository,
 	write bool,
 ) (string, time.Time, error) {
-	if err := s.Authorize(r, repo, write); err != nil {
-		return "", time.Time{}, err
-	}
 	p, err := s.Authenticate(r)
 	if err != nil {
+		return "", time.Time{}, err
+	}
+	if err := s.authorize(r.Context(), p, repo, write); err != nil {
 		return "", time.Time{}, err
 	}
 	token, expires := s.issueScoped(p, repo.ID, write)
@@ -81,9 +81,8 @@ func (s *Service) byScopedToken(
 	if !ok || err != nil || len(payload) != binary.Size(claims) {
 		return Principal{}, fmt.Errorf("malformed scoped token: %w", core.ErrUnauthenticated)
 	}
-	if _, err := binary.Decode(payload, binary.BigEndian, &claims); err != nil {
-		return Principal{}, fmt.Errorf("malformed scoped token: %w", core.ErrUnauthenticated)
-	}
+	// A payload of the struct's size always decodes.
+	_, _ = binary.Decode(payload, binary.BigEndian, &claims)
 	mac, err := base64.RawURLEncoding.DecodeString(signature)
 	if err != nil || !s.signed(scopedToken, string(payload), mac) {
 		return Principal{}, fmt.Errorf("scoped token of a wrong signature: %w", core.ErrUnauthenticated)
@@ -125,7 +124,7 @@ func (s *Service) CallerName(
 func (s *Service) ReadableBy(
 	r *http.Request,
 ) ([]int64, error) {
-	p, err := s.Authenticate(r)
+	p, err := s.authenticate(r)
 	if err != nil {
 		return nil, err
 	}
