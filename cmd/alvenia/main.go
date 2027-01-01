@@ -41,7 +41,9 @@ var version = "dev"
 const usage = `usage: alvenia <command>
 
 commands:
-  create-admin <username>  create an administrator, its password read from stdin
+  create-admin [--password-file <path>] [--if-none] <username>
+                           create an administrator, its password read from the file or stdin; with
+                           --if-none, only while no platform administrator exists
   healthcheck              exit 0 when the local server or worker answers /healthz
   key-status               report the keys in use, the key files that no longer serve, and the keys due
   migrate --pre|--post     apply the pre-migrations, before a rollout, or the post-migrations, after it
@@ -86,14 +88,19 @@ func run(
 		}
 		return exitOK
 	case cmdServe, cmdMigrate, cmdCreateAdmin, cmdWorker, cmdHealthcheck, cmdRotateKeys, cmdKeyStatus:
-		if args[0] == cmdCreateAdmin && len(args) != 2 {
-			writeUsage(stderr, "create-admin takes the username\n\n")
-			return exitUsage
+		options := args[1:]
+		var admin adminRequest
+		if args[0] == cmdCreateAdmin {
+			var err error
+			if admin, err = parseAdminRequest(options); err != nil {
+				writeUsage(stderr, err.Error()+"\n\n")
+				return exitUsage
+			}
 		}
 		var phase migration
 		if args[0] == cmdMigrate {
-			if len(args) == 2 {
-				phase = migrationPhases[args[1]]
+			if len(options) == 1 {
+				phase = migrationPhases[options[0]]
 			}
 			if phase == nil {
 				writeUsage(stderr, "migrate takes --pre or --post\n\n")
@@ -115,7 +122,7 @@ func run(
 			cmdRotateKeys:  rotateKeys,
 			cmdKeyStatus:   keyStatus,
 			cmdCreateAdmin: func(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
-				return createAdmin(ctx, cfg, logger, args[1], stdin)
+				return createAdmin(ctx, cfg, logger, admin, stdin)
 			},
 		}
 		if err := commands[args[0]](ctx, cfg, logger); err != nil {

@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/alvenia-am/alvenia/internal/core"
@@ -135,19 +136,96 @@ func (s *Service) CreateUser(
 	password string,
 	admin bool,
 ) (int64, error) {
-	if username == "" || password == "" {
-		return 0, errors.New("username and password are required")
-	}
-	hash, err := HashPassword(password)
+	hash, err := validatedHash(username, password)
 	if err != nil {
 		return 0, err
 	}
-	row, err := meta.SealNewUser(ctx, s.pool, s.keys, username)
+	return s.createUser(ctx, s.pool, username, hash, admin)
+}
+
+// validatedHash checks that a new user has a name and a password, and returns the hash of the password.
+func validatedHash(
+	username string,
+	password string,
+) (string, error) {
+	if username == "" || password == "" {
+		return "", errors.New("username and password are required")
+	}
+	return HashPassword(password)
+}
+
+// administratorLock is the advisory lock key taken by each run of CreateAdministrator, one at a time: two runs with
+// ifNone, as two replicas of a Job, cannot both find the platform without an administrator.
+const administratorLock = 0x61646d6e // "admn"
+
+// CreateAdministrator adds a platform administrator who administers the organization org too, in one transaction
+// so that no failure leaves one without the other, and returns its id and true. With ifNone, it adds nothing while
+// a platform administrator exists, whatever their name, and returns false.
+func (s *Service) CreateAdministrator(
+	ctx context.Context,
+	username string,
+	password string,
+	org int64,
+	ifNone bool,
+) (int64, bool, error) {
+	// Hashed before the lock, which it would hold for the time of the hash.
+	hash, err := validatedHash(username, password)
+	if err != nil {
+		return 0, false, err
+	}
+	var id int64
+	created := false
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, administratorLock); err != nil {
+			return fmt.Errorf("lock the creation of administrators: %w", err)
+		}
+		if ifNone {
+			var exists bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE platform_admin)`).Scan(&exists); err != nil {
+				return fmt.Errorf("read the platform administrators: %w", err)
+			}
+			if exists {
+				return nil
+			}
+		}
+		newID, createErr := s.createUser(ctx, tx, username, hash, true)
+		if createErr != nil {
+			return createErr
+		}
+		id = newID
+		if _, err := tx.Exec(ctx, `INSERT INTO memberships (user_id, organization_id, role) VALUES ($1, $2, $3)`, id, org, meta.OrgAdmin); err != nil {
+			return fmt.Errorf("make user %d administrator of organization %d: %w", id, org, err)
+		}
+		created = true
+		return nil
+	})
+	if err != nil {
+		return 0, false, err
+	}
+	return id, created, nil
+}
+
+// querier is a pool or a transaction.
+type querier interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// createUser adds a user of password hash through q, administrator of the platform when admin is set, and returns
+// its id.
+func (s *Service) createUser(
+	ctx context.Context,
+	q querier,
+	username string,
+	hash string,
+	admin bool,
+) (int64, error) {
+	row, err := meta.SealNewUser(ctx, q, s.keys, username)
 	if err != nil {
 		return 0, err
 	}
 	// While a new index key is being rolled out, the name may be indexed under an older one: Taken covers both.
-	tag, err := s.pool.Exec(ctx, `INSERT INTO users (`+meta.UserNameInsertColumns+`, password_hash, platform_admin)
+	tag, err := q.Exec(ctx, `INSERT INTO users (`+meta.UserNameInsertColumns+`, password_hash, platform_admin)
 		OVERRIDING SYSTEM VALUE SELECT $1, $2, $3, $4, $5, $6, $7, $8
 		WHERE NOT EXISTS (SELECT 1 FROM users WHERE username_index = ANY($9))`, append(row.Values(), hash, admin, row.Taken)...)
 	if err != nil {

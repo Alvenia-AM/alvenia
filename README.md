@@ -50,6 +50,8 @@ docker run --rm -v "$PWD/keys:/etc/alvenia/keys:ro" -e ALVENIA_DATABASE_URL=post
 echo 'a-long-admin-password' | docker run --rm -i -v "$PWD/keys:/etc/alvenia/keys:ro" -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia alvenia create-admin admin
 ```
 
+`create-admin --password-file <path>` reads the password from a file instead, such as a mounted secret, and `--if-none` creates the administrator only while the platform has none, exiting 0 otherwise: what a Kubernetes Job running at each install and upgrade needs.
+
 ```sh
 docker run -d -p 8081:8081 -v "$PWD/keys:/etc/alvenia/keys:ro" -e ALVENIA_DATABASE_URL=postgres://alvenia:secret@db:5432/alvenia alvenia
 ```
@@ -61,7 +63,7 @@ docker run -d -v "$PWD/keys:/etc/alvenia/keys:ro" -e ALVENIA_DATABASE_URL=postgr
 | Command        | Role                                                              |
 |----------------|-------------------------------------------------------------------|
 | `migrate`      | `--pre` before a rollout, `--post` after it; see Upgrading below  |
-| `create-admin` | creates a platform administrator, the password read from stdin    |
+| `create-admin` | creates a platform administrator, the password from stdin or file |
 | `serve`        | serves the repositories, the API and the web interface            |
 | `worker`       | runs the cleanup passes, answering `/healthz` on `ALVENIA_LISTEN` |
 | `rotate-keys`  | renews every key now, under the newest key files of the folder    |
