@@ -87,7 +87,10 @@ func (s *Service) Router() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		org, after, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, RoutePrefix), "/")
 		name, rest, _ := strings.Cut(after, "/")
-		s.Dispatch(w, r, org, name, rest, "")
+		// The rest as the client escaped it too, for a format reading a %2F inside a segment.
+		_, escapedAfter, _ := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), RoutePrefix), "/")
+		_, escapedRest, _ := strings.Cut(escapedAfter, "/")
+		s.dispatch(w, r, org, name, rest, escapedRest, "")
 	})
 }
 
@@ -100,6 +103,20 @@ func (s *Service) Dispatch(
 	org string,
 	name string,
 	rest string,
+	format string,
+) {
+	s.dispatch(w, r, org, name, rest, "", format)
+}
+
+// dispatch is Dispatch with the rest also as the client escaped it, when known, which the format then reads in
+// the request's escaped path.
+func (s *Service) dispatch(
+	w http.ResponseWriter,
+	r *http.Request,
+	org string,
+	name string,
+	rest string,
+	escapedRest string,
 	format string,
 ) {
 	repo, err := s.repositoryAt(r.Context(), org, name, format)
@@ -118,7 +135,12 @@ func (s *Service) Dispatch(
 	}
 	r2 := r.Clone(r.Context())
 	r2.URL.Path = "/" + rest
-	r2.URL.RawPath = ""
+	// Kept only when it escapes the same path: EscapedPath ignores any other.
+	if escapedRest != "" {
+		r2.URL.RawPath = "/" + escapedRest
+	} else {
+		r2.URL.RawPath = ""
+	}
 	write := r.Method != http.MethodGet && r.Method != http.MethodHead
 	// Every body is bounded, a reading POST's too.
 	if write {

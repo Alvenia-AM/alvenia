@@ -22,23 +22,32 @@ const SignedTTL = 10 * time.Minute
 func (s *Service) SignPath(
 	path string,
 ) url.Values {
-	expires := strconv.FormatInt(s.now().Add(SignedTTL).Unix(), 10)
-	_, mac := s.keys.Index(signedPath, path+"\n"+expires)
-	return url.Values{"expires": {expires}, "signature": {hex.EncodeToString(mac)}}
+	q, _ := s.sign(signedPath, path)
+	return q
 }
 
 // signedUpload is what the MAC of a path signed for an upload is computed over, apart from a read's.
 const signedUpload = "signed upload"
 
 // SignUpload returns the query that lets a client PUT to the path, as a request gives it, without credentials
-// for SignedTTL: the upload address a Git LFS batch hands a client that sends none with its upload, whose
-// content must then hash to what the path names. It implements core.UploadSigner.
+// for SignedTTL, and its expiry, to the second, as the query carries it: the upload address a Git LFS batch hands
+// a client that sends none with its upload, whose content must then hash to what the path names. It implements
+// core.UploadSigner.
 func (s *Service) SignUpload(
 	path string,
-) url.Values {
-	expires := strconv.FormatInt(s.now().Add(SignedTTL).Unix(), 10)
-	_, mac := s.keys.Index(signedUpload, path+"\n"+expires)
-	return url.Values{"expires": {expires}, "signature": {hex.EncodeToString(mac)}}
+) (url.Values, time.Time) {
+	return s.sign(signedUpload, path)
+}
+
+// sign returns the query signing path for what until SignedTTL from now, and that moment.
+func (s *Service) sign(
+	what string,
+	path string,
+) (url.Values, time.Time) {
+	expires := s.now().Add(SignedTTL).Truncate(time.Second)
+	stamp := strconv.FormatInt(expires.Unix(), 10)
+	_, mac := s.keys.Index(what, path+"\n"+stamp)
+	return url.Values{"expires": {stamp}, "signature": {hex.EncodeToString(mac)}}, expires
 }
 
 // signedRead reports whether r reads, with a signature still valid, the path that was signed; any index key

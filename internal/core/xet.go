@@ -28,6 +28,9 @@ const dedupValidity = 24 * time.Hour
 // maxShard bounds a shard a client uploads: its files and xorbs, far above what one upload describes.
 const maxShard = 64 << 20
 
+// maxDedupXorbs bounds the xorbs a deduplication query describes, each of which costs a read of its chunks.
+const maxDedupXorbs = 4
+
 func metaHash(
 	h xet.Hash,
 ) meta.XetHash {
@@ -112,7 +115,18 @@ func (s *Service) RecordXetFile(
 	hash xet.Hash,
 	terms []meta.XetTerm,
 ) (meta.XetFile, error) {
-	return s.recordXetFile(ctx, repo, hash, terms, nil)
+	xorbs, err := s.termXorbs(ctx, repo, terms)
+	if err != nil {
+		return meta.XetFile{}, err
+	}
+	f, err := s.checkXetFile(ctx, repo, xorbs, hash, terms, nil)
+	if err != nil {
+		return meta.XetFile{}, err
+	}
+	if err := s.db.SaveXetFiles(ctx, repo.BlobStoreID, []meta.NewXetFile{f}); err != nil {
+		return meta.XetFile{}, err
+	}
+	return f.XetFile, nil
 }
 
 // PutShard records the files a shard a client uploads describes, as received by repo, each once the xorbs it
@@ -136,84 +150,89 @@ func (s *Service) PutShard(
 	if err != nil {
 		return err
 	}
-	for _, f := range shard.Files {
-		terms := make([]meta.XetTerm, len(f.Terms))
-		for i, t := range f.Terms {
-			terms[i] = meta.XetTerm{Xorb: metaHash(t.Xorb), Start: t.Start, End: t.End, Size: t.Size}
+	terms := make([][]meta.XetTerm, len(shard.Files))
+	var all []meta.XetTerm
+	for i, f := range shard.Files {
+		// Before anything is read: checkXetFile reads one verification hash per term.
+		if len(f.Verification) != len(f.Terms) {
+			return fmt.Errorf("%w: file %s carries %d verification hashes for %d terms", ErrMalformed, f.Hash, len(f.Verification), len(f.Terms))
 		}
-		if len(f.Verification) != len(terms) {
-			return fmt.Errorf("%w: file %s carries %d verification hashes for %d terms", ErrMalformed, f.Hash, len(f.Verification), len(terms))
+		terms[i] = make([]meta.XetTerm, len(f.Terms))
+		for j, t := range f.Terms {
+			terms[i][j] = meta.XetTerm{Xorb: metaHash(t.Xorb), Start: t.Start, End: t.End, Size: t.Size}
 		}
-		recorded, err := s.recordXetFile(ctx, repo, f.Hash, terms, f.Verification)
-		if err != nil {
+		all = append(all, terms[i]...)
+	}
+	xorbs, err := s.termXorbs(ctx, repo, all)
+	if err != nil {
+		return err
+	}
+	files := make([]meta.NewXetFile, len(shard.Files))
+	digests := make([]blob.Digest, len(shard.Files))
+	for i, f := range shard.Files {
+		if files[i], err = s.checkXetFile(ctx, repo, xorbs, f.Hash, terms[i], f.Verification); err != nil {
 			return fmt.Errorf("file %s: %w", f.Hash, err)
 		}
-		if err := s.db.RecordUpload(ctx, repo.ID, recorded.Digest); err != nil {
-			return err
-		}
+		digests[i] = files[i].Digest
 	}
-	return nil
+	if err := s.db.SaveXetFiles(ctx, repo.BlobStoreID, files); err != nil {
+		return err
+	}
+	return s.db.RecordUploads(ctx, repo.ID, digests)
 }
 
-// recordXetFile checks the Xet file hash its terms describe against the xorbs the blob store of repo holds, and
-// records it with the SHA-256 of its content, read back; verification, when given, holds one hash per term.
-func (s *Service) recordXetFile(
+// checkXetFile checks the Xet file hash its terms describe against xorbs, of the blob store of repo, and returns
+// it with the SHA-256 of its content, read back; verification, when given, holds one hash per term.
+func (s *Service) checkXetFile(
 	ctx context.Context,
 	repo meta.Repository,
+	xorbs map[meta.XetHash]meta.Xorb,
 	hash xet.Hash,
 	terms []meta.XetTerm,
 	verification []xet.Hash,
-) (meta.XetFile, error) {
-	if len(verification) != 0 && len(verification) != len(terms) {
-		return meta.XetFile{}, fmt.Errorf("%w: %d verification hashes for %d terms", ErrMalformed, len(verification), len(terms))
-	}
-	xorbs, err := s.termXorbs(ctx, repo, terms)
-	if err != nil {
-		return meta.XetFile{}, err
-	}
+) (meta.NewXetFile, error) {
 	var chunks []xet.Chunk
 	var size int64
 	for i, t := range terms {
 		x := xorbs[t.Xorb]
 		if t.Start >= t.End || int(t.End) > len(x.Chunks) {
-			return meta.XetFile{}, fmt.Errorf("%w: chunks %d to %d of a xorb of %d", ErrMalformed, t.Start, t.End, len(x.Chunks))
+			return meta.NewXetFile{}, fmt.Errorf("%w: chunks %d to %d of a xorb of %d", ErrMalformed, t.Start, t.End, len(x.Chunks))
 		}
 		var termSize uint64
 		hashes := make([]xet.Hash, 0, t.End-t.Start)
 		for _, c := range x.Chunks[t.Start:t.End] {
 			h, err := xet.ParseHash(string(c.Hash))
 			if err != nil {
-				return meta.XetFile{}, err
+				return meta.NewXetFile{}, err
 			}
 			chunks = append(chunks, xet.Chunk{Hash: h, Size: uint64(c.Size)})
 			hashes = append(hashes, h)
 			termSize += uint64(c.Size)
 		}
 		if termSize != uint64(t.Size) {
-			return meta.XetFile{}, fmt.Errorf("%w: a term of %d bytes said to be %d", ErrMalformed, termSize, t.Size)
+			return meta.NewXetFile{}, fmt.Errorf("%w: a term of %d bytes said to be %d", ErrMalformed, termSize, t.Size)
 		}
 		if len(verification) != 0 && xet.VerificationHash(hashes) != verification[i] {
-			return meta.XetFile{}, fmt.Errorf("%w: term %d fails its verification", ErrMalformed, i)
+			return meta.NewXetFile{}, fmt.Errorf("%w: term %d fails its verification", ErrMalformed, i)
 		}
 		size += int64(termSize)
 	}
 	if got := xet.FileHash(chunks); got != hash {
-		return meta.XetFile{}, fmt.Errorf("%w: the file hashes to %s, not %s", ErrMalformed, got, hash)
+		return meta.NewXetFile{}, fmt.Errorf("%w: the file hashes to %s, not %s", ErrMalformed, got, hash)
 	}
 	st, err := s.store(ctx, repo.BlobStoreID)
 	if err != nil {
-		return meta.XetFile{}, err
+		return meta.NewXetFile{}, err
 	}
 	sum := sha256.New()
 	if err := writeTerms(ctx, st, xorbs, terms, sum); err != nil {
-		return meta.XetFile{}, err
+		return meta.NewXetFile{}, err
 	}
-	f := meta.XetFile{Hash: metaHash(hash), Digest: blob.Digest(hex.EncodeToString(sum.Sum(nil))), Size: size, Terms: terms}
-	var first meta.XetHash
+	f := meta.NewXetFile{XetFile: meta.XetFile{Hash: metaHash(hash), Digest: blob.Digest(hex.EncodeToString(sum.Sum(nil))), Size: size, Terms: terms}}
 	if len(chunks) > 0 {
-		first = metaHash(chunks[0].Hash)
+		f.First = metaHash(chunks[0].Hash)
 	}
-	return f, s.db.SaveXetFile(ctx, repo.BlobStoreID, f, first)
+	return f, nil
 }
 
 // termXorbs returns the xorbs terms read, by hash, or ErrMissingContent for one the blob store of repo lacks.
@@ -301,7 +320,8 @@ type rangeReader struct {
 	io.Closer
 }
 
-// openRange opens bytes start to end, end excluded, of the blob of digest.
+// openRange opens bytes start to end, end excluded, of the blob of digest: it seeks to start when the blob
+// store's reader can, else reads up to it. Its callers keep start and end within the xorb.
 func openRange(
 	ctx context.Context,
 	st blob.Store,
@@ -313,7 +333,12 @@ func openRange(
 	if err != nil {
 		return nil, err
 	}
-	if _, err := io.CopyN(io.Discard, body, start); err != nil {
+	if seeker, ok := body.(io.Seeker); ok {
+		_, err = seeker.Seek(start, io.SeekStart)
+	} else {
+		_, err = io.CopyN(io.Discard, body, start)
+	}
+	if err != nil {
 		_ = body.Close()
 		return nil, fmt.Errorf("skip to byte %d: %w", start, err)
 	}
@@ -354,25 +379,18 @@ func (s *Service) Reconstruction(
 	if err != nil {
 		return XetReconstruction{}, err
 	}
-	for _, leaf := range leaves {
-		readable, err := s.db.XetFileReadable(ctx, leaf.BlobStoreID, metaHash(hash), []int64{leaf.ID})
-		if err != nil {
-			return XetReconstruction{}, err
-		}
-		if !readable {
-			continue
-		}
-		f, err := s.db.XetFile(ctx, leaf.BlobStoreID, metaHash(hash))
-		if err != nil {
-			return XetReconstruction{}, err
-		}
-		xorbs, err := s.termXorbs(ctx, leaf, f.Terms)
-		if err != nil {
-			return XetReconstruction{}, err
-		}
-		return XetReconstruction{File: f, Xorbs: xorbs, Holder: leaf}, nil
+	i, f, err := s.db.HeldXetFile(ctx, leaves, metaHash(hash))
+	if errors.Is(err, meta.ErrNotFound) {
+		return XetReconstruction{}, fmt.Errorf("the Xet file %s in %s: %w", hash, repo.Name, ErrNotFound)
 	}
-	return XetReconstruction{}, fmt.Errorf("the Xet file %s in %s: %w", hash, repo.Name, ErrNotFound)
+	if err != nil {
+		return XetReconstruction{}, err
+	}
+	xorbs, err := s.termXorbs(ctx, leaves[i], f.Terms)
+	if err != nil {
+		return XetReconstruction{}, err
+	}
+	return XetReconstruction{File: f, Xorbs: xorbs, Holder: leaves[i]}, nil
 }
 
 // OpenXorbRange opens bytes start to end, end excluded, of the xorb of hash the blob store of repo holds, and
@@ -415,7 +433,7 @@ func (s *Service) DedupShard(
 	chunk xet.Hash,
 	readable []int64,
 ) ([]byte, error) {
-	xorbs, err := s.db.DedupXorbs(ctx, repo.BlobStoreID, metaHash(chunk), readable, 4)
+	xorbs, err := s.db.DedupXorbs(ctx, repo.BlobStoreID, metaHash(chunk), readable, maxDedupXorbs)
 	if err != nil {
 		return nil, err
 	}
@@ -424,7 +442,8 @@ func (s *Service) DedupShard(
 	}
 	// Chunk hashes go keyed, never raw: a client finds the chunks it holds, as it computes their keyed hash, and
 	// learns nothing of the others.
-	shard := xet.Shard{Created: time.Now(), Expiry: time.Now().Add(dedupValidity)}
+	now := time.Now()
+	shard := xet.Shard{Created: now, Expiry: now.Add(dedupValidity)}
 	if _, err := rand.Read(shard.Key[:]); err != nil {
 		return nil, err
 	}

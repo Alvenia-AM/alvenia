@@ -30,10 +30,12 @@ type fakeHub struct {
 	file    xet.Hash
 	down    atomic.Bool
 	// lie lists the model's SHA-256 as another's.
-	lie   bool
-	mu    sync.Mutex
-	hits  map[string]int
-	xorbs int
+	lie bool
+	// elsewhere links the tree's next page on another host; inverted reads the model's chunks backwards.
+	elsewhere, inverted bool
+	mu                  sync.Mutex
+	hits                map[string]int
+	xorbs               int
 }
 
 func newFakeHub(
@@ -49,8 +51,13 @@ func newFakeHub(
 	h := &fakeHub{content: append(append([]byte(nil), parts[1]...), parts[2]...), hits: map[string]int{}}
 	h.file = xet.FileHash([]xet.Chunk{{Hash: written[1].Hash, Size: uint64(written[1].Size)}, {Hash: written[2].Hash, Size: uint64(written[2].Size)}})
 	xorb := buf.Bytes()
+	// bytesOf is the byte range, end included, of the chunks from to to, end excluded.
+	bytesOf := func(from, to int) (int, int) {
+		return int(written[from].Offset), int(written[to-1].Offset + written[to-1].Length - 1)
+	}
 	span := func(from, to int) string {
-		return fmt.Sprintf("%d-%d", written[from].Offset, written[to-1].Offset+written[to-1].Length-1)
+		start, end := bytesOf(from, to)
+		return fmt.Sprintf("%d-%d", start, end)
 	}
 	h.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
@@ -65,14 +72,18 @@ func newFakeHub(
 			_, _ = fmt.Fprintf(w, `{"branches":[{"name":"main","ref":"refs/heads/main","targetCommit":%q}],"tags":[],"converts":[]}`, hubSHA)
 		case "/acme/llm/resolve/" + hubSHA + "/broken.txt":
 			http.Error(w, "broken", http.StatusInternalServerError)
-		case "/api/models/acme/llm/revision/main", "/api/models/acme/llm/revision/" + hubSHA:
+		case "/api/models/acme/llm/revision/main", "/api/models/acme/llm/revision/" + hubSHA, "/api/models/acme/llm/revision/refs/pr/1":
 			_, _ = fmt.Fprintf(w, `{"id":"acme/llm","sha":%q,"pipeline_tag":"text-generation","siblings":[{"rfilename":"config.json"},{"rfilename":"model.bin"}]}`, hubSHA)
 		case "/api/models/acme/llm/tree/" + hubSHA:
 			if r.URL.Query().Get("cursor") == "" {
 				if r.URL.Query().Get("recursive") != "true" {
 					t.Errorf("the tree asked without recursion: %s", r.URL)
 				}
-				w.Header().Set("Link", "<"+h.srv.URL+r.URL.Path+`?recursive=true&cursor=2>; rel="next"`)
+				next := h.srv.URL
+				if h.elsewhere {
+					next = "http://elsewhere.example"
+				}
+				w.Header().Set("Link", "<"+next+r.URL.Path+`?recursive=true&cursor=2>; rel="next"`)
 				_, _ = fmt.Fprint(w, `[{"type":"file","oid":"1111","size":2,"path":"config.json"},{"type":"file","oid":"3333","size":6,"path":"broken.txt"}]`)
 				return
 			}
@@ -93,7 +104,11 @@ func newFakeHub(
 				http.Error(w, "token", http.StatusUnauthorized)
 				return
 			}
-			_, _ = fmt.Fprintf(w, `{"offset_into_first_range":0,"terms":[{"hash":%q,"unpacked_length":%d,"range":{"start":1,"end":3}}],
+			chunks := `{"start":1,"end":3}`
+			if h.inverted {
+				chunks = `{"start":3,"end":1}`
+			}
+			_, _ = fmt.Fprintf(w, `{"offset_into_first_range":0,"terms":[{"hash":%q,"unpacked_length":%d,"range":`+chunks+`}],
 				"xorbs":{%q:[{"url":%q,"ranges":[{"chunks":{"start":0,"end":1},"bytes":{"start":%d,"end":%d}},{"chunks":{"start":1,"end":3},"bytes":{"start":%d,"end":%d}}]}]}}`,
 				xorbID.String(), len(h.content), xorbID.String(), h.srv.URL+"/xorbs/"+xorbID.String()+"?signed=1",
 				written[0].Offset, written[0].Offset+written[0].Length-1, written[1].Offset, written[2].Offset+written[2].Length-1)
@@ -109,9 +124,12 @@ func newFakeHub(
 			w.Header().Set("Content-Type", "multipart/byteranges; boundary="+mw.Boundary())
 			w.WriteHeader(http.StatusPartialContent)
 			for _, p := range [][2]int{{0, 1}, {1, 3}} {
-				var from, to int
-				_, _ = fmt.Sscanf(span(p[0], p[1]), "%d-%d", &from, &to)
-				part, _ := mw.CreatePart(textproto.MIMEHeader{"Content-Range": {fmt.Sprintf("bytes %d-%d/%d", from, to, len(xorb))}})
+				from, to := bytesOf(p[0], p[1])
+				part, err := mw.CreatePart(textproto.MIMEHeader{"Content-Range": {fmt.Sprintf("bytes %d-%d/%d", from, to, len(xorb))}})
+				if err != nil {
+					t.Errorf("a part of the ranges: %v", err)
+					return
+				}
 				_, _ = part.Write(xorb[from : to+1])
 			}
 			_ = mw.Close()
@@ -131,6 +149,12 @@ func (h *fakeHub) count(
 	return h.hits[path]
 }
 
+func (h *fakeHub) xorbReads() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.xorbs
+}
+
 func newProxy(
 	t *testing.T,
 	hub *fakeHub,
@@ -143,42 +167,53 @@ func newProxy(
 
 const proxyBase = "/repository/default/hub"
 
+// TestAProxyServesTheHubsFilesWholeOrThroughXetAndKeepsThem runs its steps in order, each on what the ones before
+// left the proxy holding.
 func TestAProxyServesTheHubsFilesWholeOrThroughXetAndKeepsThem(t *testing.T) {
 	hub := newFakeHub(t)
 	env := newProxy(t, hub)
-	info := env.Do(t, http.MethodGet, proxyBase+"/api/models/acme/llm/revision/main", nil, nil)
-	if !strings.Contains(info.Body, `"pipeline_tag":"text-generation"`) {
-		t.Errorf("the remote's information on the revision = %s, want it as it is", info.Body)
-	}
-	tree := env.Do(t, http.MethodGet, proxyBase+"/api/models/acme/llm/tree/main", nil, nil)
-	if !strings.Contains(tree.Body, `"path":"config.json"`) || !strings.Contains(tree.Body, `"xetHash":"`+hub.file.String()+`"`) {
-		t.Errorf("tree through the proxy = %s, want both pages", tree.Body)
-	}
-	head := env.Do(t, http.MethodHead, proxyBase+"/acme/llm/resolve/main/model.bin", nil, nil)
-	if head.Header.Get("X-Xet-Hash") != hub.file.String() || head.Header.Get("X-Linked-Etag") != `"`+sum(string(hub.content))+`"` || hub.xorbs != 0 {
-		t.Errorf("HEAD of a large file = %v, after %d xorb reads; want its hashes without fetching it", head.Header, hub.xorbs)
-	}
-	if got := env.Do(t, http.MethodGet, proxyBase+"/acme/llm/resolve/main/config.json", nil, nil); got.Body != "{}" || got.Header.Get("X-Repo-Commit") != hubSHA {
-		t.Errorf("a small file = %d %q %v", got.Status, got.Body, got.Header)
-	}
-	for range 2 {
-		if got := env.Do(t, http.MethodGet, proxyBase+"/acme/llm/resolve/main/model.bin", nil, nil); got.Body != string(hub.content) {
-			t.Fatalf("a Xet file through the proxy = %d, %d bytes, want %d", got.Status, len(got.Body), len(hub.content))
+	t.Run("the remote's answers pass on as they are", func(t *testing.T) {
+		info := env.Do(t, http.MethodGet, proxyBase+"/api/models/acme/llm/revision/main", nil, nil)
+		if !strings.Contains(info.Body, `"pipeline_tag":"text-generation"`) {
+			t.Errorf("the remote's information on the revision = %s, want it as it is", info.Body)
 		}
+		tree := env.Do(t, http.MethodGet, proxyBase+"/api/models/acme/llm/tree/main", nil, nil)
+		if !strings.Contains(tree.Body, `"path":"config.json"`) || !strings.Contains(tree.Body, `"xetHash":"`+hub.file.String()+`"`) {
+			t.Errorf("tree through the proxy = %s, want both pages", tree.Body)
+		}
+	})
+	t.Run("a HEAD fetches nothing", func(t *testing.T) {
+		head := env.Do(t, http.MethodHead, proxyBase+"/acme/llm/resolve/main/model.bin", nil, nil)
+		if head.Header.Get("X-Xet-Hash") != hub.file.String() || head.Header.Get("X-Linked-Etag") != `"`+sum(string(hub.content))+`"` || hub.xorbReads() != 0 {
+			t.Errorf("HEAD of a large file = %v, after %d xorb reads; want its hashes without fetching it", head.Header, hub.xorbReads())
+		}
+	})
+	// The last step reads what this one keeps: it runs only if this one passed.
+	if !t.Run("each file is fetched once", func(t *testing.T) {
+		if got := env.Do(t, http.MethodGet, proxyBase+"/acme/llm/resolve/main/config.json", nil, nil); got.Body != "{}" || got.Header.Get("X-Repo-Commit") != hubSHA {
+			t.Errorf("a small file = %d %q %v", got.Status, got.Body, got.Header)
+		}
+		for range 2 {
+			if got := env.Do(t, http.MethodGet, proxyBase+"/acme/llm/resolve/main/model.bin", nil, nil); got.Body != string(hub.content) {
+				t.Fatalf("a Xet file through the proxy = %d, %d bytes, want %d", got.Status, len(got.Body), len(hub.content))
+			}
+		}
+		if hub.xorbReads() != 1 || hub.count("/acme/llm/resolve/"+hubSHA+"/config.json") != 1 {
+			t.Errorf("the remote was read %d times for the xorb and %d for the small file, want once each", hub.xorbReads(), hub.count("/acme/llm/resolve/"+hubSHA+"/config.json"))
+		}
+	}) {
+		return
 	}
-	if hub.xorbs != 1 || hub.count("/acme/llm/resolve/"+hubSHA+"/config.json") != 1 {
-		t.Errorf("the remote was read %d times for the xorb and %d for the small file, want once each", hub.xorbs, hub.count("/acme/llm/resolve/"+hubSHA+"/config.json"))
-	}
-
-	// The Hub down, what the proxy keeps is still served.
-	hub.down.Store(true)
-	if got := env.Do(t, http.MethodGet, proxyBase+"/acme/llm/resolve/"+hubSHA+"/model.bin", nil, nil); got.Body != string(hub.content) {
-		t.Errorf("a kept file while the remote is down = %d", got.Status)
-	}
-	assets, err := env.DB.AssetsUnder(t.Context(), mustRepo(t, env, "hub").ID, "models/acme/llm/")
-	if err != nil || len(assets) != 2 {
-		t.Errorf("the files kept as the proxy's assets = %d, %v; want both, for the pages", len(assets), err)
-	}
+	t.Run("what the proxy keeps is served while the remote is down", func(t *testing.T) {
+		hub.down.Store(true)
+		if got := env.Do(t, http.MethodGet, proxyBase+"/acme/llm/resolve/"+hubSHA+"/model.bin", nil, nil); got.Body != string(hub.content) {
+			t.Errorf("a kept file while the remote is down = %d", got.Status)
+		}
+		assets, err := env.DB.AssetsUnder(t.Context(), mustRepo(t, env, "hub").ID, "models/acme/llm/")
+		if err != nil || len(assets) != 2 {
+			t.Errorf("the files kept as the proxy's assets = %d, %v; want both, for the pages", len(assets), err)
+		}
+	})
 }
 
 func mustRepo(
@@ -219,6 +254,31 @@ func TestAProxyRefusesAFileNotHashingToTheSHA256ItsRemoteLists(t *testing.T) {
 	}
 }
 
+func TestAProxyFollowsTheRemoteOnlyWhereItLeadsWithinTheProtocol(t *testing.T) {
+	t.Run("a next page on another host", func(t *testing.T) {
+		hub := newFakeHub(t)
+		hub.elsewhere = true
+		env := newProxy(t, hub)
+		if r := env.Do(t, http.MethodGet, proxyBase+"/api/models/acme/llm/tree/main", nil, nil); r.Status != http.StatusBadGateway {
+			t.Errorf("a tree whose next page is on another host = %d %s, want 502", r.Status, r.Body)
+		}
+		if n := hub.count("/api/models/acme/llm/tree/" + hubSHA); n != 1 {
+			t.Errorf("the remote's tree asked %d times, want its first page only", n)
+		}
+	})
+	t.Run("a term reading its chunks backwards", func(t *testing.T) {
+		hub := newFakeHub(t)
+		hub.inverted = true
+		env := newProxy(t, hub)
+		if r := env.Do(t, http.MethodGet, proxyBase+"/acme/llm/resolve/main/model.bin", nil, nil); r.Status != http.StatusBadGateway {
+			t.Errorf("a file whose reconstruction reads its chunks backwards = %d, want 502", r.Status)
+		}
+		if n := hub.xorbReads(); n != 0 {
+			t.Errorf("the xorb read %d times, want none", n)
+		}
+	})
+}
+
 func TestAGroupAnswersWithTheFirstRepositoryHoldingTheProject(t *testing.T) {
 	hub := newFakeHub(t)
 	env := newProxy(t, hub)
@@ -250,6 +310,13 @@ func TestAProxyPassesTheHubsAnswersOnAndItsFailuresAsTheClientReadsThem(t *testi
 	}
 	if r := env.Do(t, http.MethodGet, proxyBase+"/api/models/acme/llm/refs", nil, nil); !strings.Contains(r.Body, `"targetCommit":"`+hubSHA+`"`) {
 		t.Errorf("refs through the proxy = %d %s", r.Status, r.Body)
+	}
+	// A revision whose name holds slashes comes escaped, as the client sends it.
+	if r := env.Do(t, http.MethodGet, proxyBase+"/api/models/acme/llm/revision/refs%2Fpr%2F1", nil, nil); !strings.Contains(r.Body, `"sha":"`+hubSHA+`"`) {
+		t.Errorf("information on refs/pr/1 = %d %s", r.Status, r.Body)
+	}
+	if r := env.Do(t, http.MethodGet, proxyBase+"/acme/llm/resolve/refs%2Fpr%2F1/config.json", nil, nil); r.Body != "{}" || r.Header.Get("X-Repo-Commit") != hubSHA {
+		t.Errorf("a file at refs/pr/1 = %d %q", r.Status, r.Body)
 	}
 	paths := env.Do(t, http.MethodPost, proxyBase+"/api/models/acme/llm/paths-info/main", strings.NewReader("paths=model.bin"),
 		http.Header{"Content-Type": {"application/x-www-form-urlencoded"}})

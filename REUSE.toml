@@ -52,14 +52,14 @@ precedence = "override"
 SPDX-FileCopyrightText = "2026 SOBER-IT"
 SPDX-License-Identifier = "CC-BY-4.0"
 
-# The reference files of the Xet specification (https://huggingface.co/datasets/xet-team/xet-spec-reference-files).
+# Chunks and shards of the Xet reference files, Apache-2.0 per their card (https://huggingface.co/datasets/xet-team/xet-spec-reference-files); not the CSV they describe.
 [[annotations]]
 path = "internal/xet/testdata/Electric_Vehicle_Population_Data_20250917.csv.*"
 precedence = "override"
 SPDX-FileCopyrightText = "2025 Hugging Face"
 SPDX-License-Identifier = "Apache-2.0"
 
-# Three chunks of a xorb of model.safetensors, as the Hub serves them (https://huggingface.co/openai-community/gpt2).
+# Three chunks of GPT-2's weights as the Hub serves them, MIT per the model card (https://huggingface.co/openai-community/gpt2), copyright 2019 OpenAI per github.com/openai/gpt-2.
 [[annotations]]
 path = "internal/xet/testdata/gpt2-model.safetensors.*"
 precedence = "override"

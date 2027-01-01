@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/alvenia-am/alvenia/internal/blob"
 	"github.com/alvenia-am/alvenia/internal/core"
@@ -19,10 +20,12 @@ import (
 	"github.com/alvenia-am/alvenia/internal/xet"
 )
 
-// maxCommitLine bounds a line of a commit: a file sent inline, under lfsThreshold, in base64.
-const maxCommitLine = 4 * lfsThreshold
+// maxCommitLine bounds a line of a commit: a file sent inline, under lfsThreshold, in base64, with its path and
+// the JSON around it.
+const maxCommitLine = lfsThreshold*4/3 + 64<<10
 
-// maxPreupload bounds the files asked about at once, as the client asks 256 at a time.
+// maxPreupload bounds the files asked about at once, in a preupload or a Git LFS batch, as the client asks 256
+// at a time.
 const maxPreupload = 1000
 
 var validOID = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -61,16 +64,36 @@ func (h hub) preupload(
 		h.fail(w, r, fmt.Errorf("%w: more than %d files at once", core.ErrBadPath, maxPreupload), "")
 		return
 	}
-	held := map[string]entry{}
-	commitOid := ""
-	if v, err := h.hostedView(r.Context(), route.project, route.rev); err == nil {
-		commitOid = v.hash
-		for _, f := range v.files {
-			held[f.Path] = f
+	// Only the large files asked about are looked up in the branch: a small one goes inline whatever it holds.
+	var large []string
+	for _, f := range body.Files {
+		if f.Size >= lfsThreshold {
+			large = append(large, f.Path)
 		}
-	} else if !errors.Is(err, core.ErrNotFound) {
+	}
+	held := map[string]blob.Digest{}
+	commitOid := ""
+	rev, err := h.svc.Revision(r.Context(), h.repo, route.project.String(), route.rev)
+	if err != nil && !errors.Is(err, core.ErrNotFound) {
 		h.svc.WriteError(w, r, err)
 		return
+	}
+	if err == nil {
+		commitOid = rev.Hash
+	}
+	// A large file the branch holds is named, as the client skips it when unchanged; a small one it holds there
+	// differs from it anyway.
+	if err == nil && len(large) > 0 {
+		files, filesErr := h.svc.RevisionFilesAt(r.Context(), rev, large)
+		if filesErr != nil {
+			h.svc.WriteError(w, r, filesErr)
+			return
+		}
+		for _, f := range files {
+			if f.Size >= lfsThreshold {
+				held[f.Path] = f.Digest
+			}
+		}
 	}
 	type mode struct {
 		Path         string `json:"path"`
@@ -83,9 +106,7 @@ func (h hub) preupload(
 		files[i] = mode{Path: f.Path, UploadMode: "regular"}
 		if f.Size >= lfsThreshold {
 			files[i].UploadMode = "lfs"
-			if e, ok := held[f.Path]; ok && e.LFS != nil {
-				files[i].Oid = e.LFS.Oid
-			}
+			files[i].Oid = string(held[f.Path])
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"files": files, "commitOid": commitOid})
@@ -130,7 +151,12 @@ func (h hub) commit(
 		h.svc.WriteError(w, r, err)
 		return
 	}
-	req := core.CommitRequest{Project: route.project.String(), Branch: route.rev, Create: route.rev == "main", Readable: readable}
+	req := core.CommitRequest{
+		Project:  route.project.String(),
+		Branch:   route.rev,
+		Create:   route.rev == "main",
+		Readable: readable,
+	}
 	if route.rev == "main" {
 		req.Mirror = route.project.mirror()
 	}
@@ -167,7 +193,10 @@ func (h hub) commit(
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"commitUrl": h.endpoint(r) + "/" + route.project.urlPrefix() + "/commit/" + rev.Hash, "commitOid": rev.Hash, "success": true, "pullRequestUrl": nil,
+		"commitUrl":      h.endpoint(r) + "/" + route.project.urlPrefix() + "/commit/" + rev.Hash,
+		"commitOid":      rev.Hash,
+		"success":        true,
+		"pullRequestUrl": nil,
 	})
 }
 
@@ -191,23 +220,23 @@ func (h hub) change(
 		}
 		content, err := base64.StdEncoding.DecodeString(op.Value.Content)
 		if err != nil {
-			return meta.FileChange{}, fmt.Errorf("%w: %s: %v", core.ErrBadPath, path, err)
+			return meta.FileChange{}, fmt.Errorf("%w: %s is not valid base64", core.ErrBadPath, path)
+		}
+		if len(content) >= lfsThreshold {
+			return meta.FileChange{}, fmt.Errorf("%w: %s sent inline, though of %d bytes or more", core.ErrBadPath, path, lfsThreshold)
 		}
 		info, err := h.svc.PutContent(r.Context(), h.repo, bytes.NewReader(content), "")
 		if err != nil {
 			return meta.FileChange{}, err
 		}
-		return meta.FileChange{Path: path, Digest: info.Digest, Size: info.Size}, nil
+		return meta.FileChange{Path: path, Digest: info.Digest}, nil
 	case "lfsFile":
+		// Its size is its content's, which the commit reads once it knows the committer may name it.
 		digest, err := h.uploaded(r, op.Value.Algo, op.Value.Oid)
 		if err != nil {
 			return meta.FileChange{}, fmt.Errorf("%s: %w", path, err)
 		}
-		size, err := h.svc.ContentSize(r.Context(), h.repo, digest)
-		if err != nil {
-			return meta.FileChange{}, fmt.Errorf("%s: %w", path, err)
-		}
-		return meta.FileChange{Path: path, Digest: digest, Size: size}, nil
+		return meta.FileChange{Path: path, Digest: digest}, nil
 	default:
 		return meta.FileChange{}, fmt.Errorf("%w: a commit operation %q", core.ErrBadPath, op.Key)
 	}
@@ -267,6 +296,10 @@ func (h hub) lfsBatch(
 		h.fail(w, r, fmt.Errorf("%w: a batch to %s; downloads go through resolve", core.ErrBadPath, body.Operation), "")
 		return
 	}
+	if len(body.Objects) > maxPreupload {
+		h.fail(w, r, fmt.Errorf("%w: more than %d objects at once", core.ErrBadPath, maxPreupload), "")
+		return
+	}
 	// An object counts as held only when the client may name it in a commit: held elsewhere in the blob store,
 	// it must still be uploaded, or the answer would tell that content exists there.
 	readable, err := h.svc.ReadableBy(r)
@@ -282,19 +315,30 @@ func (h hub) lfsBatch(
 		Error         map[string]any `json:"error,omitempty"`
 	}
 	objects := make([]object, len(body.Objects))
+	digests := make([]blob.Digest, 0, len(body.Objects))
 	for i, o := range body.Objects {
 		objects[i] = object{Oid: o.Oid, Size: o.Size, Authenticated: true}
-		if !validOID.MatchString(o.Oid) {
+		if validOID.MatchString(o.Oid) {
+			digests = append(digests, blob.Digest(o.Oid))
+		} else {
 			objects[i].Error = map[string]any{"code": http.StatusUnprocessableEntity, "message": "not a SHA-256"}
-			continue
 		}
-		held, err := h.svc.Possesses(r.Context(), h.repo, blob.Digest(o.Oid), readable)
-		if err != nil {
+	}
+	var held map[blob.Digest]bool
+	if len(digests) > 0 {
+		if held, err = h.svc.Possessed(r.Context(), h.repo, digests, readable); err != nil {
 			h.svc.WriteError(w, r, err)
 			return
 		}
-		if !held {
-			objects[i].Actions = map[string]any{"upload": map[string]any{"href": h.svc.SignedUploadURL(r, h.repo, lfsObjects+o.Oid), "expires_in": 600}}
+	}
+	for i, o := range body.Objects {
+		if objects[i].Error == nil && !held[blob.Digest(o.Oid)] {
+			href, expires := h.svc.SignedUploadURL(r, h.repo, lfsObjects+o.Oid)
+			upload := map[string]any{"href": href}
+			if !expires.IsZero() {
+				upload["expires_at"] = expires.UTC().Format(time.RFC3339)
+			}
+			objects[i].Actions = map[string]any{"upload": upload}
 		}
 	}
 	w.Header().Set("Content-Type", "application/vnd.git-lfs+json")

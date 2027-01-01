@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/alvenia-am/alvenia/internal/meta"
@@ -176,22 +177,34 @@ func (s *Service) Remote(
 	for name, values := range header {
 		req.Header[name] = values
 	}
-	outage, err := s.gate(ctx, repo)
+	client, err := s.remoteClient(ctx, repo)
 	if err != nil {
 		return nil, err
 	}
-	client, err := s.remoteClient(ctx, repo)
+	outage, err := s.gate(ctx, repo)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", UserAgent)
 	resp, err := client.Do(req)
+	// A signed address keeps its signature, in its query, out of the errors, which the logs and the outage keep.
+	where := *req.URL
+	where.RawQuery = ""
+	if err != nil && ctx.Err() != nil {
+		// The caller gave up: that tells nothing of the remote, which neither fails nor recovers by it.
+		return nil, fmt.Errorf("%w: %s %s: %w", ErrRemote, req.Method, where.Redacted(), ctx.Err())
+	}
 	var answer error
 	switch {
 	case err != nil:
-		answer = fmt.Errorf("%w: %w: %s %s: %v", ErrRemote, errUnavailable, req.Method, req.URL.Redacted(), err)
+		cause := err
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			cause = urlErr.Err
+		}
+		answer = fmt.Errorf("%w: %w: %s %s: %v", ErrRemote, errUnavailable, req.Method, where.Redacted(), cause)
 	case resp.StatusCode >= http.StatusInternalServerError || resp.StatusCode == http.StatusTooManyRequests:
-		answer = fmt.Errorf("%w: %w: %s %s: remote answered %s", ErrRemote, errUnavailable, req.Method, req.URL.Redacted(), resp.Status)
+		answer = fmt.Errorf("%w: %w: %s %s: remote answered %s", ErrRemote, errUnavailable, req.Method, where.Redacted(), resp.Status)
 	}
 	s.record(ctx, repo, outage, answer)
 	if err != nil {

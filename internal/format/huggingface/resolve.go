@@ -41,11 +41,24 @@ func (h hub) resolve(
 	if v.holder.Type == meta.Proxy {
 		digest = e.digest()
 		if digest == "" || r.Method == http.MethodGet {
-			if digest, err = (proxyHub{hub{repo: v.holder, svc: h.svc}}).content(ctx, v, e); err != nil {
+			remote := proxyHub{hub{repo: v.holder, svc: h.svc}}
+			digest, err = remote.content(ctx, v, e)
+			if err != nil {
 				h.fail(w, r, err, "EntryNotFound")
 				return
 			}
 		}
+	}
+	// Opened before the file's headers, so that an error answers without them.
+	var body io.ReadCloser
+	if r.Method == http.MethodGet {
+		if body, err = h.svc.OpenContent(ctx, v.holder, digest); err != nil {
+			h.fail(w, r, err, "EntryNotFound")
+			return
+		}
+		defer func() {
+			_ = body.Close()
+		}()
 	}
 	etag := `"` + string(digest) + `"`
 	w.Header().Set("ETag", etag)
@@ -57,18 +70,8 @@ func (h hub) resolve(
 		w.Header().Set("X-Xet-Hash", e.XetHash)
 		w.Header().Set("Link", "<"+h.endpoint(r)+"/"+apiPath(v.project, "xet-read-token", v.hash)+`>; rel="xet-auth"`)
 	}
-	if r.Method == http.MethodHead {
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	body, err := h.svc.OpenContent(ctx, v.holder, digest)
-	if err != nil {
-		h.fail(w, r, err, "EntryNotFound")
-		return
-	}
-	defer func() {
-		_ = body.Close()
-	}()
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, body)
+	if body != nil {
+		_, _ = io.Copy(w, body)
+	}
 }

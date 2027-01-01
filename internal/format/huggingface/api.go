@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"sort"
@@ -112,7 +113,9 @@ func (h hub) hostedView(
 	if err != nil {
 		return view{}, err
 	}
-	files, err := h.svc.RevisionFiles(ctx, r, "", "", 1<<30)
+	// Every file: a view answers the revision's information, its tree and its paths from the whole list, as a
+	// proxy's does from the tree of its remote.
+	files, err := h.svc.RevisionFiles(ctx, r, "", "", math.MaxInt32)
 	if err != nil {
 		return view{}, err
 	}
@@ -311,7 +314,7 @@ func (h hub) tree(
 		nq := next.Query()
 		nq.Set("cursor", strconv.Itoa(end))
 		next.RawQuery = nq.Encode()
-		w.Header().Set("Link", "<"+h.endpoint(r)+"/"+strings.TrimPrefix(next.Path, "/")+"?"+next.RawQuery+`>; rel="next"`)
+		w.Header().Set("Link", "<"+h.endpoint(r)+"/"+strings.TrimPrefix(next.EscapedPath(), "/")+"?"+next.RawQuery+`>; rel="next"`)
 	}
 	page := list[offset:end]
 	if page == nil {
@@ -515,7 +518,7 @@ func (h hub) createRepo(
 		}
 		namespace = name
 	}
-	if kind == "" || !segment.MatchString(body.Name) || !segment.MatchString(namespace) {
+	if kind == "" || !segment.MatchString(body.Name) || !segment.MatchString(namespace) || reserved[namespace] {
 		h.fail(w, r, fmt.Errorf("%w: a repository %q of type %q", core.ErrBadPath, namespace+"/"+body.Name, body.Type), "")
 		return
 	}

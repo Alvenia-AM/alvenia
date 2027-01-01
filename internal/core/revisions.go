@@ -5,12 +5,13 @@ package core
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-	"sort"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/alvenia-am/alvenia/internal/blob"
@@ -45,12 +46,20 @@ func (s *Service) Commit(
 	repo meta.Repository,
 	req CommitRequest,
 ) (meta.Revision, error) {
-	if repo.Type != meta.Hosted {
-		return meta.Revision{}, fmt.Errorf("commit to %s repository %s: %w", repo.Type, repo.Name, ErrReadOnly)
+	if err := requireHosted(repo, "commit to"); err != nil {
+		return meta.Revision{}, err
 	}
 	rev, err := s.db.CommitRevision(ctx, meta.CommitInput{
-		Repository: repo, Project: req.Project, Branch: req.Branch, Hash: revisionHash(req, time.Now()), Message: req.Message,
-		Parent: req.Parent, Create: req.Create, Changes: req.Changes, Mirror: req.Mirror, Readable: req.Readable,
+		Repository: repo,
+		Project:    req.Project,
+		Branch:     req.Branch,
+		Hash:       revisionHash(req, time.Now()),
+		Message:    req.Message,
+		Parent:     req.Parent,
+		Create:     req.Create,
+		Changes:    req.Changes,
+		Mirror:     req.Mirror,
+		Readable:   req.Readable,
 	})
 	if err != nil {
 		return meta.Revision{}, notFoundOrConflict(err)
@@ -58,30 +67,41 @@ func (s *Service) Commit(
 	return rev, nil
 }
 
-// revisionHash derives the hash of the revision req makes at now.
+// requireHosted returns ErrReadOnly, after action such as "commit to", for a repository other than a hosted one.
+func requireHosted(
+	repo meta.Repository,
+	action string,
+) error {
+	if repo.Type != meta.Hosted {
+		return fmt.Errorf("%s %s repository %s: %w", action, repo.Type, repo.Name, ErrReadOnly)
+	}
+	return nil
+}
+
+// revisionHash derives the hash of the revision req makes at now, from its fields each prefixed with its length.
 func revisionHash(
 	req CommitRequest,
 	now time.Time,
 ) string {
-	h := sha256.New()
+	var b []byte
 	field := func(s string) {
-		_ = binary.Write(h, binary.BigEndian, uint64(len(s)))
-		_, _ = io.WriteString(h, s)
+		b = strconv.AppendInt(b, int64(len(s)), 10)
+		b = append(b, ':')
+		b = append(b, s...)
 	}
 	field(req.Parent)
 	field(req.Message)
-	_ = binary.Write(h, binary.BigEndian, now.UnixNano())
-	changes := append([]meta.FileChange(nil), req.Changes...)
-	sort.Slice(changes, func(i, j int) bool {
-		return changes[i].Path < changes[j].Path
+	field(strconv.FormatInt(now.UnixNano(), 10))
+	changes := slices.SortedFunc(slices.Values(req.Changes), func(a, c meta.FileChange) int {
+		return strings.Compare(a.Path, c.Path)
 	})
 	for _, c := range changes {
 		field(c.Path)
 		field(string(c.Digest))
-		_ = binary.Write(h, binary.BigEndian, c.Size)
-		_ = binary.Write(h, binary.BigEndian, c.Delete || c.DeleteFolder)
+		field(strconv.FormatBool(c.Delete || c.DeleteFolder))
 	}
-	return hex.EncodeToString(h.Sum(nil))[:40]
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])[:40]
 }
 
 // Revision returns the revision of project in repo that rev names: a hash, a branch or a tag.
@@ -138,8 +158,8 @@ func (s *Service) SetRef(
 	name string,
 	hash string,
 ) error {
-	if repo.Type != meta.Hosted {
-		return fmt.Errorf("change the refs of %s repository %s: %w", repo.Type, repo.Name, ErrReadOnly)
+	if err := requireHosted(repo, "change the refs of"); err != nil {
+		return err
 	}
 	return notFoundOrConflict(s.db.SetRef(ctx, repo.ID, project, kind, name, hash))
 }
@@ -152,8 +172,8 @@ func (s *Service) DeleteRef(
 	kind meta.RefKind,
 	name string,
 ) error {
-	if repo.Type != meta.Hosted {
-		return fmt.Errorf("change the refs of %s repository %s: %w", repo.Type, repo.Name, ErrReadOnly)
+	if err := requireHosted(repo, "change the refs of"); err != nil {
+		return err
 	}
 	return notFoundOrConflict(s.db.DeleteRef(ctx, repo.ID, project, kind, name))
 }
@@ -186,15 +206,15 @@ func (s *Service) PutContent(
 	return info, s.db.RecordUpload(ctx, repo.ID, info.Digest)
 }
 
-// Possesses reports whether a commit to repo may name content of digest its blob store holds: content the
-// repository received, or that one of readable holds.
-func (s *Service) Possesses(
+// Possessed returns those of digests a commit to repo may name and its blob store holds: content the repository
+// received, or that one of readable holds.
+func (s *Service) Possessed(
 	ctx context.Context,
 	repo meta.Repository,
-	digest blob.Digest,
+	digests []blob.Digest,
 	readable []int64,
-) (bool, error) {
-	return s.db.Possesses(ctx, repo, digest, readable)
+) (map[blob.Digest]bool, error) {
+	return s.db.Possessed(ctx, repo, digests, readable)
 }
 
 // putBlob stores r in the blob store of repo, reserved so the purge spares it for its grace.
@@ -244,15 +264,6 @@ func (s *Service) OpenContent(
 		return nil, err
 	}
 	return s.openXetFile(ctx, repo, f)
-}
-
-// ContentSize returns the size of the content of digest the blob store of repo holds, or ErrMissingContent.
-func (s *Service) ContentSize(
-	ctx context.Context,
-	repo meta.Repository,
-	digest blob.Digest,
-) (int64, error) {
-	return s.db.ContentSize(ctx, repo.BlobStoreID, digest)
 }
 
 // XetHashes returns, by digest, the Xet hash of each of digests the blob store of repo holds as a Xet file.

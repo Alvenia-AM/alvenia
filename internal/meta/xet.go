@@ -7,6 +7,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -180,47 +183,84 @@ func (db *DB) Xorbs(
 	return xorbs, nil
 }
 
-// SaveXetFile records f, every xorb of which the blob store must hold, or ErrMissingContent, with first, the hash
-// of its first chunk, for deduplication; a file already recorded is kept and renewed.
-func (db *DB) SaveXetFile(
+// NewXetFile is a Xet file to record, with First, the hash of its first chunk, which deduplication offers
+// whatever its hash, as the specification has it; empty for a file without chunks.
+type NewXetFile struct {
+	XetFile
+	First XetHash
+}
+
+// SaveXetFiles records files, every xorb of which the blob store must hold, or ErrMissingContent; a file already
+// recorded is kept and renewed.
+func (db *DB) SaveXetFiles(
 	ctx context.Context,
 	storeID int64,
-	f XetFile,
-	first XetHash,
+	files []NewXetFile,
 ) error {
-	seen := map[XetHash]bool{}
-	var xorbs []string
-	for _, t := range f.Terms {
-		if !seen[t.Xorb] {
-			seen[t.Xorb] = true
-			xorbs = append(xorbs, string(t.Xorb))
+	if len(files) == 0 {
+		return nil
+	}
+	var hashes, digests, fileXorbs, xorbFiles, firsts, firstXorbs []string
+	var sizes []int64
+	var terms [][]byte
+	held := map[string]bool{}
+	saved := map[XetHash]bool{}
+	// In hash order, so that two transactions saving the same files take their rows' locks alike. A file given
+	// twice is kept once: its hash names its content, hence its terms and its first chunk.
+	for _, f := range slices.SortedFunc(slices.Values(files), func(a, b NewXetFile) int {
+		return strings.Compare(string(a.Hash), string(b.Hash))
+	}) {
+		if saved[f.Hash] {
+			continue
+		}
+		saved[f.Hash] = true
+		hashes = append(hashes, string(f.Hash))
+		digests = append(digests, string(f.Digest))
+		sizes = append(sizes, f.Size)
+		terms = append(terms, packTerms(f.Terms))
+		reads := map[XetHash]bool{}
+		for _, t := range f.Terms {
+			if !reads[t.Xorb] {
+				reads[t.Xorb] = true
+				held[string(t.Xorb)] = true
+				xorbFiles = append(xorbFiles, string(f.Hash))
+				fileXorbs = append(fileXorbs, string(t.Xorb))
+			}
+		}
+		if f.First != "" && len(f.Terms) > 0 {
+			firsts = append(firsts, string(f.First))
+			firstXorbs = append(firstXorbs, string(f.Terms[0].Xorb))
 		}
 	}
+	xorbs := slices.Sorted(maps.Keys(held))
 	err := pgx.BeginFunc(ctx, db.pool, func(tx pgx.Tx) error {
-		// Renewed first: the purge then spares them until the file that reads them is recorded.
+		// Renewed first: the purge then spares them until the files that read them are recorded.
 		tag, err := tx.Exec(ctx, `UPDATE xet_xorbs SET written_at = now() WHERE blob_store_id = $1 AND hash = ANY($2)`, storeID, xorbs)
 		if err != nil {
 			return fmt.Errorf("hold xorbs: %w", err)
 		}
 		if tag.RowsAffected() != int64(len(xorbs)) {
-			return fmt.Errorf("a xorb it reads: %w", ErrMissingContent)
+			return fmt.Errorf("a xorb they read: %w", ErrMissingContent)
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO xet_files (blob_store_id, hash, digest, size, terms) VALUES ($1, $2, $3, $4, $5)
-			ON CONFLICT (blob_store_id, hash) DO UPDATE SET written_at = now()`, storeID, f.Hash, f.Digest, f.Size, packTerms(f.Terms)); err != nil {
-			return fmt.Errorf("record the file: %w", err)
+		if _, err := tx.Exec(ctx, `INSERT INTO xet_files (blob_store_id, hash, digest, size, terms)
+			SELECT $1, * FROM unnest($2::text[], $3::text[], $4::bigint[], $5::bytea[])
+			ON CONFLICT (blob_store_id, hash) DO UPDATE SET written_at = now()`, storeID, hashes, digests, sizes, terms); err != nil {
+			return fmt.Errorf("record the files: %w", err)
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO xet_file_xorbs (blob_store_id, file_hash, xorb_hash) SELECT $1, $2, unnest($3::text[])
-			ON CONFLICT DO NOTHING`, storeID, f.Hash, xorbs)
-		if err != nil || first == "" {
-			return err
+		// Rows inserted in key order, as the files are, for their locks too.
+		if _, err := tx.Exec(ctx, `INSERT INTO xet_file_xorbs (blob_store_id, file_hash, xorb_hash) SELECT $1, * FROM unnest($2::text[], $3::text[])
+			ORDER BY 2, 3 ON CONFLICT DO NOTHING`, storeID, xorbFiles, fileXorbs); err != nil {
+			return fmt.Errorf("record the xorbs of the files: %w", err)
 		}
-		// The first chunk of a file takes part in deduplication whatever its hash, as the specification has it.
-		_, err = tx.Exec(ctx, `INSERT INTO xet_chunks (blob_store_id, hash, xorb_hash) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-			storeID, first, f.Terms[0].Xorb)
+		if len(firsts) == 0 {
+			return nil
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO xet_chunks (blob_store_id, hash, xorb_hash) SELECT $1, * FROM unnest($2::text[], $3::text[])
+			ORDER BY 2, 3 ON CONFLICT DO NOTHING`, storeID, firsts, firstXorbs)
 		return err
 	})
 	if err != nil {
-		return fmt.Errorf("save Xet file %s: %w", f.Hash, err)
+		return fmt.Errorf("save Xet files: %w", err)
 	}
 	return nil
 }
@@ -286,21 +326,34 @@ func readsXetFile(
 			WHERE v.repository_id = ANY(` + repositories + `) AND r.blob_store_id = f.blob_store_id AND rf.digest = f.digest))`
 }
 
-// XetFileReadable reports whether one of repositories holds the Xet file of hash, of their blob store, as an
-// asset or in a revision.
-func (db *DB) XetFileReadable(
+// HeldXetFile returns the Xet file of hash that the first of repositories holding it, as an asset or in a
+// revision, holds in its blob store, with the index of that repository, or ErrNotFound.
+func (db *DB) HeldXetFile(
 	ctx context.Context,
-	storeID int64,
+	repositories []Repository,
 	hash XetHash,
-	repositories []int64,
-) (bool, error) {
-	var readable bool
-	err := db.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM xet_files f WHERE f.blob_store_id = $1 AND f.hash = $2 AND `+readsXetFile("$3")+`)`,
-		storeID, string(hash), repositories).Scan(&readable)
-	if err != nil {
-		return false, fmt.Errorf("read Xet file %s: %w", hash, err)
+) (int, XetFile, error) {
+	ids := make([]int64, len(repositories))
+	stores := make([]int64, len(repositories))
+	for i, r := range repositories {
+		ids[i], stores[i] = r.ID, r.BlobStoreID
 	}
-	return readable, nil
+	var n int
+	var f XetFile
+	var packed []byte
+	err := db.pool.QueryRow(ctx, `SELECT l.n - 1, `+xetFileColumns+` FROM unnest($1::bigint[], $2::bigint[]) WITH ORDINALITY l(id, store, n)
+		JOIN xet_files f ON f.blob_store_id = l.store AND f.hash = $3 WHERE `+readsXetFile("ARRAY[l.id]")+` ORDER BY l.n LIMIT 1`,
+		ids, stores, string(hash)).Scan(&n, &f.Hash, &f.Digest, &f.Size, &packed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, XetFile{}, fmt.Errorf("the Xet file %s: %w", hash, ErrNotFound)
+	}
+	if err != nil {
+		return 0, XetFile{}, fmt.Errorf("read Xet file %s: %w", hash, err)
+	}
+	if f.Terms, err = unpackTerms(packed); err != nil {
+		return 0, XetFile{}, fmt.Errorf("the Xet file %s: %w", hash, err)
+	}
+	return n, f, nil
 }
 
 // DedupXorbs returns at most limit xorbs of a blob store holding the chunk of hash that a file of one of
@@ -336,18 +389,18 @@ func (db *DB) DedupXorbs(
 	return xorbs, nil
 }
 
-// xetGrace is the least grace of Xet records: a client uploads every xorb of a large file before the shard that
-// reads them, which can take hours.
-const xetGrace = 24 * time.Hour
+// uploadGrace is the least grace of what a client uploads ahead of the record naming it: every xorb of a large
+// file before the shard that reads them, every file of a commit before the commit, which can take hours.
+const uploadGrace = 24 * time.Hour
 
 // purgeOrphanXet deletes the Xet files of a store no asset nor revision holds, then the xorbs no file reads,
-// each unwritten within grace, and never within xetGrace; their blobs are then orphans the blob purge reclaims.
+// each unwritten within grace, and never within uploadGrace; their blobs are then orphans the blob purge reclaims.
 func (db *DB) purgeOrphanXet(
 	ctx context.Context,
 	storeID int64,
 	grace time.Duration,
 ) error {
-	grace = max(grace, xetGrace)
+	grace = max(grace, uploadGrace)
 	_, err := db.pool.Exec(ctx, `DELETE FROM xet_files f WHERE f.blob_store_id = $1 AND f.written_at < now() - make_interval(secs => $2)
 		AND NOT EXISTS (SELECT 1 FROM assets a JOIN repositories r ON r.id = a.repository_id
 			WHERE r.blob_store_id = f.blob_store_id AND a.blob_digest = f.digest)
@@ -356,36 +409,12 @@ func (db *DB) purgeOrphanXet(
 	if err != nil {
 		return fmt.Errorf("purge the orphan Xet files of store %d: %w", storeID, err)
 	}
-	_, err = db.pool.Exec(ctx, `DELETE FROM revision_uploads u USING repositories r WHERE r.id = u.repository_id AND r.blob_store_id = $1
-		AND u.received_at < now() - make_interval(secs => $2)`, storeID, grace.Seconds())
-	if err != nil {
-		return fmt.Errorf("forget the uploads of store %d: %w", storeID, err)
-	}
 	_, err = db.pool.Exec(ctx, `DELETE FROM xet_xorbs x WHERE x.blob_store_id = $1 AND x.written_at < now() - make_interval(secs => $2)
 		AND NOT EXISTS (SELECT 1 FROM xet_file_xorbs fx WHERE fx.blob_store_id = x.blob_store_id AND fx.xorb_hash = x.hash)`, storeID, grace.Seconds())
 	if err != nil {
 		return fmt.Errorf("purge the orphan xorbs of store %d: %w", storeID, err)
 	}
 	return nil
-}
-
-// ContentSize returns the size of the content of digest a blob store holds, as a blob or as a Xet file, or
-// ErrMissingContent.
-func (db *DB) ContentSize(
-	ctx context.Context,
-	storeID int64,
-	digest blob.Digest,
-) (int64, error) {
-	var size int64
-	err := db.pool.QueryRow(ctx, `SELECT size FROM blobs WHERE blob_store_id = $1 AND digest = $2
-		UNION ALL SELECT size FROM xet_files WHERE blob_store_id = $1 AND digest = $2 LIMIT 1`, storeID, digest).Scan(&size)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, fmt.Errorf("%s: %w", digest, ErrMissingContent)
-	}
-	if err != nil {
-		return 0, fmt.Errorf("read the size of %s: %w", digest, err)
-	}
-	return size, nil
 }
 
 // XetHashes returns the Xet hash of the content of each of digests a blob store holds as a Xet file, by digest.

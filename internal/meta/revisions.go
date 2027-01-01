@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -92,8 +93,9 @@ func scanRevision(
 
 // CommitRevision records a revision of in.Project on in.Branch: the files of the branch's head with in.Changes
 // applied. Every file added must name content the repository received, or that a repository in.Readable holds,
-// as a blob or as a Xet file, else the commit is refused with ErrMissingContent; a head other than in.Parent
-// refuses it with ErrConflict. A commit changing nothing of its head records nothing and returns the head.
+// as a blob or as a Xet file, else the commit is refused with ErrMissingContent; its size is the content's. A
+// head other than in.Parent refuses it with ErrConflict. A commit changing nothing of its head records nothing
+// and returns the head.
 func (db *DB) CommitRevision(
 	ctx context.Context,
 	in CommitInput,
@@ -115,8 +117,9 @@ func (db *DB) CommitRevision(
 		case in.Parent != "" && in.Parent != headHash:
 			return fmt.Errorf("%w: %s moved to %s since %s", ErrConflict, in.Branch, headHash, in.Parent)
 		}
-		var added []FileChange
-		var removed, folders []string
+		// Never nil: PostgreSQL reads a nil array as NULL, and a path compared with NULL keeps no file.
+		added := []FileChange{}
+		removed, folders := []string{}, []string{}
 		for _, c := range in.Changes {
 			switch {
 			case c.DeleteFolder:
@@ -124,20 +127,21 @@ func (db *DB) CommitRevision(
 			case c.Delete:
 				removed = append(removed, c.Path)
 			default:
-				if err := holdPossessed(ctx, tx, in.Repository, c.Digest, in.Readable); err != nil {
-					return fmt.Errorf("%s: %w", c.Path, err)
-				}
 				added = append(added, c)
 				removed = append(removed, c.Path)
 			}
 		}
+		if err := holdPossessed(ctx, tx, in.Repository, added, in.Readable); err != nil {
+			return err
+		}
 		if head != nil {
 			unchanged, err := changesNothing(ctx, tx, *head, added, removed, folders)
-			if err != nil || unchanged {
-				if err == nil {
-					rev, err = scanRevision(tx.QueryRow(ctx, `SELECT `+revisionColumns+` FROM revisions v LEFT JOIN revisions p ON p.id = v.parent_id
-						WHERE v.id = $1`, *head))
-				}
+			if err != nil {
+				return err
+			}
+			if unchanged {
+				rev, err = scanRevision(tx.QueryRow(ctx, `SELECT `+revisionColumns+` FROM revisions v LEFT JOIN revisions p ON p.id = v.parent_id
+					WHERE v.id = $1`, *head))
 				return err
 			}
 		}
@@ -244,90 +248,164 @@ func changesNothing(
 	return !changes, nil
 }
 
-// possessed is, in SQL, whether content of digest $2 is the one of repository $1 names: content it received,
-// or that one of the repositories $3, of its blob store, holds as an asset or in a revision.
-const possessed = `(EXISTS (SELECT 1 FROM revision_uploads u WHERE u.repository_id = $1 AND u.digest = $2)
+// possessedBy is, in SQL, whether the content of the digest given as an SQL expression is one repository $1 may
+// name: content it received, or that one of the repositories $3, of its blob store, holds as an asset or in a
+// revision.
+func possessedBy(
+	digest string,
+) string {
+	return `(EXISTS (SELECT 1 FROM revision_uploads u WHERE u.repository_id = $1 AND u.digest = ` + digest + `)
 	OR EXISTS (SELECT 1 FROM assets a JOIN repositories r ON r.id = a.repository_id
-		WHERE a.repository_id = ANY($3) AND a.blob_digest = $2 AND r.blob_store_id = (SELECT blob_store_id FROM repositories WHERE id = $1))
+		WHERE a.repository_id = ANY($3) AND a.blob_digest = ` + digest + ` AND r.blob_store_id = (SELECT blob_store_id FROM repositories WHERE id = $1))
 	OR EXISTS (SELECT 1 FROM revision_files f JOIN revisions v ON v.id = f.revision_id JOIN repositories r ON r.id = v.repository_id
-		WHERE v.repository_id = ANY($3) AND f.digest = $2 AND r.blob_store_id = (SELECT blob_store_id FROM repositories WHERE id = $1)))`
+		WHERE v.repository_id = ANY($3) AND f.digest = ` + digest + ` AND r.blob_store_id = (SELECT blob_store_id FROM repositories WHERE id = $1)))`
+}
 
-// holdPossessed holds, in tx, content of digest the repository may name: received there or held by one of
-// readable; content it only knows the SHA-256 of is ErrMissingContent, as content never uploaded.
+// holdPossessed holds, in tx, the content files name, which the repository may name: received there or held by
+// one of readable; content it only knows the SHA-256 of is ErrMissingContent, as content never uploaded. It sets
+// the size of each file to its content's.
 func holdPossessed(
 	ctx context.Context,
 	tx pgx.Tx,
 	repo Repository,
-	digest blob.Digest,
+	files []FileChange,
 	readable []int64,
 ) error {
-	var ok bool
-	if err := tx.QueryRow(ctx, `SELECT `+possessed, repo.ID, digest, readable).Scan(&ok); err != nil {
+	if len(files) == 0 {
+		return nil
+	}
+	digests := make([]string, len(files))
+	for i, f := range files {
+		digests[i] = string(f.Digest)
+	}
+	var missing string
+	if err := tx.QueryRow(ctx, `SELECT coalesce((SELECT d FROM unnest($2::text[]) d WHERE NOT `+possessedBy("d")+` LIMIT 1), '')`,
+		repo.ID, digests, readable).Scan(&missing); err != nil {
 		return fmt.Errorf("read what the repository may name: %w", err)
 	}
-	if !ok {
-		return fmt.Errorf("%s: %w", digest, ErrMissingContent)
+	if missing != "" {
+		i := slices.IndexFunc(files, func(f FileChange) bool {
+			return string(f.Digest) == missing
+		})
+		return fmt.Errorf("%s: %s: %w", files[i].Path, missing, ErrMissingContent)
 	}
-	return holdContent(ctx, tx, repo.BlobStoreID, digest)
+	sizes, err := holdContents(ctx, tx, repo.BlobStoreID, digests)
+	if err != nil {
+		return err
+	}
+	for i := range files {
+		files[i].Size = sizes[files[i].Digest]
+	}
+	return nil
 }
 
-// RecordUpload records that a repository received the content of digest, for a commit to name.
 func (db *DB) RecordUpload(
 	ctx context.Context,
 	repositoryID int64,
 	digest blob.Digest,
 ) error {
-	_, err := db.pool.Exec(ctx, `INSERT INTO revision_uploads (repository_id, digest) VALUES ($1, $2)
-		ON CONFLICT (repository_id, digest) DO UPDATE SET received_at = now()`, repositoryID, digest)
+	return db.RecordUploads(ctx, repositoryID, []blob.Digest{digest})
+}
+
+// RecordUploads records that a repository received the content of digests, for a commit to name.
+func (db *DB) RecordUploads(
+	ctx context.Context,
+	repositoryID int64,
+	digests []blob.Digest,
+) error {
+	keys := make([]string, len(digests))
+	for i, d := range digests {
+		keys[i] = string(d)
+	}
+	_, err := db.pool.Exec(ctx, `INSERT INTO revision_uploads (repository_id, digest) SELECT $1, unnest($2::text[])
+		ON CONFLICT (repository_id, digest) DO UPDATE SET received_at = now()`, repositoryID, slices.Compact(slices.Sorted(slices.Values(keys))))
 	if err != nil {
-		return fmt.Errorf("record the upload of %s: %w", digest, err)
+		return fmt.Errorf("record the uploads of repository %d: %w", repositoryID, err)
 	}
 	return nil
 }
 
-// Possesses reports whether a repository may name, in a commit, content of digest its blob store holds: content
-// it received, or that one of readable holds.
-func (db *DB) Possesses(
+// forgetUploads forgets the uploads to the repositories of a store received longer ago than grace, and never
+// within uploadGrace: their content stays, held by what names it, but a commit may no longer name it by them.
+func (db *DB) forgetUploads(
 	ctx context.Context,
-	repo Repository,
-	digest blob.Digest,
-	readable []int64,
-) (bool, error) {
-	var ok bool
-	err := db.pool.QueryRow(ctx, `SELECT `+possessed+` AND (EXISTS (SELECT 1 FROM blobs WHERE blob_store_id = $4 AND digest = $2)
-		OR EXISTS (SELECT 1 FROM xet_files WHERE blob_store_id = $4 AND digest = $2))`, repo.ID, digest, readable, repo.BlobStoreID).Scan(&ok)
+	storeID int64,
+	grace time.Duration,
+) error {
+	_, err := db.pool.Exec(ctx, `DELETE FROM revision_uploads u USING repositories r WHERE r.id = u.repository_id AND r.blob_store_id = $1
+		AND u.received_at < now() - make_interval(secs => $2)`, storeID, max(grace, uploadGrace).Seconds())
 	if err != nil {
-		return false, fmt.Errorf("read what the repository may name: %w", err)
+		return fmt.Errorf("forget the uploads of store %d: %w", storeID, err)
 	}
-	return ok, nil
+	return nil
 }
 
-// holdContent takes, in tx, the content of digest its blob store holds, and renews it so the purge spares it;
-// a digest held neither as a blob nor as a Xet file is ErrMissingContent.
-func holdContent(
+// Possessed returns those of digests a repository may name in a commit and its blob store holds: content it
+// received, or that one of readable holds.
+func (db *DB) Possessed(
+	ctx context.Context,
+	repo Repository,
+	digests []blob.Digest,
+	readable []int64,
+) (map[blob.Digest]bool, error) {
+	keys := make([]string, len(digests))
+	for i, d := range digests {
+		keys[i] = string(d)
+	}
+	rows, err := db.pool.Query(ctx, `SELECT d FROM unnest($2::text[]) d WHERE `+possessedBy("d")+`
+		AND (EXISTS (SELECT 1 FROM blobs WHERE blob_store_id = $4 AND digest = d) OR EXISTS (SELECT 1 FROM xet_files WHERE blob_store_id = $4 AND digest = d))`,
+		repo.ID, keys, readable, repo.BlobStoreID)
+	if err != nil {
+		return nil, fmt.Errorf("read what the repository may name: %w", err)
+	}
+	held := map[blob.Digest]bool{}
+	var d blob.Digest
+	if _, err := pgx.ForEachRow(rows, []any{&d}, func() error {
+		held[d] = true
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("read what the repository may name: %w", err)
+	}
+	return held, nil
+}
+
+// holdContents takes, in tx, the content of digests its blob store holds, and renews it so the purge spares it;
+// it returns the size of each, or ErrMissingContent for a digest held neither as a blob nor as a Xet file. The
+// locks go in digest order, so that two transactions holding the same contents never wait for each other.
+func holdContents(
 	ctx context.Context,
 	tx pgx.Tx,
 	storeID int64,
-	digest blob.Digest,
-) error {
-	if _, err := tx.Exec(ctx, lockBlob, storeID, digest); err != nil {
-		return fmt.Errorf("lock blob: %w", err)
+	digests []string,
+) (map[blob.Digest]int64, error) {
+	keys := slices.Compact(slices.Sorted(slices.Values(digests)))
+	// PostgreSQL calls a volatile function of the select list after its ORDER BY: the locks follow the order.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(`+blobLock("$1::bigint", "d")+`) FROM unnest($2::text[]) WITH ORDINALITY u(d, n)
+		ORDER BY n`, storeID, keys); err != nil {
+		return nil, fmt.Errorf("lock blobs: %w", err)
 	}
-	tag, err := tx.Exec(ctx, `UPDATE blobs SET written_at = now() WHERE blob_store_id = $1 AND digest = $2`, storeID, digest)
+	rows, err := tx.Query(ctx, `WITH b AS (UPDATE blobs SET written_at = now() WHERE blob_store_id = $1 AND digest = ANY($2) RETURNING digest, size),
+		x AS (UPDATE xet_files SET written_at = now() WHERE blob_store_id = $1 AND digest = ANY($2) AND digest NOT IN (SELECT digest FROM b)
+			RETURNING digest, size)
+		SELECT digest, size FROM b UNION ALL SELECT digest, size FROM x`, storeID, keys)
 	if err != nil {
-		return fmt.Errorf("hold blob %s: %w", digest, err)
+		return nil, fmt.Errorf("hold contents: %w", err)
 	}
-	if tag.RowsAffected() != 0 {
+	sizes := map[blob.Digest]int64{}
+	var d blob.Digest
+	var size int64
+	if _, err := pgx.ForEachRow(rows, []any{&d, &size}, func() error {
+		sizes[d] = size
 		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("hold contents: %w", err)
 	}
-	tag, err = tx.Exec(ctx, `UPDATE xet_files SET written_at = now() WHERE blob_store_id = $1 AND digest = $2`, storeID, digest)
-	if err != nil {
-		return fmt.Errorf("hold Xet file %s: %w", digest, err)
+	for _, k := range keys {
+		if _, ok := sizes[blob.Digest(k)]; !ok {
+			return nil, fmt.Errorf("%s: %w", k, ErrMissingContent)
+		}
 	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("%s: %w", digest, ErrMissingContent)
-	}
-	return nil
+	return sizes, nil
 }
 
 // mirror keeps, in tx, the files a commit added and removed as the assets of repo under prefix.
@@ -352,16 +430,23 @@ func mirror(
 		OR EXISTS (SELECT 1 FROM unnest($3::text[]) d WHERE starts_with(path, d)))`, repo.ID, gone, under); err != nil {
 		return fmt.Errorf("remove the assets of %s: %w", prefix, err)
 	}
-	for _, f := range added {
-		if _, err := tx.Exec(ctx, `INSERT INTO assets (repository_id, path, blob_digest, size, content_type) VALUES ($1, $2, $3, $4, $5)`,
-			repo.ID, prefix+f.Path, f.Digest, f.Size, "application/octet-stream"); err != nil {
-			return fmt.Errorf("record the asset of %s: %w", f.Path, err)
-		}
-		if err := notifyAssetSaved(ctx, tx, AssetEvent{RepositoryID: repo.ID, Repository: repo.QualifiedName(), Path: prefix + f.Path, Size: f.Size}); err != nil {
-			return err
-		}
+	if len(added) == 0 {
+		return nil
 	}
-	return nil
+	paths := make([]string, len(added))
+	digests := make([]string, len(added))
+	sizes := make([]int64, len(added))
+	events := make([]AssetEvent, len(added))
+	for i, f := range added {
+		paths[i], digests[i], sizes[i] = prefix+f.Path, string(f.Digest), f.Size
+		events[i] = AssetEvent{RepositoryID: repo.ID, Repository: repo.QualifiedName(), Path: paths[i], Size: f.Size}
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO assets (repository_id, path, blob_digest, size, content_type)
+		SELECT $1, p, d, s, 'application/octet-stream' FROM unnest($2::text[], $3::text[], $4::bigint[]) u(p, d, s)`,
+		repo.ID, paths, digests, sizes); err != nil {
+		return fmt.Errorf("record the assets of %s: %w", prefix, err)
+	}
+	return notifyAssetsSaved(ctx, tx, events)
 }
 
 // ResolveRevision returns the revision of project that rev names: a hash of 40 hex digits, else a branch, else
@@ -547,24 +632,30 @@ func (db *DB) RecordRevision(
 		if err != nil {
 			return fmt.Errorf("record revision %s: %w", hash, err)
 		}
+		if len(files) == 0 {
+			return nil
+		}
 		changes := make([]FileChange, len(files))
+		digests := make([]string, len(files))
+		paths := make([]string, len(files))
 		for i, f := range files {
-			if err := holdContent(ctx, tx, repo.BlobStoreID, f.Digest); err != nil {
-				return fmt.Errorf("%s: %w", f.Path, err)
-			}
-			changes[i] = FileChange{Path: f.Path, Digest: f.Digest, Size: f.Size}
+			digests[i], paths[i] = string(f.Digest), f.Path
+		}
+		sizes, err := holdContents(ctx, tx, repo.BlobStoreID, digests)
+		if err != nil {
+			return err
+		}
+		// Sized by their content, as a commit's files are.
+		for i, f := range files {
+			changes[i] = FileChange{Path: f.Path, Digest: f.Digest, Size: sizes[f.Digest]}
 		}
 		if err := insertRevisionFiles(ctx, tx, rev.ID, changes); err != nil {
 			return err
 		}
-		if mirrorPrefix == "" || len(files) == 0 {
+		if mirrorPrefix == "" {
 			return nil
 		}
-		paths := make([]string, len(files))
-		for i, f := range files {
-			paths[i] = f.Path
-		}
-		return mirror(ctx, tx, repo, mirrorPrefix, changes, paths, nil)
+		return mirror(ctx, tx, repo, mirrorPrefix, changes, paths, []string{})
 	})
 	if err != nil {
 		return Revision{}, fmt.Errorf("record revision %s of %s: %w", hash, project, err)
