@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -340,6 +341,74 @@ func TestCreateAdminReadsThePasswordFromStdin(t *testing.T) {
 	}
 }
 
+func TestCreateAdminReadsAFileAndCreatesTheFirstAdministratorOnlyWhenAsked(t *testing.T) {
+	getenv := databaseEnv(t)
+	if code := run(context.Background(), []string{"migrate", "--pre"}, getenv, strings.NewReader(""), io.Discard, io.Discard); code != exitOK {
+		t.Fatalf("migrate = %d", code)
+	}
+	dir := t.TempDir()
+	password := filepath.Join(dir, "password")
+	if err := os.WriteFile(password, []byte("s3cret\n"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	// The cases run in order on one database, each counting the administrators the ones before it made.
+	for _, c := range []struct {
+		name   string
+		args   []string
+		code   int
+		admins int
+	}{
+		{"the first, from a file", []string{"create-admin", "--if-none", "--password-file", password, "root"}, exitOK, 1},
+		{"another, only if none", []string{"create-admin", "--if-none", "--password-file", password, "other"}, exitOK, 1},
+		{"another, asked", []string{"create-admin", "--password-file", password, "second"}, exitOK, 2},
+		{"from a missing file", []string{"create-admin", "--password-file", filepath.Join(dir, "missing"), "third"}, exitFailure, 2},
+		{"without a name", []string{"create-admin", "--if-none"}, exitUsage, 2},
+		{"with an unknown option", []string{"create-admin", "--force", "fourth"}, exitUsage, 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			if code := run(context.Background(), c.args, getenv, strings.NewReader(""), io.Discard, &stderr); code != c.code {
+				t.Errorf("code %d, want %d (%s)", code, c.code, stderr.String())
+			}
+			if n := countRows(t, getenv, administrators); n != c.admins {
+				t.Errorf("%d administrators, want %d", n, c.admins)
+			}
+		})
+	}
+	if n := countRows(t, getenv, `SELECT count(*) FROM users`); n != 2 {
+		t.Errorf("%d users, want the 2 administrators created", n)
+	}
+}
+
+// administrators counts the platform administrators who administer an organization too, as create-admin makes
+// them: created with that role, never without.
+const administrators = `SELECT count(*) FROM users u WHERE platform_admin AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = u.id AND m.role = 'admin')`
+
+func TestRunsOfCreateAdminIfNoneAtOnceCreateOneAdministrator(t *testing.T) {
+	getenv := databaseEnv(t)
+	if code := run(context.Background(), []string{"migrate", "--pre"}, getenv, strings.NewReader(""), io.Discard, io.Discard); code != exitOK {
+		t.Fatalf("migrate = %d", code)
+	}
+	var wg sync.WaitGroup
+	for _, name := range []string{"one", "two", "three", "four"} {
+		wg.Go(func() {
+			if code := run(context.Background(), []string{"create-admin", "--if-none", name}, getenv, strings.NewReader("s3cret\n"), io.Discard, io.Discard); code != exitOK {
+				t.Errorf("create-admin --if-none %s = %d", name, code)
+			}
+		})
+	}
+	wg.Wait()
+	if n := countRows(t, getenv, administrators); n != 1 {
+		t.Errorf("%d administrators after runs at once, want 1", n)
+	}
+	if n := countRows(t, getenv, `SELECT count(*) FROM users`); n != 1 {
+		t.Errorf("%d users after runs at once, want the administrator alone", n)
+	}
+	if n := countRows(t, getenv, `SELECT count(*) FROM memberships`); n != 1 {
+		t.Errorf("%d memberships after runs at once, want the administrator's alone", n)
+	}
+}
+
 func TestWorkerRunsUntilItsContextEnds(t *testing.T) {
 	getenv := databaseEnv(t)
 	if code := run(context.Background(), []string{"migrate", "--pre"}, getenv, strings.NewReader(""), io.Discard, io.Discard); code != exitOK {
@@ -376,6 +445,16 @@ func instances(
 	getenv func(string) string,
 ) int {
 	t.Helper()
+	return countRows(t, getenv, "SELECT count(*) FROM instances")
+}
+
+// countRows returns the count query gives, on the database of getenv.
+func countRows(
+	t *testing.T,
+	getenv func(string) string,
+	query string,
+) int {
+	t.Helper()
 	conn, err := pgx.Connect(context.Background(), getenv("ALVENIA_DATABASE_URL"))
 	if err != nil {
 		t.Fatal(err)
@@ -384,7 +463,7 @@ func instances(
 		_ = conn.Close(context.Background())
 	}()
 	var n int
-	if err := conn.QueryRow(context.Background(), "SELECT count(*) FROM instances").Scan(&n); err != nil {
+	if err := conn.QueryRow(context.Background(), query).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
