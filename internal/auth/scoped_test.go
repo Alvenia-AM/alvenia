@@ -79,12 +79,12 @@ func TestAScopedTokenReachesItsRepositoryAloneWithinItsUsersRights(t *testing.T)
 	if err := w.env.Auth.Authorize(bearer(token), public, false); !errors.Is(err, core.ErrForbidden) {
 		t.Errorf("the token reading another repository, even a public one = %v, want ErrForbidden", err)
 	}
-	scoped, err := w.env.Auth.Authenticate(bearer(token))
-	if err != nil {
-		t.Fatal(err)
+	// Outside its repository, as on the API or the pages, the token is no one's.
+	if _, err := w.env.Auth.Authenticate(bearer(token)); !errors.Is(err, core.ErrUnauthenticated) {
+		t.Errorf("the token authenticating outside its repository = %v, want ErrUnauthenticated", err)
 	}
-	if ids, err := w.env.Auth.Readable(ctx, scoped); err != nil || len(ids) != 1 || ids[0] != private.ID {
-		t.Errorf("repositories the token reads = %v, %v; want its own", ids, err)
+	if _, _, err := w.env.Auth.ScopedToken(bearer(token), private, false); !errors.Is(err, core.ErrUnauthenticated) {
+		t.Errorf("a scoped token asking for another token = %v, want ErrUnauthenticated", err)
 	}
 	if ids, err := w.env.Auth.ReadableBy(bearer(token)); err != nil || len(ids) != 2 {
 		t.Errorf("repositories its user reads = %v, %v; want both", ids, err)
@@ -96,7 +96,14 @@ func TestAScopedTokenReachesItsRepositoryAloneWithinItsUsersRights(t *testing.T)
 	if err := w.env.Auth.Authorize(bearer(token), private, false); !errors.Is(err, core.ErrForbidden) {
 		t.Errorf("the token after its user lost the right = %v, want ErrForbidden", err)
 	}
-	if err := w.env.Auth.Authorize(bearer(token[:len(token)-2]+"xx"), public, false); !errors.Is(err, core.ErrUnauthenticated) {
+	// The first character of the claims changes: each of its six bits is data, unlike the last one's.
+	i := len(auth.ScopedPrefix)
+	flipped := "A"
+	if token[i] == 'A' {
+		flipped = "B"
+	}
+	forged := token[:i] + flipped + token[i+1:]
+	if err := w.env.Auth.Authorize(bearer(forged), public, false); !errors.Is(err, core.ErrUnauthenticated) {
 		t.Errorf("a forged token = %v, want ErrUnauthenticated", err)
 	}
 }

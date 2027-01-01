@@ -495,7 +495,19 @@ func (s *Service) PurgeExpiredTokens(
 }
 
 // Authenticate returns the caller of r: anonymous without credentials, core.ErrUnauthenticated when they are wrong.
+// A scoped token is refused: it reaches its repository alone, through Authorize, never the API nor the pages.
 func (s *Service) Authenticate(
+	r *http.Request,
+) (Principal, error) {
+	p, err := s.authenticate(r)
+	if err == nil && p.Via == ByScopedToken {
+		return Principal{}, fmt.Errorf("a scoped token outside its repository: %w", core.ErrUnauthenticated)
+	}
+	return p, err
+}
+
+// authenticate returns the caller of r, a scoped token's included.
+func (s *Service) authenticate(
 	r *http.Request,
 ) (Principal, error) {
 	ctx := r.Context()
@@ -675,15 +687,25 @@ func (s *Service) Authorize(
 	if (!write && s.signedRead(r)) || (write && s.signedPut(r)) {
 		return nil
 	}
-	p, err := s.Authenticate(r)
+	p, err := s.authenticate(r)
 	if err != nil {
 		return err
 	}
+	return s.authorize(r.Context(), p, repo, write)
+}
+
+// authorize checks that p may read repo, or write it when write is set.
+func (s *Service) authorize(
+	ctx context.Context,
+	p Principal,
+	repo meta.Repository,
+	write bool,
+) error {
 	if !p.reaches(repo.ID, write) {
 		return fmt.Errorf("a scoped token of another repository or mode on %s: %w", repo.Name, core.ErrForbidden)
 	}
 	var access string
-	err = s.pool.QueryRow(r.Context(), `SELECT access FROM (`+accessQuery+`) a WHERE a.id = $3`, p.UserID, p.OrganizationID, repo.ID).Scan(&access)
+	err := s.pool.QueryRow(ctx, `SELECT access FROM (`+accessQuery+`) a WHERE a.id = $3`, p.UserID, p.OrganizationID, repo.ID).Scan(&access)
 	if err != nil {
 		return fmt.Errorf("read access of user %d to repository %d: %w", p.UserID, repo.ID, err)
 	}
