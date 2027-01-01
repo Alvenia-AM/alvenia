@@ -19,6 +19,9 @@ var (
 	ErrBlobPurged = errors.New("blob purged while it was stored")
 	// ErrTooLarge is returned when a chunk would take an upload past its limit.
 	ErrTooLarge = errors.New("upload too large")
+	// ErrMissingContent is returned when a revision names content its blob store holds neither as a blob nor as
+	// a Xet file.
+	ErrMissingContent = errors.New("content not uploaded")
 )
 
 // RepositoryType says where a repository's content comes from.

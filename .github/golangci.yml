@@ -18,7 +18,8 @@ linters:
   exclusions:
     rules:
       # The proxy only joins the requested path to the remote URL its administrator set, so a client never
-      # picks the host; internal addresses are refused when dialling (core.OutboundControl).
+      # picks the host; a host the remote names, such as its Xet service, and every internal address are
+      # refused when dialling unless allowed (core.OutboundControl).
       - path: internal/core/proxy\.go
         linters: [gosec]
         text: "G704"

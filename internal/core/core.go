@@ -57,6 +57,8 @@ var (
 	ErrDigestMismatch = errors.New("content does not match its digest")
 	// ErrExists means an upload that must be new went to a path already holding an asset.
 	ErrExists = errors.New("already exists")
+	// ErrConflict means a change was prepared on a state that changed since, such as a branch that moved.
+	ErrConflict = errors.New("conflict")
 )
 
 // Authorizer decides whether a request may read, or write when write is set, a repository.
@@ -68,6 +70,28 @@ type Authorizer interface {
 // URLSigner is implemented by an Authorizer that signs a path for a short read without credentials.
 type URLSigner interface {
 	SignPath(path string) url.Values
+}
+
+// UploadSigner is implemented by an Authorizer that signs a path for a short upload without credentials.
+type UploadSigner interface {
+	SignUpload(path string) url.Values
+}
+
+// Identifier is implemented by an Authorizer that names the caller of a request, as a client asking who it is.
+type Identifier interface {
+	CallerName(r *http.Request) (string, error)
+}
+
+// ReadableLister is implemented by an Authorizer that lists the repositories the user behind a request may read,
+// whatever repository a scoped token of theirs is limited to.
+type ReadableLister interface {
+	ReadableBy(r *http.Request) ([]int64, error)
+}
+
+// ScopedIssuer is implemented by an Authorizer that issues, to the caller of a request, a short-lived token of one
+// repository, which a client hands a storage service of this instance.
+type ScopedIssuer interface {
+	ScopedToken(r *http.Request, repo meta.Repository, write bool) (string, time.Time, error)
 }
 
 // Format is the protocol of one package ecosystem.
@@ -370,6 +394,58 @@ func (s *Service) SignedURL(
 	return BaseURL(r) + address + "?" + signer.SignPath(address).Encode()
 }
 
+// SignedUploadURL is the address of path in repo that takes a PUT without credentials for a few minutes, as the
+// upload address a Git LFS batch hands a client that sends none; without an UploadSigner it is the plain address.
+func (s *Service) SignedUploadURL(
+	r *http.Request,
+	repo meta.Repository,
+	path string,
+) string {
+	address := Address(repo.Organization, repo.Name) + path
+	signer, ok := s.authz.(UploadSigner)
+	if !ok {
+		return BaseURL(r) + address
+	}
+	return BaseURL(r) + address + "?" + signer.SignUpload(address).Encode()
+}
+
+// CallerName is the name of the user r authenticates, or ErrUnauthenticated for an anonymous one.
+func (s *Service) CallerName(
+	r *http.Request,
+) (string, error) {
+	id, ok := s.authz.(Identifier)
+	if !ok {
+		return "", ErrUnauthenticated
+	}
+	return id.CallerName(r)
+}
+
+// ReadableBy lists the repositories the user behind r may read, whatever repository a scoped token of theirs is
+// limited to; without a ReadableLister, none.
+func (s *Service) ReadableBy(
+	r *http.Request,
+) ([]int64, error) {
+	lister, ok := s.authz.(ReadableLister)
+	if !ok {
+		return nil, nil
+	}
+	return lister.ReadableBy(r)
+}
+
+// ScopedToken returns a token that reaches repo alone, for writes when write is set, for the caller of r, and when
+// it expires: the caller must have that access now.
+func (s *Service) ScopedToken(
+	r *http.Request,
+	repo meta.Repository,
+	write bool,
+) (string, time.Time, error) {
+	issuer, ok := s.authz.(ScopedIssuer)
+	if !ok {
+		return "", time.Time{}, fmt.Errorf("scoped tokens of %s: %w", repo.Name, ErrNotFound)
+	}
+	return issuer.ScopedToken(r, repo, write)
+}
+
 // Groups reports whether the format named format offers groups: all do but an Ungrouped one this instance
 // serves, so a format it does not know counts as grouped.
 func (s *Service) Groups(
@@ -509,11 +585,7 @@ func (s *Service) open(
 	repo meta.Repository,
 	asset meta.Asset,
 ) (Content, error) {
-	st, err := s.store(ctx, repo.BlobStoreID)
-	if err != nil {
-		return Content{}, err
-	}
-	body, err := st.Open(ctx, asset.Digest)
+	body, err := s.OpenContent(ctx, repo, asset.Digest)
 	if err != nil {
 		return Content{}, fmt.Errorf("%s in %s: %w", asset.Path, repo.Name, err)
 	}

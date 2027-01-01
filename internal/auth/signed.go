@@ -3,7 +3,6 @@
 package auth
 
 import (
-	"crypto/hmac"
 	"encoding/hex"
 	"net/http"
 	"net/url"
@@ -28,14 +27,40 @@ func (s *Service) SignPath(
 	return url.Values{"expires": {expires}, "signature": {hex.EncodeToString(mac)}}
 }
 
+// signedUpload is what the MAC of a path signed for an upload is computed over, apart from a read's.
+const signedUpload = "signed upload"
+
+// SignUpload returns the query that lets a client PUT to the path, as a request gives it, without credentials
+// for SignedTTL: the upload address a Git LFS batch hands a client that sends none with its upload, whose
+// content must then hash to what the path names. It implements core.UploadSigner.
+func (s *Service) SignUpload(
+	path string,
+) url.Values {
+	expires := strconv.FormatInt(s.now().Add(SignedTTL).Unix(), 10)
+	_, mac := s.keys.Index(signedUpload, path+"\n"+expires)
+	return url.Values{"expires": {expires}, "signature": {hex.EncodeToString(mac)}}
+}
+
 // signedRead reports whether r reads, with a signature still valid, the path that was signed; any index key
 // present checks it, so a rotation in progress breaks no address handed out.
 func (s *Service) signedRead(
 	r *http.Request,
 ) bool {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		return false
-	}
+	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && s.signedFor(signedPath, r)
+}
+
+// signedPut reports whether r uploads, with a signature still valid, to the path that was signed for it.
+func (s *Service) signedPut(
+	r *http.Request,
+) bool {
+	return r.Method == http.MethodPut && s.signedFor(signedUpload, r)
+}
+
+// signedFor reports whether the path of r was signed for what, with a signature still valid.
+func (s *Service) signedFor(
+	what string,
+	r *http.Request,
+) bool {
 	q := r.URL.Query()
 	expires, err := strconv.ParseInt(q.Get("expires"), 10, 64)
 	if err != nil || !s.now().Before(time.Unix(expires, 0)) {
@@ -45,10 +70,5 @@ func (s *Service) signedRead(
 	if err != nil {
 		return false
 	}
-	for _, want := range s.keys.Indexes(signedPath, r.URL.Path+"\n"+q.Get("expires")) {
-		if hmac.Equal(mac, want) {
-			return true
-		}
-	}
-	return false
+	return s.signed(what, r.URL.Path+"\n"+q.Get("expires"), mac)
 }
