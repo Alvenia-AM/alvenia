@@ -4,6 +4,8 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 
 ## [Unreleased]
 
+## [0.1.0-rc.3] - 2027-01-01
+
 ### Added
 
 - npm: `npm dist-tag` lists, adds and removes the tags of a package (latest cannot be removed, a tag must not read as a version); `npm deprecate` sets or clears a version's message, and nothing else of it; `npm unpublish` removes a version, its tarball deleted and latest moved to the highest version left, or the whole package, which no install then finds. A version number is never reused, even unpublished. `npm audit` asks the remote of the first proxy a repository stands for.
