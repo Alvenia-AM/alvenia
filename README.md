@@ -6,28 +6,29 @@ European artifact repository manager: it stores, proxies and serves build artifa
 
 A format has up to three kinds of repositories: **hosted** (what you publish), **proxy** (a cache of a public registry) and **group** (one URL resolving through several repositories, first match wins; the lists of a package's versions are merged, the first repository winning a version). APT, Yum and Alpine have no group: it would recompute and sign a whole distribution at every change of a member.
 
-| Format    | Clients               | Repository URL                               |
-|-----------|-----------------------|----------------------------------------------|
-| raw       | curl, any HTTP client | `/repository/<org>/<name>/<path>`            |
-| maven2    | mvn, Gradle           | `/repository/<org>/<name>/`                  |
-| npm       | npm, pnpm, yarn       | `/repository/<org>/<name>/`                  |
-| docker    | docker, podman        | `<host>/<org>/<name>/<image>:<tag>` (`/v2/`) |
-| pypi      | pip, twine            | `/repository/<org>/<name>/simple/`           |
-| helm      | helm, curl            | `/repository/<org>/<name>/` (`index.yaml`)   |
-| go        | go (GOPROXY), curl    | `/repository/<org>/<name>/`                  |
-| gitlfs    | git, git-lfs          | `/repository/<org>/<name>/info/lfs`          |
-| r         | R, curl               | `/repository/<org>/<name>/` (`src/contrib/`) |
-| conda     | conda, mamba, curl    | `/repository/<org>/<name>/` (a channel)      |
-| composer  | composer, curl        | `/repository/<org>/<name>/`                  |
-| cargo     | cargo                 | `sparse+/repository/<org>/<name>/`           |
-| nuget     | dotnet, nuget         | `/repository/<org>/<name>/index.json`        |
-| conan     | conan 2               | `/repository/<org>/<name>/`                  |
-| rubygems  | gem, bundler          | `/repository/<org>/<name>/`                  |
-| apt       | apt                   | `/repository/<org>/<name>/` (`dists/`)       |
-| yum       | dnf, yum              | `/repository/<org>/<name>/` (`repodata/`)    |
-| terraform | terraform, tofu       | `/repository/<org>/<name>/v1/`               |
-| alpine    | apk                   | `/repository/<org>/<name>/<branch>/<repo>/`  |
-| swift     | swift                 | `/repository/<org>/<name>/`                  |
+| Format      | Clients               | Repository URL                               |
+|-------------|-----------------------|----------------------------------------------|
+| raw         | curl, any HTTP client | `/repository/<org>/<name>/<path>`            |
+| maven2      | mvn, Gradle           | `/repository/<org>/<name>/`                  |
+| npm         | npm, pnpm, yarn       | `/repository/<org>/<name>/`                  |
+| docker      | docker, podman        | `<host>/<org>/<name>/<image>:<tag>` (`/v2/`) |
+| pypi        | pip, twine            | `/repository/<org>/<name>/simple/`           |
+| helm        | helm, curl            | `/repository/<org>/<name>/` (`index.yaml`)   |
+| go          | go (GOPROXY), curl    | `/repository/<org>/<name>/`                  |
+| gitlfs      | git, git-lfs          | `/repository/<org>/<name>/info/lfs`          |
+| r           | R, curl               | `/repository/<org>/<name>/` (`src/contrib/`) |
+| conda       | conda, mamba, curl    | `/repository/<org>/<name>/` (a channel)      |
+| composer    | composer, curl        | `/repository/<org>/<name>/`                  |
+| cargo       | cargo                 | `sparse+/repository/<org>/<name>/`           |
+| nuget       | dotnet, nuget         | `/repository/<org>/<name>/index.json`        |
+| conan       | conan 2               | `/repository/<org>/<name>/`                  |
+| rubygems    | gem, bundler          | `/repository/<org>/<name>/`                  |
+| apt         | apt                   | `/repository/<org>/<name>/` (`dists/`)       |
+| yum         | dnf, yum              | `/repository/<org>/<name>/` (`repodata/`)    |
+| terraform   | terraform, tofu       | `/repository/<org>/<name>/v1/`               |
+| alpine      | apk                   | `/repository/<org>/<name>/<branch>/<repo>/`  |
+| swift       | swift                 | `/repository/<org>/<name>/`                  |
+| huggingface | hf, huggingface_hub   | `/repository/<org>/<name>` (`HF_ENDPOINT`)   |
 
 One instance serves several **organizations**, arranged in a tree (a ministry, its directorates, their services), each with its own repositories, blob stores, members and administrators; an installation starts with one, `default`, administered by the account `create-admin` makes, and every repository address names its organization. The **platform administrator** creates the organizations, manages the accounts and names each organization's administrators, but reaches no repository nor blob store of an organization they are not a member of. An **organization administrator** manages its repositories, blob stores, members and permissions, and those of every organization below it. A blob store serves the repositories of its organization and, when the organization shares it, of every organization below or of those it chooses and the ones under them; of two with one name, the nearest serves. Withdrawing a share leaves the repositories already in the blob store working, and names them. A member reaches the repositories a permission or anonymous read opens to them. A token is issued for one organization and reaches it and those below it only.
 
@@ -309,6 +310,12 @@ Swift, hosted, proxy and group, by the Swift Package Registry protocol (SE-0292)
 
 ```sh
 swift package-registry set https://repo.example.org/repository/default/swift-all/ && swift package-registry login https://repo.example.org/repository/default/swift-all/ --username me --token alv_... && swift package-registry publish acme.LinkedList 1.0.0 --url https://repo.example.org/repository/default/swift-hosted/
+```
+
+Hugging Face, hosted, proxy and group, by the Hub's protocol that `huggingface_hub` and the libraries on it (transformers, datasets, vLLM) speak, `HF_ENDPOINT` naming the repository and `HF_TOKEN` carrying a token. One repository holds many models, datasets and spaces, each versioned as the Hub versions it, by commits, branches and tags; `hf upload` or `upload_folder` commits to a hosted repository, and a commit changing nothing returns its head. Large files go through Xet or Git LFS, whichever the client has, and Alvenia is the Xet service of its repositories: it stores the xorbs once their chunks hash to them, records a file once its chunks hash to its Xet hash and every term carries its verification hash, reads its content back for its SHA-256, rebuilds it for a client without Xet, and offers a deduplicating client only the chunks of files it may read, their hashes keyed. A commit names content its repository received, or that its client may read, never content of the blob store it only knows the SHA-256 of. A proxy of the Hub (`https://huggingface.co`) keeps the information on a branch and the tree of a revision for the index max age, fetches a large file through the Hub's Xet service into xorbs of its own, refused unless it hashes to its Xet hash and to the SHA-256 the Hub lists, and serves what it keeps while the Hub is down. The branch `main` of each project shows on the pages as its files; the cleanup of unused files leaves revisions alone, and the Hub's pull requests and discussions are not served.
+
+```sh
+HF_ENDPOINT=https://repo.example.org/repository/default/huggingface-hosted HF_TOKEN=alv_... hf upload acme/llm ./model && HF_ENDPOINT=https://repo.example.org/repository/default/huggingface-all HF_TOKEN=alv_... hf download acme/llm
 ```
 
 Alpine, hosted and proxy, with no group for the reason APT has none. A `.apk` is sent by PUT into the folder of its architecture, under the name its `.PKGINFO` gives; the hosted repository computes each folder's `APKINDEX.tar.gz` and signs it the way apk verifies, with RSA keys, as apk reads no other: `keys/` lists them, the current one first, and each goes into `/etc/apk/keys` under its name. apk takes credentials in the repository's address. A proxy passes its remote's indexes on, checked with Alpine's own keys:

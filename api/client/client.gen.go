@@ -94,26 +94,27 @@ func (e FileBlobStoreType) Valid() bool {
 
 // Defines values for Format.
 const (
-	Alpine    Format = "alpine"
-	Apt       Format = "apt"
-	Cargo     Format = "cargo"
-	Composer  Format = "composer"
-	Conan     Format = "conan"
-	Conda     Format = "conda"
-	Docker    Format = "docker"
-	Gitlfs    Format = "gitlfs"
-	Go        Format = "go"
-	Helm      Format = "helm"
-	Maven2    Format = "maven2"
-	Npm       Format = "npm"
-	Nuget     Format = "nuget"
-	Pypi      Format = "pypi"
-	R         Format = "r"
-	Raw       Format = "raw"
-	Rubygems  Format = "rubygems"
-	Swift     Format = "swift"
-	Terraform Format = "terraform"
-	Yum       Format = "yum"
+	Alpine      Format = "alpine"
+	Apt         Format = "apt"
+	Cargo       Format = "cargo"
+	Composer    Format = "composer"
+	Conan       Format = "conan"
+	Conda       Format = "conda"
+	Docker      Format = "docker"
+	Gitlfs      Format = "gitlfs"
+	Go          Format = "go"
+	Helm        Format = "helm"
+	Huggingface Format = "huggingface"
+	Maven2      Format = "maven2"
+	Npm         Format = "npm"
+	Nuget       Format = "nuget"
+	Pypi        Format = "pypi"
+	R           Format = "r"
+	Raw         Format = "raw"
+	Rubygems    Format = "rubygems"
+	Swift       Format = "swift"
+	Terraform   Format = "terraform"
+	Yum         Format = "yum"
 )
 
 // Valid indicates whether the value is a known member of the Format enum.
@@ -138,6 +139,8 @@ func (e Format) Valid() bool {
 	case Go:
 		return true
 	case Helm:
+		return true
+	case Huggingface:
 		return true
 	case Maven2:
 		return true
