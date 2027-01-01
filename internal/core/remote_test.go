@@ -124,6 +124,78 @@ func TestARemoteFailingInARowIsBlockedThenRetriedAndUnblocked(t *testing.T) {
 	}
 }
 
+func TestACallerGivingUpNeverBlocksTheRemote(t *testing.T) {
+	f := newFixture(t)
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/down" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(slow.Close)
+	proxy := f.repo(t, meta.Repository{Name: "proxy", Type: meta.Proxy, RemoteURL: slow.URL})
+	for range blockAfter - 1 {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		resp, err := f.svc.Remote(ctx, proxy, http.MethodGet, slow.URL+"/a", nil)
+		cancel()
+		if err == nil {
+			_ = resp.Body.Close()
+			t.Fatal("a request its caller gave up on succeeded")
+		}
+	}
+	// One failure of the remote itself is then the first of its row.
+	resp, err := f.svc.Remote(context.Background(), proxy, http.MethodGet, slow.URL+"/down", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if _, err := f.db.OpenOutage(context.Background(), proxy.ID); !errors.Is(err, meta.ErrNotFound) {
+		t.Errorf("outage after callers gave up then one failure = %v, want none", err)
+	}
+}
+
+func TestTheSignatureOfAnAddressStaysOutOfTheErrors(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(down.Close)
+	proxy := f.repo(t, meta.Repository{Name: "proxy", Type: meta.Proxy, RemoteURL: down.URL})
+	// Unreachable, the error names the address.
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	resp, err := f.svc.Remote(ctx, proxy, http.MethodGet, gone.URL+"/xorb?X-Amz-Signature=secret", nil)
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("an unreachable address answered")
+	}
+	if strings.Contains(err.Error(), "secret") {
+		t.Errorf("error of an unreachable address = %v, want it without the signature", err)
+	}
+	if !strings.Contains(err.Error(), "/xorb") {
+		t.Errorf("error of an unreachable address = %v, want it naming the address", err)
+	}
+	// Each 503 counts toward an outage; once the remote is blocked, a call gets the outage's error instead.
+	for range blockAfter {
+		answer, err := f.svc.Remote(ctx, proxy, http.MethodGet, down.URL+"/xorb?X-Amz-Signature=secret", nil)
+		if err == nil {
+			_ = answer.Body.Close()
+		}
+	}
+	o, err := f.db.OpenOutage(ctx, proxy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(o.LastError, "secret") {
+		t.Errorf("outage = %q, want it without the signature", o.LastError)
+	}
+	if !strings.Contains(o.LastError, "/xorb") {
+		t.Errorf("outage = %q, want it naming the address", o.LastError)
+	}
+}
+
 func TestRetryWaitsDoubleUpToTheirLongest(t *testing.T) {
 	for failures, want := range map[int]time.Duration{blockAfter: firstRetry, blockAfter + 1: 2 * firstRetry, blockAfter + 4: 16 * firstRetry, blockAfter + 5: lastRetry, 1000: lastRetry} {
 		if got := retryIn(failures); got != want {

@@ -72,9 +72,10 @@ type URLSigner interface {
 	SignPath(path string) url.Values
 }
 
-// UploadSigner is implemented by an Authorizer that signs a path for a short upload without credentials.
+// UploadSigner is implemented by an Authorizer that signs a path for a short upload without credentials, until
+// the moment it returns.
 type UploadSigner interface {
-	SignUpload(path string) url.Values
+	SignUpload(path string) (url.Values, time.Time)
 }
 
 // Identifier is implemented by an Authorizer that names the caller of a request, as a client asking who it is.
@@ -395,18 +396,20 @@ func (s *Service) SignedURL(
 }
 
 // SignedUploadURL is the address of path in repo that takes a PUT without credentials for a few minutes, as the
-// upload address a Git LFS batch hands a client that sends none; without an UploadSigner it is the plain address.
+// upload address a Git LFS batch hands a client that sends none, and when it stops; without an UploadSigner it is
+// the plain address, with no end.
 func (s *Service) SignedUploadURL(
 	r *http.Request,
 	repo meta.Repository,
 	path string,
-) string {
+) (string, time.Time) {
 	address := Address(repo.Organization, repo.Name) + path
 	signer, ok := s.authz.(UploadSigner)
 	if !ok {
-		return BaseURL(r) + address
+		return BaseURL(r) + address, time.Time{}
 	}
-	return BaseURL(r) + address + "?" + signer.SignUpload(address).Encode()
+	query, expires := signer.SignUpload(address)
+	return BaseURL(r) + address + "?" + query.Encode(), expires
 }
 
 // CallerName is the name of the user r authenticates, or ErrUnauthenticated for an anonymous one.

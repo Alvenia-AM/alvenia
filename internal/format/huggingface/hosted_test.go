@@ -7,8 +7,10 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -79,16 +81,18 @@ func commitOid(
 	return out.Oid
 }
 
-// uploadLFS sends content through the Git LFS batch of project, as the client does, the upload address signed.
+// uploadLFS sends content through the Git LFS batch of project in the repository at base, as the client does, the
+// upload address signed.
 func uploadLFS(
 	t *testing.T,
 	env *coretest.Env,
+	base string,
 	project string,
 	content string,
 ) {
 	t.Helper()
 	body := `{"operation":"upload","transfers":["basic"],"objects":[{"oid":"` + sum(content) + `","size":` + strconv.Itoa(len(content)) + `}]}`
-	resp := env.Do(t, http.MethodPost, hostedBase+"/"+project+".git/info/lfs/objects/batch", strings.NewReader(body), nil)
+	resp := env.Do(t, http.MethodPost, base+"/"+project+".git/info/lfs/objects/batch", strings.NewReader(body), nil)
 	var batch struct {
 		Objects []struct {
 			Actions struct {
@@ -98,7 +102,7 @@ func uploadLFS(
 			} `json:"actions"`
 		} `json:"objects"`
 	}
-	if resp.Status != http.StatusOK || json.Unmarshal([]byte(resp.Body), &batch) != nil || batch.Objects[0].Actions.Upload.Href == "" {
+	if resp.Status != http.StatusOK || json.Unmarshal([]byte(resp.Body), &batch) != nil || len(batch.Objects) != 1 || batch.Objects[0].Actions.Upload.Href == "" {
 		t.Fatalf("batch = %d %s", resp.Status, resp.Body)
 	}
 	href, err := url.Parse(batch.Objects[0].Actions.Upload.Href)
@@ -125,7 +129,7 @@ func TestAHostedProjectIsCommittedListedAndDownloadedAsTheClientExpects(t *testi
 		t.Errorf("create again = %d, want 409, which the client may accept", r.Status)
 	}
 	large := strings.Repeat("weights ", lfsThreshold/8+1)
-	uploadLFS(t, env, "acme/llm", large)
+	uploadLFS(t, env, hostedBase, "acme/llm", large)
 	first := commitOid(t, commitLines(t, env, hostedBase, "acme/llm", "main", inline("config.json", `{"a":1}`), inline("sub/dir/notes.txt", "notes"),
 		map[string]any{"key": "lfsFile", "value": map[string]any{"path": "model.bin", "algo": "sha256", "oid": sum(large), "size": len(large)}}))
 
@@ -140,10 +144,12 @@ func TestAHostedProjectIsCommittedListedAndDownloadedAsTheClientExpects(t *testi
 	if missing := env.Do(t, http.MethodGet, hostedBase+"/acme/llm/resolve/main/nope", nil, nil); missing.Status != http.StatusNotFound || missing.Header.Get("X-Error-Code") != "EntryNotFound" {
 		t.Errorf("a missing file = %d %s", missing.Status, missing.Header.Get("X-Error-Code"))
 	}
-	if missing := env.Do(t, http.MethodGet, hostedBase+"/acme/llm/resolve/v9/config.json", nil, nil); missing.Header.Get("X-Error-Code") != "RevisionNotFound" {
+	if missing := env.Do(t, http.MethodGet, hostedBase+"/acme/llm/resolve/v9/config.json", nil, nil); missing.Status != http.StatusNotFound ||
+		missing.Header.Get("X-Error-Code") != "RevisionNotFound" {
 		t.Errorf("a missing revision = %d %s", missing.Status, missing.Header.Get("X-Error-Code"))
 	}
-	if missing := env.Do(t, http.MethodGet, hostedBase+"/acme/none/resolve/main/config.json", nil, nil); missing.Header.Get("X-Error-Code") != "RepoNotFound" {
+	if missing := env.Do(t, http.MethodGet, hostedBase+"/acme/none/resolve/main/config.json", nil, nil); missing.Status != http.StatusNotFound ||
+		missing.Header.Get("X-Error-Code") != "RepoNotFound" {
 		t.Errorf("a missing project = %d %s", missing.Status, missing.Header.Get("X-Error-Code"))
 	}
 
@@ -161,8 +167,10 @@ func TestAHostedProjectIsCommittedListedAndDownloadedAsTheClientExpects(t *testi
 	}
 	paths := env.Do(t, http.MethodPost, hostedBase+"/api/models/acme/llm/paths-info/main", strings.NewReader("paths=sub&paths=config.json&paths=nope"),
 		http.Header{"Content-Type": {"application/x-www-form-urlencoded"}})
-	if !strings.Contains(paths.Body, `"path":"config.json"`) || !strings.Contains(paths.Body, `"type":"directory","oid":"","size":0,"path":"sub"`) || strings.Contains(paths.Body, "nope") {
-		t.Errorf("paths-info = %s", paths.Body)
+	var infos []entry
+	if err := json.Unmarshal([]byte(paths.Body), &infos); err != nil || len(infos) != 2 || infos[0].Type != "directory" || infos[0].Path != "sub" ||
+		infos[1].Type != "file" || infos[1].Path != "config.json" {
+		t.Errorf("paths-info = %s, want the folder sub then config.json, nope left out", paths.Body)
 	}
 
 	// The same files again change nothing: the head answers.
@@ -222,26 +230,7 @@ func TestACommitNamesOnlyContentItsRepositoryReceivedOrItsCommitterReads(t *test
 	secret := strings.Repeat("secret ", lfsThreshold/7+1)
 	body := `{"operation":"upload","objects":[{"oid":"` + sum(secret) + `","size":` + strconv.Itoa(len(secret)) + `}]}`
 	// The administrator uploads it to the secret repository.
-	batch := env.Do(t, http.MethodPost, "/repository/default/secret/acme/s.git/info/lfs/objects/batch", strings.NewReader(body), nil)
-	var answer struct {
-		Objects []struct {
-			Actions struct {
-				Upload struct {
-					Href string `json:"href"`
-				} `json:"upload"`
-			} `json:"actions"`
-		} `json:"objects"`
-	}
-	if err := json.Unmarshal([]byte(batch.Body), &answer); err != nil {
-		t.Fatal(err)
-	}
-	href, err := url.Parse(answer.Objects[0].Actions.Upload.Href)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r := env.Do(t, http.MethodPut, href.RequestURI(), strings.NewReader(secret), nil); r.Status != http.StatusOK {
-		t.Fatalf("upload = %d", r.Status)
-	}
+	uploadLFS(t, env, "/repository/default/secret", "acme/s", secret)
 	commitOid(t, commitLines(t, env, "/repository/default/secret", "acme/s", "main",
 		map[string]any{"key": "lfsFile", "value": map[string]any{"path": "w", "algo": "sha256", "oid": sum(secret), "size": len(secret)}}))
 
@@ -260,14 +249,46 @@ func TestACommitNamesOnlyContentItsRepositoryReceivedOrItsCommitterReads(t *test
 		t.Fatal(err)
 	}
 	env.User, env.Password = "dev", "dev-password"
-	batch = env.Do(t, http.MethodPost, hostedBase+"/dev/mine.git/info/lfs/objects/batch", strings.NewReader(body), nil)
+	batch := env.Do(t, http.MethodPost, hostedBase+"/dev/mine.git/info/lfs/objects/batch", strings.NewReader(body), nil)
 	if !strings.Contains(batch.Body, `"upload"`) {
 		t.Errorf("a batch for content of an unreadable repository answers it held: %s", batch.Body)
 	}
 	steal := commitLines(t, env, hostedBase, "dev/mine", "main",
 		map[string]any{"key": "lfsFile", "value": map[string]any{"path": "w", "algo": "sha256", "oid": sum(secret), "size": len(secret)}})
-	if steal.Status != http.StatusBadRequest {
-		t.Errorf("commit naming content of an unreadable repository = %d %s, want 400", steal.Status, steal.Body)
+	// It learns no more than of content never stored: the answers are alike.
+	unknown := "never stored"
+	never := commitLines(t, env, hostedBase, "dev/mine", "main",
+		map[string]any{"key": "lfsFile", "value": map[string]any{"path": "w", "algo": "sha256", "oid": sum(unknown), "size": len(unknown)}})
+	if steal.Status != http.StatusBadRequest || steal.Body != never.Body || steal.Header.Get("X-Error-Message") != never.Header.Get("X-Error-Message") {
+		t.Errorf("commit naming content of an unreadable repository = %d %s, want 400 as for content never stored: %d %s", steal.Status, steal.Body, never.Status, never.Body)
+	}
+}
+
+func TestALostFileAnswersAnErrorWithoutTheHeadersOfTheFile(t *testing.T) {
+	env := newHosted(t)
+	commitOid(t, commitLines(t, env, hostedBase, "acme/llm", "main", inline("a.txt", "content")))
+	lost := sum("content")
+	root, err := os.OpenRoot(env.BlobRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = root.Close()
+	})
+	removed := 0
+	if err := fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.Name() != lost {
+			return err
+		}
+		removed++
+		return root.Remove(p)
+	}); err != nil || removed != 1 {
+		t.Fatalf("removed %d blobs of the content, %v; want its one", removed, err)
+	}
+	r := env.Do(t, http.MethodGet, hostedBase+"/acme/llm/resolve/main/a.txt", nil, nil)
+	// Lost, not missing: a record names it, so the server failed.
+	if r.Status != http.StatusInternalServerError || r.Header.Get("X-Linked-Size") != "" || r.Header.Get("ETag") != "" {
+		t.Errorf("a file whose content is lost = %d %v, want 500 without the file's headers", r.Status, r.Header)
 	}
 }
 
@@ -286,8 +307,9 @@ func mustUserID(
 
 func TestAProxyOrAGroupTakesNoCommit(t *testing.T) {
 	env := newHosted(t)
-	env.Repository(t, meta.Repository{Name: "hub", Format: "huggingface", Type: meta.Proxy, RemoteURL: "http://127.0.0.1:9/"})
-	for _, base := range []string{"/repository/default/hub"} {
+	hub := env.Repository(t, meta.Repository{Name: "hub", Format: "huggingface", Type: meta.Proxy, RemoteURL: "http://127.0.0.1:9/"})
+	env.Group(t, "all", "huggingface", hub)
+	for _, base := range []string{"/repository/default/hub", "/repository/default/all"} {
 		if r := commitLines(t, env, base, "acme/llm", "main", inline("a", "1")); r.Status != http.StatusMethodNotAllowed {
 			t.Errorf("commit to %s = %d, want 405", base, r.Status)
 		}

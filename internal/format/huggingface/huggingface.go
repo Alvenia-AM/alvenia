@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -43,6 +44,8 @@ const (
 	xetPrefix = "xet/"
 	// lfsObjects starts the addresses Git LFS uploads an object to.
 	lfsObjects = "lfs/objects/"
+	// missingContent answers a commit naming content it may not name, whatever the reason.
+	missingContent = "a file names content not uploaded first"
 )
 
 func (Format) Name() string {
@@ -79,7 +82,7 @@ func (Format) Reads(
 	if r.Method != http.MethodPost {
 		return false
 	}
-	route, ok := parseAPI(strings.TrimPrefix(r.URL.Path, "/"))
+	route, ok := parseAPI(strings.TrimPrefix(r.URL.EscapedPath(), "/"))
 	return ok && route.action == "paths-info"
 }
 
@@ -113,11 +116,18 @@ func (p project) urlPrefix() string {
 	return p.kind + "/" + p.id
 }
 
+// reserved are the first segments the routes take before a project's: a namespace, or a name alone, of them would
+// be unreachable, as the Hub refuses them.
+var reserved = map[string]bool{"api": true, "xet": true, "lfs": true, "datasets": true, "spaces": true}
+
 // parseID reads a project's id from segs, namespace/name or a name alone, before the segment named by after.
 func parseID(
 	segs []string,
 	after func(string) bool,
 ) (string, []string, bool) {
+	if len(segs) == 0 || reserved[segs[0]] {
+		return "", nil, false
+	}
 	if len(segs) >= 3 && after(segs[2]) && segment.MatchString(segs[0]) && segment.MatchString(segs[1]) {
 		return segs[0] + "/" + segs[1], segs[2:], true
 	}
@@ -125,6 +135,34 @@ func parseID(
 		return segs[0], segs[1:], true
 	}
 	return "", nil, false
+}
+
+// unescapeAll reads each of segs, escaped as in a path, or reports false; a revision such as refs/pr/1 comes as
+// one segment, its slashes escaped.
+func unescapeAll(
+	segs []string,
+) ([]string, bool) {
+	out := make([]string, len(segs))
+	for i, s := range segs {
+		unescaped, err := url.PathUnescape(s)
+		if err != nil {
+			return nil, false
+		}
+		out[i] = unescaped
+	}
+	return out, true
+}
+
+// validRev reports whether rev names a revision: a hash, or a branch or a tag whose slashes part segments.
+func validRev(
+	rev string,
+) bool {
+	for _, s := range strings.Split(rev, "/") {
+		if !segment.MatchString(s) {
+			return false
+		}
+	}
+	return true
 }
 
 // apiRoute is a request of the Hub API on a project: /api/<kind>/<id>/<action>/<rev>/<rest>.
@@ -141,8 +179,8 @@ var actions = map[string]bool{
 	"preupload": true, "commit": true, "xet-read-token": true, "xet-write-token": true,
 }
 
-// parseAPI reads p, a path relative to the repository, as a call of the Hub API on a project; a project's bare
-// information is its revision main.
+// parseAPI reads p, a path relative to the repository as the client escaped it, as a call of the Hub API on a
+// project; a project's bare information is its revision main.
 func parseAPI(
 	p string,
 ) (apiRoute, bool) {
@@ -150,8 +188,8 @@ func parseAPI(
 	if !ok {
 		return apiRoute{}, false
 	}
-	segs := strings.Split(rest, "/")
-	if len(segs) < 2 || !repoTypes[segs[0]] {
+	segs, ok := unescapeAll(strings.Split(rest, "/"))
+	if !ok || len(segs) < 2 || !repoTypes[segs[0]] || reserved[segs[1]] {
 		return apiRoute{}, false
 	}
 	kind := segs[0]
@@ -169,6 +207,9 @@ func parseAPI(
 	route := apiRoute{project: project{kind, id}, action: tail[0]}
 	if len(tail) > 1 {
 		route.rev = tail[1]
+		if !validRev(route.rev) {
+			return apiRoute{}, false
+		}
 	}
 	if len(tail) > 2 {
 		route.rest = strings.Join(tail[2:], "/")
@@ -184,16 +225,20 @@ type fileRoute struct {
 	path    string
 }
 
+// parseResolve reads p, a path relative to the repository as the client escaped it, as a request for a file.
 func parseResolve(
 	p string,
 ) (fileRoute, bool) {
-	segs := strings.Split(p, "/")
+	segs, ok := unescapeAll(strings.Split(p, "/"))
+	if !ok {
+		return fileRoute{}, false
+	}
 	kind := "models"
-	if len(segs) > 0 && (segs[0] == "datasets" || segs[0] == "spaces") {
+	if segs[0] == "datasets" || segs[0] == "spaces" {
 		kind, segs = segs[0], segs[1:]
 	}
 	id, tail, ok := parseID(segs, func(s string) bool { return s == "resolve" })
-	if !ok || len(tail) < 3 || !segment.MatchString(tail[1]) {
+	if !ok || len(tail) < 3 || !validRev(tail[1]) {
 		return fileRoute{}, false
 	}
 	path, err := core.CleanPath(strings.Join(tail[2:], "/"))
@@ -203,7 +248,7 @@ func parseResolve(
 	return fileRoute{project: project{kind, id}, rev: tail[1], path: path}, true
 }
 
-// lfsBatch reads p as the Git LFS batch of a project: /<prefix>/<id>.git/info/lfs/objects/batch.
+// parseLFSBatch reads p as the Git LFS batch of a project: /<prefix>/<id>.git/info/lfs/objects/batch.
 func parseLFSBatch(
 	p string,
 ) (project, bool) {
@@ -233,7 +278,8 @@ func (Format) Handler(
 ) http.Handler {
 	h := hub{repo: repo, svc: svc}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p := strings.TrimPrefix(r.URL.Path, "/")
+		// Escaped, as a revision such as refs/pr/1 comes with its slashes escaped, within one segment.
+		p := strings.TrimPrefix(r.URL.EscapedPath(), "/")
 		switch {
 		case p == "api/whoami-v2":
 			h.whoami(w, r)
@@ -303,7 +349,11 @@ func (h hub) fail(
 	case errors.Is(err, core.ErrConflict), errors.Is(err, core.ErrExists):
 		w.Header().Set("X-Error-Message", err.Error())
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
-	case errors.Is(err, core.ErrMissingContent), errors.Is(err, core.ErrMalformed), errors.Is(err, core.ErrDigestMismatch), errors.Is(err, core.ErrBadPath):
+	case errors.Is(err, core.ErrMissingContent):
+		// One answer whatever is missing: its detail would name content, or tell what the blob store holds.
+		w.Header().Set("X-Error-Message", missingContent)
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": missingContent})
+	case errors.Is(err, core.ErrMalformed), errors.Is(err, core.ErrDigestMismatch), errors.Is(err, core.ErrBadPath):
 		w.Header().Set("X-Error-Message", err.Error())
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	default:

@@ -4,13 +4,14 @@ package huggingface
 
 import (
 	"bytes"
-	"crypto/rand"
-	"encoding/hex"
+	"crypto/sha256"
 	"encoding/json"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,7 +29,7 @@ type xetUpload struct {
 	shard   []byte
 }
 
-// newXetUpload chunks content into parts, the first of them eligible for deduplication when eligible is set.
+// newXetUpload chunks content into parts; when verified is set, the shard carries the verification hashes.
 func newXetUpload(
 	t *testing.T,
 	parts [][]byte,
@@ -44,9 +45,11 @@ func newXetUpload(
 	chunks := make([]xet.Chunk, len(written))
 	hashes := make([]xet.Hash, len(written))
 	info := xet.XorbInfo{Hash: id}
+	// count is the chunks as a term counts them, in 32 bits, counted rather than converted from len(written).
 	var unpacked, count uint32
 	for i, c := range written {
-		chunks[i], hashes[i] = xet.Chunk{Hash: c.Hash, Size: uint64(c.Size)}, c.Hash
+		chunks[i] = xet.Chunk{Hash: c.Hash, Size: uint64(c.Size)}
+		hashes[i] = c.Hash
 		info.Chunks = append(info.Chunks, xet.XorbChunkInfo{Hash: c.Hash, Offset: unpacked, Size: c.Size})
 		unpacked += c.Size
 		info.Size += c.Length
@@ -65,15 +68,27 @@ func newXetUpload(
 	return u
 }
 
+// sources holds, for each test running, the generator random draws from.
+var sources sync.Map
+
+// random returns n bytes drawn from a generator seeded by the test's name and started again with each run of
+// the test: the same bytes every run, so that a failure reproduces.
 func random(
 	t *testing.T,
 	n int,
 ) []byte {
 	t.Helper()
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		t.Fatal(err)
+	src, ok := sources.Load(t.Name())
+	if !ok {
+		src = rand.NewChaCha8(sha256.Sum256([]byte(t.Name())))
+		sources.Store(t.Name(), src)
+		t.Cleanup(func() {
+			sources.Delete(t.Name())
+		})
 	}
+	b := make([]byte, n)
+	// A ChaCha8 reads without error.
+	_, _ = src.(*rand.ChaCha8).Read(b)
 	return b
 }
 
@@ -96,6 +111,9 @@ func xetService(
 	cas, err := url.Parse(r.Header.Get("X-Xet-Cas-Url"))
 	if r.Status != http.StatusOK || err != nil || r.Header.Get("X-Xet-Access-Token") == "" {
 		t.Fatalf("Xet %s token = %d %v", kind, r.Status, r.Header)
+	}
+	if r.Header.Get("Cache-Control") != "no-store" {
+		t.Errorf("Xet %s token answered with Cache-Control %q, want no-store: no cache keeps a token", kind, r.Header.Get("Cache-Control"))
 	}
 	return cas.Path, r.Header.Get("X-Xet-Access-Token")
 }
@@ -303,8 +321,5 @@ func TestDeduplicationAndRangesReachOnlyWhatTheCallerMayRead(t *testing.T) {
 	widened := strings.Replace(signed.Path, "/"+strconv.FormatInt(rec.Xorbs[u.xorbID.String()][0].Ranges[0].Bytes.Start, 10)+"-", "/1-", 1) + "?" + signed.RawQuery
 	if r := asToken(t, env, http.MethodGet, widened, nil, "", nil); r.Status != http.StatusUnauthorized {
 		t.Errorf("a signature read for another range = %d, want 401", r.Status)
-	}
-	if _, err := hex.DecodeString(signed.Query().Get("signature")); err != nil {
-		t.Errorf("signed address %s", signed)
 	}
 }

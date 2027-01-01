@@ -32,7 +32,7 @@ func TestAScopedTokenEndsAfterItsHour(t *testing.T) {
 	now := time.Date(2027, 1, 1, 20, 0, 0, 0, time.UTC)
 	s := clocked(t, &now)
 	token, expires := s.issueScoped(Principal{}, 7, true)
-	if !expires.Equal(now.Add(ScopedTTL)) {
+	if !expires.Equal(now.Add(time.Hour)) {
 		t.Errorf("expires = %v, want an hour later", expires)
 	}
 	p, err := s.byScopedToken(context.Background(), token)
@@ -49,12 +49,16 @@ func TestASignedUploadTakesAPutToThatPathOnly(t *testing.T) {
 	now := time.Date(2027, 1, 1, 20, 0, 0, 0, time.UTC)
 	s := clocked(t, &now)
 	path := "/repository/acme/hf/lfs/objects/0123"
-	query := "?" + s.SignUpload(path).Encode()
+	q, expires := s.SignUpload(path)
+	query := "?" + q.Encode()
 	if !s.signedPut(httptest.NewRequest("PUT", path+query, nil)) {
 		t.Fatal("the signed upload is refused")
 	}
-	if s.signedRead(httptest.NewRequest("GET", path+query, nil)) || s.signedPut(httptest.NewRequest("POST", path+query, nil)) {
-		t.Error("an upload signature reads, or takes a POST")
+	if s.signedRead(httptest.NewRequest("GET", path+query, nil)) {
+		t.Error("an upload signature reads")
+	}
+	if s.signedPut(httptest.NewRequest("POST", path+query, nil)) {
+		t.Error("an upload signature takes a POST")
 	}
 	if s.signedPut(httptest.NewRequest("PUT", path+"4"+query, nil)) {
 		t.Error("an upload signature takes another path")
@@ -63,7 +67,12 @@ func TestASignedUploadTakesAPutToThatPathOnly(t *testing.T) {
 	if s.signedPut(httptest.NewRequest("PUT", path+read, nil)) {
 		t.Error("a read signature takes an upload")
 	}
-	now = now.Add(SignedTTL)
+	// The moment SignUpload returns is the first the signature no longer holds.
+	now = expires.Add(-time.Second)
+	if !s.signedPut(httptest.NewRequest("PUT", path+query, nil)) {
+		t.Error("the upload signature is refused a second before the end it announced")
+	}
+	now = expires
 	if s.signedPut(httptest.NewRequest("PUT", path+query, nil)) {
 		t.Error("an expired upload signature is taken")
 	}

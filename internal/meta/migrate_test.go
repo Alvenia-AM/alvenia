@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -233,8 +234,9 @@ func TestAFailedPostMigrationLeavesNoTrace(t *testing.T) {
 func TestEachInstanceTellsTheSchemaItReadsUntilItLeaves(t *testing.T) {
 	db, _, _ := newDB(t)
 	ctx := context.Background()
-	if version, err := schemaVersion(migrationFiles); err != nil || version != 17 {
-		t.Errorf("the binary's schema = %d, %v; want 17, its newest pre-migration", version, err)
+	version, err := schemaVersion(migrationFiles)
+	if err != nil || version != 18 {
+		t.Errorf("the binary's schema = %d, %v; want 18, its newest pre-migration", version, err)
 	}
 	if _, err := db.pool.Exec(ctx, `INSERT INTO instances (id, role, schema_version, seen_at) VALUES ('long-gone', 'worker', 1, now() - interval '2 days')`); err != nil {
 		t.Fatal(err)
@@ -250,7 +252,7 @@ func TestEachInstanceTellsTheSchemaItReadsUntilItLeaves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ids, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil || !slices.Equal(ids, []string{"host-1:17"}) {
+	if ids, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil || !slices.Equal(ids, []string{"host-1:" + strconv.Itoa(version)}) {
 		t.Errorf("instances after two beats = %v, %v; want host-1 once, the long-gone one forgotten", ids, err)
 	}
 	if err := db.Leave(ctx, "host-1"); err != nil {

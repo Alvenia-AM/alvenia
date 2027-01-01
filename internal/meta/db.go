@@ -990,22 +990,36 @@ type AssetEvent struct {
 	Size       int64  `json:"size"`
 }
 
-// notifyAssetSaved queues the event with tx, so it is sent at commit only. An event too large for a
-// notification, a path of several kilobytes, is dropped: a page misses one refresh, the upload succeeds.
 func notifyAssetSaved(
 	ctx context.Context,
 	tx pgx.Tx,
 	e AssetEvent,
 ) error {
-	payload, err := json.Marshal(e)
-	if err != nil {
-		return fmt.Errorf("encode the saved asset event: %w", err)
+	return notifyAssetsSaved(ctx, tx, []AssetEvent{e})
+}
+
+// notifyAssetsSaved queues the events with tx, so they are sent at commit only. An event too large for a
+// notification, a path of several kilobytes, is dropped: a page misses one refresh, the upload succeeds.
+func notifyAssetsSaved(
+	ctx context.Context,
+	tx pgx.Tx,
+	events []AssetEvent,
+) error {
+	payloads := make([]string, 0, len(events))
+	for _, e := range events {
+		payload, err := json.Marshal(e)
+		if err != nil {
+			return fmt.Errorf("encode the saved asset event: %w", err)
+		}
+		if len(payload) <= maxNotifyPayload {
+			payloads = append(payloads, string(payload))
+		}
 	}
-	if len(payload) > maxNotifyPayload {
+	if len(payloads) == 0 {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `SELECT pg_notify(`+assetsChannel+`, $1)`, string(payload)); err != nil {
-		return fmt.Errorf("notify the saved asset: %w", err)
+	if _, err := tx.Exec(ctx, `SELECT pg_notify(`+assetsChannel+`, p) FROM unnest($1::text[]) p`, payloads); err != nil {
+		return fmt.Errorf("notify the saved assets: %w", err)
 	}
 	return nil
 }
@@ -1202,7 +1216,8 @@ const purgeBatch = 500
 // orphan until its record is gone, so an upload of the same content, which takes the lock to reserve the blob
 // and to record its asset, waits or stores it again afterwards, never pointing at deleted content. A blob an
 // upload holds is skipped until the next pass. A failure of del stops the purge and keeps that blob recorded.
-// The Xet files and xorbs nothing reads go first, so the blobs of those xorbs go in the same pass.
+// The Xet files and xorbs nothing reads go first, so the blobs of those xorbs go in the same pass, and the
+// uploads no commit named are forgotten.
 func (db *DB) PurgeOrphanBlobs(
 	ctx context.Context,
 	storeID int64,
@@ -1210,6 +1225,9 @@ func (db *DB) PurgeOrphanBlobs(
 	del func(blob.Digest) error,
 ) (int, error) {
 	if err := db.purgeOrphanXet(ctx, storeID, grace); err != nil {
+		return 0, err
+	}
+	if err := db.forgetUploads(ctx, storeID, grace); err != nil {
 		return 0, err
 	}
 	conn, err := db.pool.Acquire(ctx)

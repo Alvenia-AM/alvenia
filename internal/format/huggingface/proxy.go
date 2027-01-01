@@ -112,7 +112,13 @@ func (Format) Fetch(
 	if !ok || route.action != "tree" {
 		return get(ctx, client, address)
 	}
+	remote, err := url.Parse(address)
+	if err != nil {
+		return nil, err
+	}
+	// The pages together stay within maxJSON, as one answer would, and on the remote's host.
 	var all []json.RawMessage
+	read := 0
 	next := address + "?recursive=true&expand=false"
 	for range maxTreePages {
 		resp, err := get(ctx, client, next)
@@ -120,12 +126,18 @@ func (Format) Fetch(
 			return resp, err
 		}
 		var page []json.RawMessage
-		err = json.NewDecoder(io.LimitReader(resp.Body, maxJSON)).Decode(&page)
+		budget := &io.LimitedReader{R: resp.Body, N: int64(maxJSON - read)}
+		err = json.NewDecoder(budget).Decode(&page)
 		link := resp.Header.Get("Link")
 		_ = resp.Body.Close()
+		if err != nil && budget.N == 0 {
+			return nil, fmt.Errorf("the tree at %s holds more than %d bytes: %w", address, maxJSON, err)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("the tree at %s: %w", next, err)
 		}
+		// The bytes of the page, as read.
+		read = maxJSON - int(budget.N)
 		all = append(all, page...)
 		if next = nextLink(link); next == "" {
 			body, err := json.Marshal(all)
@@ -135,6 +147,15 @@ func (Format) Fetch(
 			return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: http.Header{"Content-Type": {"application/json"}},
 				Body: io.NopCloser(bytes.NewReader(body)), ContentLength: int64(len(body))}, nil
 		}
+		u, err := url.Parse(next)
+		if err != nil {
+			return nil, fmt.Errorf("the tree at %s links its next page as %q: %w", address, next, err)
+		}
+		// A link relative to the page reads against the remote.
+		if u = remote.ResolveReference(u); u.Scheme != remote.Scheme || u.Host != remote.Host {
+			return nil, fmt.Errorf("the tree at %s links its next page elsewhere than the remote", address)
+		}
+		next = u.String()
 	}
 	return nil, fmt.Errorf("the tree at %s has more than %d pages", address, maxTreePages)
 }
@@ -180,10 +201,11 @@ func (h proxyHub) content(
 	if err != nil {
 		return "", err
 	}
-	if held, err := h.svc.RevisionFilesAt(ctx, rev, []string{e.Path}); err != nil || len(held) == 1 {
-		if err != nil {
-			return "", err
-		}
+	held, err := h.svc.RevisionFilesAt(ctx, rev, []string{e.Path})
+	if err != nil {
+		return "", err
+	}
+	if len(held) == 1 {
 		return held[0].Digest, nil
 	}
 	key := fmt.Sprintf("%d/%s/%s", h.repo.ID, v.hash, e.Path)
@@ -287,8 +309,14 @@ func (h proxyHub) fetchXet(
 		return "", fmt.Errorf("%w: the reconstruction of %s: %v", core.ErrRemote, e.Path, err)
 	}
 	terms := make([]meta.XetTerm, 0, len(rec.Terms))
+	// The ranges of the last signed address read, which the terms after it often read too; only those are kept, so
+	// that a large file is never held whole.
+	ranges := map[string][]byte{}
 	for _, t := range rec.Terms {
-		chunks, err := h.termChunks(ctx, rec, t.Hash, t.Range.Start, t.Range.End)
+		if t.Range.Start >= t.Range.End {
+			return "", fmt.Errorf("%w: a term of %s reads chunks %d to %d", core.ErrRemote, e.Path, t.Range.Start, t.Range.End)
+		}
+		chunks, err := h.termChunks(ctx, rec, t.Hash, t.Range.Start, t.Range.End, ranges)
 		if err != nil {
 			return "", fmt.Errorf("a term of %s: %w", e.Path, err)
 		}
@@ -330,24 +358,33 @@ func (h proxyHub) xetToken(
 }
 
 // termChunks returns the decompressed chunks start to end of the xorb of hash, read from a range the
-// reconstruction signs that covers them.
+// reconstruction signs that covers them; ranges keeps the ranges of the last signed address read.
 func (h proxyHub) termChunks(
 	ctx context.Context,
 	rec reconstruction,
 	hash string,
 	start uint32,
 	end uint32,
+	ranges map[string][]byte,
 ) ([][]byte, error) {
 	for _, fetch := range rec.Xorbs[hash] {
 		for _, rg := range fetch.Ranges {
 			if rg.Chunks.Start > start || rg.Chunks.End < end {
 				continue
 			}
-			data, err := h.signedRange(ctx, fetch.URL, fetch.Ranges, rg.Bytes.Start, rg.Bytes.End)
-			if err != nil {
-				return nil, err
+			key := rangeKey(fetch.URL, rg.Bytes.Start, rg.Bytes.End)
+			if _, ok := ranges[key]; !ok {
+				clear(ranges)
+				if err := h.signedRanges(ctx, fetch.URL, fetch.Ranges, ranges); err != nil {
+					return nil, err
+				}
 			}
-			chunks := make([][]byte, 0, rg.Chunks.End-rg.Chunks.Start)
+			data, ok := ranges[key]
+			if !ok {
+				return nil, fmt.Errorf("%w: %s holds no bytes %d-%d", core.ErrRemote, redact(fetch.URL), rg.Bytes.Start, rg.Bytes.End)
+			}
+			// No room made ahead from what the remote says: the chunks are as many as the range holds.
+			var chunks [][]byte
 			r := bytes.NewReader(data)
 			for range rg.Chunks.End - rg.Chunks.Start {
 				var buf bytes.Buffer
@@ -362,45 +399,73 @@ func (h proxyHub) termChunks(
 	return nil, fmt.Errorf("%w: the reconstruction reads chunks %d to %d of xorb %s from no range", core.ErrRemote, start, end, hash)
 }
 
-// signedRange reads bytes start to end, end included, of a signed address, asking every range it is signed
-// for at once as the Xet service wants, and returns the one asked.
-func (h proxyHub) signedRange(
+// rangeKey names bytes start to end of a signed address among the ranges read.
+func rangeKey(
+	address string,
+	start int64,
+	end int64,
+) string {
+	return address + " " + strconv.FormatInt(start, 10) + "-" + strconv.FormatInt(end, 10)
+}
+
+// signedRanges reads every range a signed address is signed for, at once as the Xet service wants, into read.
+func (h proxyHub) signedRanges(
 	ctx context.Context,
 	address string,
 	ranges []fetchRange,
-	start int64,
-	end int64,
-) ([]byte, error) {
+	read map[string][]byte,
+) error {
 	spec := make([]string, len(ranges))
 	for i, rg := range ranges {
 		spec[i] = strconv.FormatInt(rg.Bytes.Start, 10) + "-" + strconv.FormatInt(rg.Bytes.End, 10)
 	}
 	resp, err := h.remote(ctx, http.MethodGet, address, http.Header{"Range": {"bytes=" + strings.Join(spec, ",")}})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 	if resp.StatusCode != http.StatusPartialContent {
-		return nil, remoteStatus(resp, redact(address))
+		return remoteStatus(resp, redact(address))
 	}
-	want := fmt.Sprintf("bytes %d-%d/", start, end)
+	asked := map[string]bool{}
+	for _, rg := range ranges {
+		asked[rangeKey(address, rg.Bytes.Start, rg.Bytes.End)] = true
+	}
+	// Only the ranges asked are kept, a xorb's size at most together: the ranges of one address are of one xorb.
+	kept := int64(0)
+	keep := func(contentRange string, body io.Reader) error {
+		var start, end int64
+		if _, err := fmt.Sscanf(contentRange, "bytes %d-%d/", &start, &end); err != nil {
+			return fmt.Errorf("%w: %s answered the range %q", core.ErrRemote, redact(address), contentRange)
+		}
+		key := rangeKey(address, start, end)
+		if !asked[key] {
+			return fmt.Errorf("%w: %s answered bytes %d-%d, never asked", core.ErrRemote, redact(address), start, end)
+		}
+		data, err := io.ReadAll(io.LimitReader(body, xet.MaxXorbSize-kept+1))
+		if kept += int64(len(data)); kept > xet.MaxXorbSize {
+			return fmt.Errorf("%w: %s answered more than a xorb", core.ErrRemote, redact(address))
+		}
+		read[key] = data
+		return err
+	}
 	media, params, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if err != nil || media != "multipart/byteranges" {
-		if !strings.HasPrefix(resp.Header.Get("Content-Range"), want) {
-			return nil, fmt.Errorf("%w: %s answered %s, not bytes %d-%d", core.ErrRemote, redact(address), resp.Header.Get("Content-Range"), start, end)
-		}
-		return io.ReadAll(io.LimitReader(resp.Body, xet.MaxXorbSize))
+		return keep(resp.Header.Get("Content-Range"), resp.Body)
 	}
 	parts := multipart.NewReader(resp.Body, params["boundary"])
 	for {
 		part, err := parts.NextPart()
-		if err != nil {
-			return nil, fmt.Errorf("%w: %s holds no bytes %d-%d: %v", core.ErrRemote, redact(address), start, end, err)
+		if errors.Is(err, io.EOF) {
+			return nil
 		}
-		if strings.HasPrefix(part.Header.Get("Content-Range"), want) {
-			return io.ReadAll(io.LimitReader(part, xet.MaxXorbSize))
+		if err != nil {
+			return fmt.Errorf("%w: the ranges of %s: %v", core.ErrRemote, redact(address), err)
+		}
+		if err := keep(part.Header.Get("Content-Range"), part); err != nil {
+			return err
 		}
 	}
 }

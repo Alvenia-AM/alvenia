@@ -8,12 +8,15 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/alvenia-am/alvenia/internal/core/coretest"
 )
 
 func TestPreuploadSendsLargeFilesAsideAndNamesThoseTheBranchHolds(t *testing.T) {
 	env := newHosted(t)
 	large := strings.Repeat("l", lfsThreshold)
-	uploadLFS(t, env, "acme/llm", large)
+	uploadLFS(t, env, hostedBase, "acme/llm", large)
 	head := commitOid(t, commitLines(t, env, hostedBase, "acme/llm", "main",
 		map[string]any{"key": "lfsFile", "value": map[string]any{"path": "w.bin", "algo": "sha256", "oid": sum(large), "size": len(large)}}))
 	body := `{"files":[{"path":"w.bin","size":` + strconv.Itoa(lfsThreshold) + `},{"path":"new.bin","size":` + strconv.Itoa(lfsThreshold) + `},{"path":"a.txt","size":3}]}`
@@ -51,6 +54,7 @@ func TestACommitAFileOrABatchTheProtocolDoesNotKnowIsRefused(t *testing.T) {
 		"content not in base64":     {"key": "file", "value": map[string]string{"path": "b", "content": "###", "encoding": "base64"}},
 		"another encoding":          {"key": "file", "value": map[string]string{"path": "b", "content": "1", "encoding": "utf-8"}},
 		"a path out of the tree":    inline("../b", "1"),
+		"a large file sent inline":  inline("b", strings.Repeat("l", lfsThreshold)),
 		"a file by an unknown algo": {"key": "lfsFile", "value": map[string]any{"path": "b", "algo": "md5", "oid": "00"}},
 		"a file by a bad SHA-256":   {"key": "lfsFile", "value": map[string]any{"path": "b", "algo": "sha256", "oid": "nope"}},
 		"a file by a bad Xet hash":  {"key": "lfsFile", "value": map[string]any{"path": "b", "algo": "xet", "oid": "nope"}},
@@ -71,22 +75,45 @@ func TestACommitAFileOrABatchTheProtocolDoesNotKnowIsRefused(t *testing.T) {
 	if r := commitLines(t, env, hostedBase, "acme/llm", "dev", inline("b", "1")); r.Status != http.StatusNotFound {
 		t.Errorf("a commit to a branch never made = %d, want 404", r.Status)
 	}
-	if r := commitLines(t, env, hostedBase, "acme/llm", "main", map[string]any{"key": "deletedFile", "value": map[string]string{"path": "a"}}); r.Status != http.StatusOK {
-		t.Errorf("a commit deleting a file = %d", r.Status)
+	commitOid(t, commitLines(t, env, hostedBase, "acme/llm", "main", map[string]any{"key": "deletedFile", "value": map[string]string{"path": "a"}}))
+	if r := env.Do(t, http.MethodGet, hostedBase+"/acme/llm/resolve/main/a", nil, nil); r.Status != http.StatusNotFound {
+		t.Errorf("a file deleted by the last commit = %d, want 404", r.Status)
 	}
 
-	batch := func(body string) int {
-		return env.Do(t, http.MethodPost, hostedBase+"/acme/llm.git/info/lfs/objects/batch", strings.NewReader(body), nil).Status
+	batch := func(body string) coretest.Response {
+		return env.Do(t, http.MethodPost, hostedBase+"/acme/llm.git/info/lfs/objects/batch", strings.NewReader(body), nil)
 	}
-	if s := batch(`{"operation":"download","objects":[]}`); s != http.StatusBadRequest {
-		t.Errorf("a download batch = %d, want 400: files download through resolve", s)
+	if r := batch(`{"operation":"download","objects":[]}`); r.Status != http.StatusBadRequest {
+		t.Errorf("a download batch = %d, want 400: files download through resolve", r.Status)
 	}
-	if s := batch(`not json`); s != http.StatusBadRequest {
-		t.Errorf("a batch that is not JSON = %d, want 400", s)
+	if r := batch(`not json`); r.Status != http.StatusBadRequest {
+		t.Errorf("a batch that is not JSON = %d, want 400", r.Status)
 	}
-	r := env.Do(t, http.MethodPost, hostedBase+"/acme/llm.git/info/lfs/objects/batch", strings.NewReader(`{"operation":"upload","objects":[{"oid":"nope","size":1}]}`), nil)
-	if !strings.Contains(r.Body, `"error":{"code":422`) {
+	many := `{"operation":"upload","objects":[` + strings.Repeat(`{"oid":"nope","size":1},`, maxPreupload) + `{"oid":"nope","size":1}]}`
+	if r := batch(many); r.Status != http.StatusBadRequest {
+		t.Errorf("a batch of more than %d objects = %d, want 400", maxPreupload, r.Status)
+	}
+	var answer struct {
+		Objects []struct {
+			Error struct {
+				Code int `json:"code"`
+			} `json:"error"`
+			Actions struct {
+				Upload struct {
+					ExpiresAt time.Time `json:"expires_at"`
+				} `json:"upload"`
+			} `json:"actions"`
+		} `json:"objects"`
+	}
+	r := batch(`{"operation":"upload","objects":[{"oid":"nope","size":1},{"oid":"` + sum("new") + `","size":3}]}`)
+	if err := json.Unmarshal([]byte(r.Body), &answer); err != nil || len(answer.Objects) != 2 {
+		t.Fatalf("a batch of two objects = %s, %v", r.Body, err)
+	}
+	if answer.Objects[0].Error.Code != http.StatusUnprocessableEntity {
 		t.Errorf("a batch of an object that is no SHA-256 = %s, want its error", r.Body)
+	}
+	if !answer.Objects[1].Actions.Upload.ExpiresAt.After(time.Now()) {
+		t.Errorf("the upload address of an object = %s, want an expires_at in the future", r.Body)
 	}
 	if r := env.Do(t, http.MethodPut, hostedBase+"/lfs/objects/"+sum("a"), strings.NewReader("b"), nil); r.Status != http.StatusBadRequest {
 		t.Errorf("an object not hashing to its name = %d, want 400", r.Status)
@@ -140,7 +167,7 @@ func TestARefIsNamedWithoutASlashAndChangedByPostOrDelete(t *testing.T) {
 	if r := env.Do(t, http.MethodGet, hostedBase+"/api/models/acme/none/refs", nil, nil); r.Status != http.StatusNotFound || r.Header.Get("X-Error-Code") != "RepoNotFound" {
 		t.Errorf("refs of a project no repository holds = %d %s", r.Status, r.Header.Get("X-Error-Code"))
 	}
-	if r := env.Do(t, http.MethodGet, hostedBase+"/api/models/acme/llm/tree/main/nowhere", nil, nil); r.Header.Get("X-Error-Code") != "EntryNotFound" {
+	if r := env.Do(t, http.MethodGet, hostedBase+"/api/models/acme/llm/tree/main/nowhere", nil, nil); r.Status != http.StatusNotFound || r.Header.Get("X-Error-Code") != "EntryNotFound" {
 		t.Errorf("tree of a folder the revision lacks = %d %s", r.Status, r.Header.Get("X-Error-Code"))
 	}
 	if r := env.Do(t, http.MethodGet, hostedBase+"/api/models/acme/llm/tree/main?cursor=99", nil, nil); r.Status != http.StatusOK || r.Body != "[]\n" {

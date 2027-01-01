@@ -68,9 +68,11 @@ func (h hub) xetToken(
 	route apiRoute,
 	write bool,
 ) {
-	if write && h.repo.Type != meta.Hosted {
-		h.svc.WriteError(w, r, fmt.Errorf("upload to %s repository %s: %w", h.repo.Type, h.repo.Name, core.ErrReadOnly))
-		return
+	if write {
+		if err := h.writable(); err != nil {
+			h.svc.WriteError(w, r, err)
+			return
+		}
 	}
 	if route.rev == "" || route.rest != "" || !segment.MatchString(route.rev) {
 		notFound(w, "RevisionNotFound", "a Xet token names one revision")
@@ -83,6 +85,8 @@ func (h hub) xetToken(
 	}
 	cas := h.endpoint(r) + "/" + xetPrefix + route.project.kind + "/" + route.project.id + "@" + route.rev
 	exp := strconv.FormatInt(expires.Unix(), 10)
+	// A token: no cache between the client and the server keeps it.
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Xet-Cas-Url", cas)
 	w.Header().Set("X-Xet-Access-Token", token)
 	w.Header().Set("X-Xet-Token-Expiration", exp)
@@ -112,8 +116,8 @@ func (h hub) xet(
 	case len(segs) == 4 && segs[0] == "v1" && segs[1] == "xorbs" && segs[2] == "default" && r.Method == http.MethodPost:
 		h.putXorb(w, r, segs[3])
 	case call == "v1/shards" && r.Method == http.MethodPost:
-		if h.repo.Type != meta.Hosted {
-			h.svc.WriteError(w, r, fmt.Errorf("upload to %s repository %s: %w", h.repo.Type, h.repo.Name, core.ErrReadOnly))
+		if err := h.writable(); err != nil {
+			h.svc.WriteError(w, r, err)
 			return
 		}
 		if err := h.svc.PutShard(r.Context(), h.repo, r.Body); err != nil {
@@ -160,8 +164,8 @@ func (h hub) putXorb(
 	r *http.Request,
 	hash string,
 ) {
-	if h.repo.Type != meta.Hosted {
-		h.svc.WriteError(w, r, fmt.Errorf("upload to %s repository %s: %w", h.repo.Type, h.repo.Name, core.ErrReadOnly))
+	if err := h.writable(); err != nil {
+		h.svc.WriteError(w, r, err)
 		return
 	}
 	x, err := xet.ParseHash(hash)
@@ -222,7 +226,7 @@ func (h hub) reconstruct(
 	}
 	rec, err := h.svc.Reconstruction(ctx, h.repo, fileHash)
 	if errors.Is(err, core.ErrNotFound) {
-		if err = h.fetchForXet(r, p, rev, hash); err == nil {
+		if err = h.fetchForXet(r, p, rev, fileHash.String()); err == nil {
 			rec, err = h.svc.Reconstruction(ctx, h.repo, fileHash)
 		}
 	}
@@ -245,8 +249,11 @@ func (h hub) reconstruct(
 		url := h.svc.SignedURL(r, rec.Holder, xetPrefix+"fetch/"+string(t.Xorb)+"/"+strconv.FormatInt(start, 10)+"-"+strconv.FormatInt(end, 10))
 		chunks := chunkRange{Start: t.Start, End: t.End}
 		out.Terms = append(out.Terms, reconTerm{Hash: string(t.Xorb), Size: t.Size, Range: chunks})
-		out.Xorbs[string(t.Xorb)] = append(out.Xorbs[string(t.Xorb)], xorbFetch{URL: url, Ranges: []fetchRange{{Chunks: chunks, Bytes: byteRange{start, end}}}})
-		v1[string(t.Xorb)] = append(v1[string(t.Xorb)], fetchInfo{Range: chunks, URL: url, URLRange: byteRange{start, end}})
+		if v2 {
+			out.Xorbs[string(t.Xorb)] = append(out.Xorbs[string(t.Xorb)], xorbFetch{URL: url, Ranges: []fetchRange{{Chunks: chunks, Bytes: byteRange{start, end}}}})
+		} else {
+			v1[string(t.Xorb)] = append(v1[string(t.Xorb)], fetchInfo{Range: chunks, URL: url, URLRange: byteRange{start, end}})
+		}
 	}
 	if v2 {
 		writeJSON(w, http.StatusOK, out)
