@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -26,10 +27,14 @@ type S3Config struct {
 	SpoolDir string `json:"spool_dir"`
 }
 
+// conflictRetries bounds the writes a Put retries after a conflict, its wait doubling from S3Store.conflictWait.
+const conflictRetries = 6
+
 // S3Store keeps blobs in an S3 bucket.
 type S3Store struct {
-	client *minio.Client
-	cfg    S3Config
+	client       *minio.Client
+	cfg          S3Config
+	conflictWait time.Duration
 }
 
 var _ Store = (*S3Store)(nil)
@@ -47,7 +52,7 @@ func NewS3Store(
 	if err != nil {
 		return nil, fmt.Errorf("s3 client for %s: %w", cfg.Endpoint, err)
 	}
-	return &S3Store{client: client, cfg: cfg}, nil
+	return &S3Store{client: client, cfg: cfg, conflictWait: 100 * time.Millisecond}, nil
 }
 
 func (s *S3Store) object(
@@ -68,18 +73,29 @@ func (s *S3Store) Put(
 		return Info{}, err
 	}
 	defer discard(f)
-	if _, err := s.Stat(ctx, info.Digest); err == nil {
-		return info, nil
-	} else if !errors.Is(err, ErrNotFound) {
-		return Info{}, err
+	// A 409 is the service refusing a write while another of the same key runs, one of the same bytes since
+	// the key is the digest: S3 says PutObject may then be retried, and the other write may have stored it.
+	for attempt := 0; ; attempt++ {
+		if _, err := s.Stat(ctx, info.Digest); err == nil {
+			return info, nil
+		} else if !errors.Is(err, ErrNotFound) {
+			return Info{}, err
+		}
+		_, err = s.client.PutObject(ctx, s.cfg.Bucket, s.object(info.Digest), f, info.Size, minio.PutObjectOptions{
+			ContentType: "application/octet-stream",
+		})
+		if err == nil {
+			return info, nil
+		}
+		if minio.ToErrorResponse(err).StatusCode != http.StatusConflict || attempt == conflictRetries {
+			return Info{}, fmt.Errorf("upload blob %s: %w", info.Digest, err)
+		}
+		select {
+		case <-ctx.Done():
+			return Info{}, fmt.Errorf("upload blob %s: %w", info.Digest, ctx.Err())
+		case <-time.After(s.conflictWait << attempt):
+		}
 	}
-	_, err = s.client.PutObject(ctx, s.cfg.Bucket, s.object(info.Digest), f, info.Size, minio.PutObjectOptions{
-		ContentType: "application/octet-stream",
-	})
-	if err != nil {
-		return Info{}, fmt.Errorf("upload blob %s: %w", info.Digest, err)
-	}
-	return info, nil
 }
 
 func (s *S3Store) Open(

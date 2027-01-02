@@ -7,11 +7,13 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/johannesboyne/gofakes3"
 	"github.com/johannesboyne/gofakes3/backend/s3mem"
@@ -37,11 +39,22 @@ func newS3Store(
 	t *testing.T,
 ) *S3Store {
 	t.Helper()
+	return newS3StoreBehind(t, func(bucket http.Handler) http.Handler {
+		return bucket
+	})
+}
+
+// newS3StoreBehind serves the fake bucket through front, which sees each request before the bucket does.
+func newS3StoreBehind(
+	t *testing.T,
+	front func(bucket http.Handler) http.Handler,
+) *S3Store {
+	t.Helper()
 	backend := s3mem.New()
 	if err := backend.CreateBucket("blobs"); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(gofakes3.New(backend).Server())
+	srv := httptest.NewServer(front(gofakes3.New(backend).Server()))
 	t.Cleanup(srv.Close)
 	s, err := NewS3Store(S3Config{
 		Endpoint:  strings.TrimPrefix(srv.URL, "http://"),
@@ -56,6 +69,7 @@ func newS3Store(
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.conflictWait = time.Millisecond
 	return s
 }
 
