@@ -4,6 +4,10 @@ Every notable change of Alvenia is listed here, newest first, in the format of [
 
 ## [Unreleased]
 
+### Fixed
+
+- S3 blob stores: a write the service refused with a 409 because another write of the same blob was running, as when two instances cache the same file at once, failed the request. It is now tried again, up to six times over about six seconds, and the blob the other write stored is taken as is.
+
 ## [0.1.0-rc.3] - 2027-01-01
 
 ### Added
